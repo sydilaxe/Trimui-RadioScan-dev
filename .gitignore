@@ -6,3 +6,7 @@ Apps/RadioScan/VERSION
 *.o
 *.wav
 __pycache__/
+Apps/RadioScan/audio.txt
+Apps/RadioScan/midimap.txt
+driver.run
+driver-off.txt

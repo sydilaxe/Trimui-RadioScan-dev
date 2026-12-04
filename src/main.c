@@ -28,6 +28,7 @@
 #include <unistd.h>
 
 #include "aclock.h"
+#include "blinkauto.h"
 #include "dsp.h"
 #include "font.h"
 #include "net.h"
@@ -39,6 +40,8 @@
 #include "midi.h"
 #include "link.h"
 #include "update.h"
+#include "usbaudio.h"
+#include "kdrv.h"
 
 #ifndef M_PI
 #define M_PI 3.14159265358979323846
@@ -107,8 +110,8 @@ static char app_dir[PATH_MAX], stations_path[PATH_MAX + 16], settings_path[PATH_
 enum { SCR_PLAY, SCR_EDIT, SCR_RAW };
 enum { OV_NONE, OV_KEYBOARD, OV_SCANMENU, OV_SCANRESULTS, OV_UPDATE };
 enum { KB_ADD_URL, KB_ADD_NAME, KB_SEARCH };
-enum { TAB_RADIO, TAB_VOICES, TAB_RHYTHM, TAB_ENGINE, TAB_MOD, TAB_MIX, TAB_COUNT };
-static const char *const tab_names[TAB_COUNT] = {"RADIO", "VOICES", "RHYTHM", "ENGINE", "MOD", "MIX"};
+enum { TAB_RADIO, TAB_VOICES, TAB_RHYTHM, TAB_ENGINE, TAB_MOD, TAB_MIX, TAB_AUDIO, TAB_COUNT };
+static const char *const tab_names[TAB_COUNT] = {"RADIO", "VOICES", "RHYTHM", "ENGINE", "MOD", "MIX", "AUDIO"};
 
 #define ROW_HEADER (-3)
 
@@ -149,24 +152,167 @@ static struct {
     Uint32 update_next_check, relaunch_at;
 } ui;
 
+/* MIDI LEARN and the MIDI map (the MIDI section, below): each CC's setting, or -1 */
+static short midi_map[128];
+static char midimap_path[PATH_MAX + 16];
+static int learn_id;
+static int learn_target(void);
+static void midimap_load(void);
+static int midimap_cc_of(int id);
+static void learn_toggle(int id);
+static void learn_forget(void);
+
 /* ================================================================== audio */
 
-/* The sound device. audio_lock() holds off the audio callback while the main thread changes what it reads; dev_mx
- * also keeps the device from being swapped (a USB sound card plugged in) while it is held. */
+/* Two ways to the sound device, both kept working:
+ *   brickio (the default): lib/brickio's usbaudio. A USB interface straight through ALSA, in float, at real-time
+ *     priority on a core of its own: one interface both ways runs DUPLEX (a period in, the synth, the same period
+ *     out), its input the live feed (input://). Without one, SDL's own devices, as before. It follows hot-plugging,
+ *     and the AUDIO page chooses the devices, channel pairs and buffer (kept in audio.txt). bio_process.
+ *   SDL (RS_AUDIO_PATH=sdl): the old path, SDL's 16-bit stream with no input. audio_cb.
+ * audio_lock() holds off whichever runs while the main thread changes what it reads; dev_mx also keeps the device
+ * from being swapped (a USB sound card plugged in) while it is held. brickio's thread takes dev_mx itself. */
+static int use_bio = 1;
 static SDL_AudioDeviceID adev;
+static int audio_open_ok, audio_buffer = 1024, audio_latency = -1; /* the SDL path's; RS_SYNC_LATENCY (frames) */
+static char adev_name[128]; /* the SDL path's device: "" is the speaker and headphones */
 static pthread_mutex_t dev_mx = PTHREAD_RECURSIVE_MUTEX_INITIALIZER_NP;
 static void audio_lock(void)
 {
     pthread_mutex_lock(&dev_mx);
-    if (adev) SDL_LockAudioDevice(adev);
+    if (!use_bio && adev) SDL_LockAudioDevice(adev);
 }
 static void audio_unlock(void)
 {
-    if (adev) SDL_UnlockAudioDevice(adev);
+    if (!use_bio && adev) SDL_UnlockAudioDevice(adev);
     pthread_mutex_unlock(&dev_mx);
 }
 
-static float bufA[4096], bufB[4096], bufO[4096], bufN[4096];
+static float bufA[4096], bufB[4096], bufO[4096], bufN[4096], bufIn[4096];
+
+/* ------------------------------------------------------------------ the live input
+ * What comes in on the USB interface's input, made ready for the voices that tune to INPUT (input://, a station
+ * like any other): its channels (both, the left or the right one to both sides, or the two summed), its gain, and
+ * three things against what a Brick's charge port can bring with it: the ground loop's mains hum (notches at 50 or
+ * 60 Hz and its next three harmonics), rumble and DC (a low cut) and what hum is left between phrases (a gate). Set
+ * on the AUDIO page, kept in settings.cfg; the main thread changes the filters under audio_lock. */
+enum { IN_STEREO, IN_LEFT, IN_RIGHT, IN_MONO, IN_MODES };
+static const char *const in_mode_names[IN_MODES] = {"STEREO", "LEFT ONLY", "RIGHT ONLY", "MONO (L+R)"};
+static const char *const in_hum_names[3] = {"OFF", "50 Hz", "60 Hz"};
+static const float in_lowcut_hz[] = {0, 30, 60, 120, 240};
+#define IN_LOWCUTS ((int)(sizeof in_lowcut_hz / sizeof in_lowcut_hz[0]))
+static const float in_gate_db[] = {0, -72, -60, -50, -40, -30};
+#define IN_GATES ((int)(sizeof in_gate_db / sizeof in_gate_db[0]))
+static struct {
+    int gain_db, mode, hum, lowcut, gate; /* the settings (main thread) */
+} in_set = {0, IN_STEREO, 0, 1, 0};
+
+/* in double: a narrow notch this close to DC needs it to be deep (float leaves -30 dB of 50 Hz) */
+typedef struct { double b0, b1, b2, a1, a2, z1[2], z2[2]; } Biquad;
+#define HUM_NOTCHES 4
+static struct {               /* the audio thread's side */
+    float gain, gate_th;      /* linear; gate_th 0: no gate */
+    int mode, nq;             /* nq: filters in use */
+    Biquad q[HUM_NOTCHES + 1];
+    float env, gate_g;        /* the gate's follower and gain */
+    int hold;                 /* frames the gate stays open after the input falls */
+} lin = {1.0f, 0, IN_STEREO, 0};
+static volatile float in_peak; /* the live input's loudest sample, after its stage, since the screen last looked */
+static volatile int in_frames; /* frames of input the audio thread has had: the meter shows "no input" without */
+static const float *live_in;  /* audio thread: this block's live input (bufIn), or NULL when there is none */
+/* BRICK LINK (link://): a leading Brick's sound over the link's data channel (brickio's blinkauto, as Columbia
+ * Street's sampler takes it), when this Brick follows one on its bottom port; RS_LINK_AUDIO=0: not offered */
+static int link_audio;
+static float bufL[4096];
+static const float *live_link; /* audio thread: this block's link sound (bufL), or NULL */
+
+static void bq_set(Biquad *q, int highpass, float f, float Q)
+{
+    double w = 2.0 * M_PI * f / audio_rate, c = cos(w), al = sin(w) / (2.0 * Q), a0 = 1.0 + al;
+    if (highpass) q->b0 = (1.0 + c) / 2.0 / a0, q->b1 = -(1.0 + c) / a0, q->b2 = q->b0;
+    else q->b0 = 1.0 / a0, q->b1 = -2.0 * c / a0, q->b2 = q->b0; /* a notch */
+    q->a1 = -2.0 * c / a0, q->a2 = (1.0 - al) / a0;
+}
+static inline double bq_run(Biquad *q, int ch, double x)
+{
+    double y = q->b0 * x + q->z1[ch];
+    q->z1[ch] = q->b1 * x - q->a1 * y + q->z2[ch];
+    q->z2[ch] = q->b2 * x - q->a2 * y;
+    return y;
+}
+
+/* the settings into the audio thread's stage (main thread) */
+static void live_apply(void)
+{
+    Biquad q[HUM_NOTCHES + 1];
+    int n = 0;
+    memset(q, 0, sizeof q);
+    if (in_set.lowcut > 0 && in_set.lowcut < IN_LOWCUTS) bq_set(&q[n++], 1, in_lowcut_hz[in_set.lowcut], 0.707f);
+    float mains = in_set.hum == 1 ? 50.0f : in_set.hum == 2 ? 60.0f : 0.0f;
+    for (int h = 1; mains > 0 && h <= HUM_NOTCHES; h++) /* a narrow notch on the mains and each of its next harmonics */
+        bq_set(&q[n++], 0, mains * h, 30.0f);
+    audio_lock();
+    for (int i = 0; i < n; i++) /* a filter kept in place keeps its state: no click as another is added */
+        if (i < lin.nq) memcpy(q[i].z1, lin.q[i].z1, sizeof q[i].z1), memcpy(q[i].z2, lin.q[i].z2, sizeof q[i].z2);
+    memcpy(lin.q, q, sizeof q);
+    lin.nq = n;
+    lin.gain = powf(10.0f, in_set.gain_db / 20.0f);
+    lin.mode = in_set.mode;
+    lin.gate_th = in_set.gate > 0 && in_set.gate < IN_GATES ? powf(10.0f, in_gate_db[in_set.gate] / 20.0f) : 0.0f;
+    audio_unlock();
+}
+
+/* audio thread: a block of input (stereo float, or NULL: none) into bufIn for the live feed */
+static void live_prepare(const float *in, int n)
+{
+    if (!in) { live_in = NULL; return; }
+    float pk = in_peak, gate_k = 1.0f - expf(-1.0f / (0.002f * audio_rate)), rel = 1.0f - expf(-1.0f / (0.08f * audio_rate));
+    int hold = audio_rate / 10;
+    for (int i = 0; i < n; i++) {
+        float l = in[i * 2], r = in[i * 2 + 1];
+        switch (lin.mode) {
+        case IN_LEFT: r = l; break;
+        case IN_RIGHT: l = r; break;
+        case IN_MONO: l = r = 0.5f * (l + r); break;
+        }
+        l *= lin.gain, r *= lin.gain;
+        if (lin.nq) {
+            double dl = l, dr = r;
+            for (int k = 0; k < lin.nq; k++) dl = bq_run(&lin.q[k], 0, dl), dr = bq_run(&lin.q[k], 1, dr);
+            l = (float)dl, r = (float)dr;
+        }
+        if (lin.gate_th > 0.0f) { /* opens in a moment, closes 100 ms after the input falls, over 80 ms */
+            float a = fmaxf(fabsf(l), fabsf(r));
+            lin.env = a > lin.env ? a : lin.env * 0.9995f;
+            if (lin.env > lin.gate_th) lin.hold = hold;
+            else if (lin.hold > 0) lin.hold--;
+            float want = lin.hold > 0 ? 1.0f : 0.0f;
+            lin.gate_g += (want - lin.gate_g) * (want > lin.gate_g ? gate_k : rel);
+            l *= lin.gate_g, r *= lin.gate_g;
+        }
+        bufIn[i * 2] = l, bufIn[i * 2 + 1] = r;
+        pk = fmaxf(pk, fmaxf(fabsf(l), fabsf(r)));
+    }
+    in_peak = pk;
+    in_frames += n;
+    live_in = bufIn;
+}
+
+/* audio thread: a block of the leading Brick's sound, taken once a block whether a voice hears it or not (so it
+ * never piles up) */
+static void link_prepare(int n)
+{
+    double pos;
+    live_link = link_audio && bla_pull(0, bufL, n, &pos) ? bufL : NULL;
+}
+
+/* stream.c's reader for input:// and link://: this block's input or link sound, as the voice asks for it */
+static void live_read(int kind, float *out, int frames)
+{
+    const float *src = kind == STREAM_LIVE_LINK ? live_link : live_in;
+    if (src) memcpy(out, src, sizeof(float) * 2 * (size_t)frames);
+    else memset(out, 0, sizeof(float) * 2 * (size_t)frames);
+}
 
 /* a voice's radio: its stream, or during a radio-scan switch an equal-power crossfade into the next station */
 static void read_voice(int o, float *buf, int n)
@@ -259,6 +405,47 @@ static uint64_t now_us(void)
 
 static double mono_ms(void) { return now_us() / 1000.0; }
 
+/* the synth's sound, `frames` of it, in blocks of up to 2048: into float (outf, brickio's path, straight to the
+ * interface's own 24 or 32 bits) or 16-bit with dither (outs, SDL's). in: the input's stereo, or NULL (none) */
+static void make_sound(const float *in, float *outf, int16_t *outs, int frames)
+{
+    for (int done = 0; done < frames;) {
+        int n = frames - done > 2048 ? 2048 : frames - done;
+        live_prepare(in ? in + done * 2 : NULL, n);
+        link_prepare(n);
+        read_voice(0, bufA, n);
+        read_voice(1, bufB, n);
+        synth_process(syn, bufA, bufB, bufO, n);
+        int pure = (raw_on || raw_w > 0) && raw_mix(n);
+        if (outf) {
+            float *o = outf + done * 2;
+            for (int i = 0; i < n * 2; i++) { /* full scale at most: the converter's, not a wrap */
+                float v = bufO[i];
+                o[i] = v > 1.0f ? 1.0f : v < -1.0f ? -1.0f : v;
+            }
+        } else if (pure) { /* RAW alone: straight to 16 bits, no dither */
+            int16_t *out = outs + done * 2;
+            for (int i = 0; i < n * 2; i++) {
+                float v = bufO[i] * 32768.0f; /* the streams' own scale, so 16-bit samples come back as they were */
+                out[i] = (int16_t)lrintf(v > 32767.0f ? 32767.0f : v < -32768.0f ? -32768.0f : v);
+            }
+        } else {
+            int16_t *out = outs + done * 2;
+            static unsigned dith = 22222;
+            /* mono + clock: the clock side is pulses, not sound, so it goes out exactly, without dither */
+            int clk_ch = (int)synth_get_param(syn, P_OUTPUT) == OUT_MONO_CLOCK ? !(int)synth_get_param(syn, P_CLK_SIDE) : -1;
+            for (int i = 0; i < n * 2; i++) { /* to 16 bits with TPDF dither: quiet tails fade into noise, not grit */
+                dith = dith * 1664525u + 1013904223u;
+                float d = (i & 1) == clk_ch ? 0.0f : (float)(dith >> 16 & 0xff) - (float)(dith >> 24); /* -255 .. 255, triangular */
+                float v = bufO[i] * 32767.0f + d * (1.0f / 256.0f);
+                v = v > 32767.0f ? 32767.0f : v < -32768.0f ? -32768.0f : v;
+                out[i] = (int16_t)lrintf(v);
+            }
+        }
+        done += n;
+    }
+}
+
 static void audio_cb(void *ud, Uint8 *stream, int len)
 {
     (void)ud;
@@ -284,38 +471,32 @@ static void audio_cb(void *ud, Uint8 *stream, int len)
     }
     last_start = t0;
     aud_calls++;
-    int16_t *out = (int16_t *)stream;
-    int frames = len / 4;
-    while (frames > 0) {
-        int n = frames > 2048 ? 2048 : frames;
-        read_voice(0, bufA, n);
-        read_voice(1, bufB, n);
-        synth_process(syn, bufA, bufB, bufO, n);
-        if ((raw_on || raw_w > 0) && raw_mix(n)) { /* RAW alone: straight to 16 bits, no dither */
-            for (int i = 0; i < n * 2; i++) {
-                float v = bufO[i] * 32768.0f; /* the streams' own scale, so 16-bit samples come back as they were */
-                out[i] = (int16_t)lrintf(v > 32767.0f ? 32767.0f : v < -32768.0f ? -32768.0f : v);
-            }
-            out += n * 2;
-            frames -= n;
-            continue;
-        }
-        static unsigned dith = 22222;
-        /* mono + clock: the clock side is pulses, not sound, so it goes out exactly, without dither */
-        int clk_ch = (int)synth_get_param(syn, P_OUTPUT) == OUT_MONO_CLOCK ? !(int)synth_get_param(syn, P_CLK_SIDE) : -1;
-        for (int i = 0; i < n * 2; i++) { /* to 16 bits with TPDF dither: quiet tails fade into noise, not grit */
-            dith = dith * 1664525u + 1013904223u;
-            float d = (i & 1) == clk_ch ? 0.0f : (float)(dith >> 16 & 0xff) - (float)(dith >> 24); /* -255 .. 255, triangular */
-            float v = bufO[i] * 32767.0f + d * (1.0f / 256.0f);
-            v = v > 32767.0f ? 32767.0f : v < -32768.0f ? -32768.0f : v;
-            out[i] = (int16_t)lrintf(v);
-        }
-        out += n * 2;
-        frames -= n;
-    }
+    make_sound(NULL, NULL, (int16_t *)stream, len / 4);
     aclock_made(len / 4, synth_position(syn), synth_steps_per_frame(syn)); /* where the music is, for Wi-Fi sync */
     perf_audio_output((const int16_t *)stream, len / 4); /* JUMP: a click made here */
     ringleds_audio((const int16_t *)stream, len / 4);   /* the Brick Pro's top bar meter */
+    perf_audio_end(perf_t0);
+}
+
+/* brickio's audio thread (real time, on a core of its own): the input and the output in one call, float at
+ * audio_rate. The synth is made holding dev_mx, so the main thread's audio_lock holds it off */
+static void bio_process(const float *in, float *out, int frames, int have_input, void *ud)
+{
+    (void)ud;
+    static __thread int ftz;
+    if (!ftz) enable_flush_to_zero(), ftz = 1;
+    static int16_t s16[8192 * 2]; /* the same sound in 16 bits, for the click check and the Brick Pro's meter */
+    uint64_t perf_t0 = perf_audio_begin(frames);
+    aclock_request(perf_t0, frames);
+    aud_calls++;
+    pthread_mutex_lock(&dev_mx);
+    make_sound(have_input ? in : NULL, out, NULL, frames);
+    aclock_made(frames, synth_position(syn), synth_steps_per_frame(syn));
+    pthread_mutex_unlock(&dev_mx);
+    int n = frames < 8192 ? frames : 8192;
+    for (int i = 0; i < n * 2; i++) s16[i] = (int16_t)lrintf(out[i] * 32767.0f);
+    perf_audio_output(s16, n);
+    ringleds_audio(s16, n);
     perf_audio_end(perf_t0);
 }
 
@@ -529,6 +710,7 @@ static void toast(const char *fmt, ...)
 /* Settings from an older version only keep their stations: the sound defaults changed. */
 #define SETTINGS_VERSION 3
 static int settings_were_reset;
+static int live_stations; /* the live feeds have been put in the station list once (a player may take them out) */
 
 /* The settings text is built on the main thread and written by a short-lived background thread, so a slow SD card
  * never holds up the screen, the buttons or (through them) the audio. */
@@ -562,7 +744,9 @@ static void write_settings(int background)
         if (idx >= 0 && idx < stations.count) n += snprintf(save_buf + n, cap - n, "%c_url=%s\n", 'a' + o, stations.items[idx].url);
     }
     if (n < cap) n += snprintf(save_buf + n, cap - n, "octave=%d\n", ui.octave);
-    if (n < cap) snprintf(save_buf + n, cap - n, "raw=%d\nraw_xf=%g\nraw_fade=%d\n", raw_on, raw_xf, ui.raw_fade);
+    if (n < cap) n += snprintf(save_buf + n, cap - n, "raw=%d\nraw_xf=%g\nraw_fade=%d\n", raw_on, raw_xf, ui.raw_fade);
+    if (n < cap) snprintf(save_buf + n, cap - n, "in_gain=%d\nin_mode=%d\nin_hum=%d\nin_lowcut=%d\nin_gate=%d\nlive_stations=%d\n",
+                          in_set.gain_db, in_set.mode, in_set.hum, in_set.lowcut, in_set.gate, live_stations);
     ui.dirty_settings = 0;
     save_busy = 1;
     pthread_t t;
@@ -597,6 +781,12 @@ static int load_settings(void)
         if (!strcmp(line_, "raw")) { raw_on = atoi(v) != 0; continue; }
         if (!strcmp(line_, "raw_xf")) { float x = (float)atof(v); raw_xf = x < 0 ? 0 : x > 1 ? 1 : x; continue; }
         if (!strcmp(line_, "raw_fade")) { ui.raw_fade = atoi(v); continue; }
+        if (!strcmp(line_, "in_gain")) { in_set.gain_db = atoi(v); continue; }
+        if (!strcmp(line_, "in_mode")) { in_set.mode = atoi(v); continue; }
+        if (!strcmp(line_, "in_hum")) { in_set.hum = atoi(v); continue; }
+        if (!strcmp(line_, "in_lowcut")) { in_set.lowcut = atoi(v); continue; }
+        if (!strcmp(line_, "in_gate")) { in_set.gate = atoi(v); continue; }
+        if (!strcmp(line_, "live_stations")) { live_stations = atoi(v); continue; }
         if ((line_[0] == 'a' || line_[0] == 'b') && !strcmp(line_ + 1, "_url")) {
             int idx = stations_find_url(&stations, v); /* URL wins over a stale index */
             synth_set_param(syn, P_A_STATION + (line_[0] - 'a') * OSC_STRIDE, (float)idx);
@@ -609,6 +799,11 @@ static int load_settings(void)
     fclose(f);
     if (ui.octave < -3 || ui.octave > 3) ui.octave = 0;
     if (ui.raw_fade < 0 || ui.raw_fade >= RAW_FADES) ui.raw_fade = 3;
+    in_set.gain_db = in_set.gain_db < -24 ? -24 : in_set.gain_db > 24 ? 24 : in_set.gain_db;
+    if (in_set.mode < 0 || in_set.mode >= IN_MODES) in_set.mode = IN_STEREO;
+    if (in_set.hum < 0 || in_set.hum > 2) in_set.hum = 0;
+    if (in_set.lowcut < 0 || in_set.lowcut >= IN_LOWCUTS) in_set.lowcut = 1;
+    if (in_set.gate < 0 || in_set.gate >= IN_GATES) in_set.gate = 0;
     return 0;
 }
 
@@ -737,13 +932,26 @@ static void sc_set_playing(int on) { synth_set_running(syn, on); }
 static const SyncClock sync_clock = {sc_mode, sc_bpm, sc_set_bpm, sc_position, sc_set_position,
                                      sc_set_rate, sc_playing, sc_set_playing};
 
-/* the MIDI clock and the Brick link (midi.c, from its thread): the same clock, at the tempo it is given exactly */
+/* the MIDI clock and the Brick link (brickio's clock thread and reader, through midi.c): the same clock, at the tempo
+ * it is given exactly. The set_ functions are called holding the audio lock (recursive, so sc_ taking it again is
+ * harmless). Started by a clock (or a leading Brick), the rhythms start where the sound being heard is the top */
 static int mc_mode(void) { return (int)synth_get_param(syn, P_MIDI); }
 static int mc_clock_only(void) { return (int)synth_get_param(syn, P_MIDI_START) != 0; }
+static int mc_start_out(void) { return (int)synth_get_param(syn, P_MIDI_START_OUT) != 0; }
+static double mc_in_ratio(void) { return clkdiv_ratio((int)synth_get_param(syn, P_MIDI_IN_DIV)); }
+static double mc_out_ratio(void) { return clkdiv_ratio((int)synth_get_param(syn, P_MIDI_OUT_DIV)); }
 static void mc_set_bpm(float b) { synth_set_param(syn, P_BPM, b); }
-static const MidiClock midi_clock = {mc_mode, mc_clock_only, sc_bpm, mc_set_bpm, sc_position, sc_set_position,
-                                     sc_set_rate, sc_playing, sc_set_playing};
-
+static volatile float clk_lat_s = 0.02f; /* from the clock's position to the sound heard */
+static float mc_latency_s(void) { return clk_lat_s; }
+static void clock_latency(float seconds) { clk_lat_s = seconds; midi_set_latency(seconds); }
+static void mc_set_playing(int on)
+{
+    if (on && !synth_running(syn)) sc_set_position(mc_latency_s() * sc_bpm() / 15.0);
+    synth_set_running(syn, on);
+}
+static const MidiClock midi_clock = {mc_mode, mc_clock_only, mc_start_out, mc_in_ratio, mc_out_ratio, sc_bpm, mc_set_bpm,
+                                     sc_position, sc_set_position, sc_set_rate, sc_playing, mc_set_playing,
+                                     audio_lock, audio_unlock};
 
 static void tap_tempo(void)
 {
@@ -1753,7 +1961,7 @@ static int build_rows(int tab, int *rows, const char **hdrs)
 static void draw_tabs(void)
 {
     for (int i = 0; i < TAB_COUNT; i++) {
-        int x = 30 + i * 104;
+        int x = 30 + i * 88;
         int sel = ui.tab == i;
         if (sel) disc(x, 16, 7, C_LEAF);
         else circle(x, 16, 7, C_DIM);
@@ -1996,13 +2204,170 @@ static void draw_mix_page(void)
 }
 
 /* the parameter selected on a list page (VOICES, RHYTHM, ENGINE), or -1 */
+/* ------------------------------------------------------------------ AUDIO page: the devices and the live input
+ * As TrimFX's SETUP: the output and input (AUTO, USB first, or a device), the channel pair of a multichannel
+ * interface each way, the buffer and a measured round trip (brickio's); the live input's stage (gain, channels, hum
+ * filter, low cut, gate) with its meter; the MIDI map and the log. A line of what the hardware runs under them. */
+enum { AR_H_DEV, AR_OUT, AR_IN, AR_OUTPAIR, AR_INPAIR, AR_BUFFER, AR_LATENCY, AR_H_LIVE, AR_GAIN, AR_INMODE, AR_HUM,
+       AR_LOWCUT, AR_GATE, AR_H_MORE, AR_MIDIMAP, AR_LOG, AR_COUNT };
+static const char *const ar_names[AR_COUNT] = {"DEVICES", "Output", "Input", "Out Channels", "In Channels", "Buffer",
+                                               "Latency Test", "LIVE INPUT", "In Gain", "In Channels Used", "Hum Filter",
+                                               "Low Cut", "Noise Gate", "MIDI AND LOG", "MIDI Map", "Log"};
+static int ar_header(int r) { return r == AR_H_DEV || r == AR_H_LIVE || r == AR_H_MORE; }
+static void midimap_reset(void);
+static int midimap_count(void);
+static float in_meter; /* the live input's peak as shown, decaying */
+
+static void audio_row_value(int r, char *v, int n)
+{
+    UaStatus a;
+    if (use_bio) ua_status(&a);
+    else memset(&a, 0, sizeof a);
+    float ms = 0.f;
+    switch (r) {
+    case AR_OUT:
+    case AR_IN: {
+        if (!use_bio) { snprintf(v, n, "%s", r == AR_IN ? "none (RS_AUDIO_PATH=sdl)" : adev_name[0] ? adev_name : "speaker / headphones"); break; }
+        int au = r == AR_IN ? a.in_auto : a.out_auto;
+        const char *nm = r == AR_IN ? a.in_name : a.out_name;
+        snprintf(v, n, "%s%s", au ? "AUTO: " : "", nm[0] ? nm : "none");
+        break;
+    }
+    case AR_OUTPAIR:
+    case AR_INPAIR: {
+        int ch = r == AR_INPAIR ? a.in_ch : a.out_ch, pr = r == AR_INPAIR ? a.in_pair : a.out_pair;
+        if (!use_bio || ch <= 0) snprintf(v, n, "-");
+        else snprintf(v, n, "%d-%d of %d", pr * 2 + 1, pr * 2 + 2, ch);
+        break;
+    }
+    case AR_BUFFER:
+        if (!use_bio) snprintf(v, n, "%d frames (RS_BUFFER)", audio_buffer);
+        else snprintf(v, n, "%s%d frames, ~%.0f ms", a.buffer_auto ? "AUTO " : "", a.buffer, a.latency_ms);
+        break;
+    case AR_LATENCY: {
+        int lt = use_bio ? ua_latency_result(&ms) : 0;
+        if (!use_bio) snprintf(v, n, "-");
+        else if (lt == 2) snprintf(v, n, "%.1f ms round trip", ms);
+        else snprintf(v, n, "%s", lt == 1 ? "listening..." : lt == -1 ? "nothing came back" : "A: out to in, by a cable");
+        break;
+    }
+    case AR_GAIN: snprintf(v, n, "%+d dB", in_set.gain_db); break;
+    case AR_INMODE: snprintf(v, n, "%s", in_mode_names[in_set.mode]); break;
+    case AR_HUM: snprintf(v, n, "%s%s", in_hum_names[in_set.hum], in_set.hum ? " + 3 harmonics" : ""); break;
+    case AR_LOWCUT:
+        if (in_set.lowcut) snprintf(v, n, "%.0f Hz", in_lowcut_hz[in_set.lowcut]);
+        else snprintf(v, n, "OFF");
+        break;
+    case AR_GATE:
+        if (in_set.gate) snprintf(v, n, "below %.0f dB", in_gate_db[in_set.gate]);
+        else snprintf(v, n, "OFF");
+        break;
+    case AR_MIDIMAP: snprintf(v, n, "%d CCs%s  (A: RadioScan's)", midimap_count(), access(midimap_path, F_OK) ? "" : ", learned"); break;
+    case AR_LOG: {
+        static const char *const lv[] = {"OFF", "BASIC (every 10 s)", "DETAIL (every second)"};
+        snprintf(v, n, "%s", lv[perf_level() < 0 ? 0 : perf_level() > 2 ? 2 : perf_level()]);
+        break;
+    }
+    default: v[0] = 0;
+    }
+}
+
+static void draw_audio_page(void)
+{
+    int *sel = &ui.sel[TAB_AUDIO];
+    if (*sel <= 0 || *sel >= AR_COUNT || ar_header(*sel)) *sel = AR_OUT;
+    char v[160];
+    for (int r = 0; r < AR_COUNT; r++) {
+        int y = 38 + r * 18;
+        if (ar_header(r)) {
+            text(24, y + 1, ar_names[r], C_LEAF, 0);
+            fill(24 + (int)strlen(ar_names[r]) * FONT_W + 10, y + 10, 596 - (int)strlen(ar_names[r]) * FONT_W, 1, C_PANEL2);
+            continue;
+        }
+        if (r == *sel) fill(14, y - 1, 626, 18, C_SEL);
+        text(34, y, ar_names[r], r == *sel ? C_TEXT : C_DIM, 0);
+        audio_row_value(r, v, sizeof v);
+        text(244, y, v, r == *sel ? C_TEXT : C_DIM, 38);
+    }
+    /* the live input's meter, beside its heading: the level after its stage, -60 .. 0 dB, red at the top */
+    float pk = in_peak;
+    in_peak = 0;
+    in_meter = fmaxf(pk, in_meter * 0.85f);
+    float db = 20.0f * log10f(fmaxf(in_meter, 1e-4f));
+    int mx = 420, my = 38 + AR_H_LIVE * 18 + 3, mw = 200, w = (int)((db + 60.0f) / 60.0f * mw);
+    fill(mx - 2, my - 2, mw + 4, 14, C_BG);
+    fill(mx, my, mw, 10, C_PANEL);
+    if (w > 0) fill(mx, my, w > mw ? mw : w, 10, db > -3.0f ? C_RUST : db > -12.0f ? C_AMBER : C_LEAF);
+    /* what the hardware runs */
+    char b[200];
+    if (use_bio) {
+        UaStatus a;
+        ua_status(&a);
+        /* the path, the interface's own format or ALSA converting the rate, brickio's newer USB driver or the
+         * kernel's own (the hardware's format and period are in log.txt) */
+        snprintf(b, sizeof b, "%s%s  driver %s  RT %s  dropouts %u%s",
+                 a.duplex ? (a.have_input ? "DUPLEX" : "PLAYBACK") : a.direct_out ? "DIRECT" : "SHARED",
+                 a.resampling ? " RESAMPLED" : a.native ? " NATIVE" : "", kd_loaded() ? "NEW" : "BUILT-IN",
+                 a.rt > 0 ? "on" : a.rt < 0 ? "REFUSED" : "-", a.dropouts, a.in_clips ? "  INPUT CLIPS" : "");
+        text(24, 38 + AR_COUNT * 18 + 2, b, C_PANEL2, 61);
+        if (link_audio) {
+            char nm[64] = "";
+            int on = midi_link_audio_peer(nm, sizeof nm);
+            snprintf(b, sizeof b, "BRICK LINK: %s", on ? nm : "no leading Brick sending");
+            text(24, 38 + AR_COUNT * 18 + 20, b, C_PANEL2, 61);
+        } else if (!a.in_name[0])
+            text(24, 38 + AR_COUNT * 18 + 20, "no input: plug a USB audio interface into the top port", C_PANEL2, 61);
+    } else
+        text(24, 38 + AR_COUNT * 18 + 2, "the SDL path (RS_AUDIO_PATH=sdl): no input, no device choice", C_PANEL2, 61);
+}
+
+/* the AUDIO page's rows, changed with left / right (A on LATENCY TEST and MIDI MAP) */
+static void audio_adjust(int r, int dir)
+{
+    int live_changed = 1;
+    switch (r) {
+    case AR_OUT: if (use_bio) ua_cycle_device(0, dir); live_changed = 0; break;
+    case AR_IN: if (use_bio) ua_cycle_device(1, dir); live_changed = 0; break;
+    case AR_OUTPAIR: if (use_bio) ua_cycle_pair(0, dir); live_changed = 0; break;
+    case AR_INPAIR: if (use_bio) ua_cycle_pair(1, dir); live_changed = 0; break;
+    case AR_BUFFER: if (use_bio) ua_cycle_buffer(dir); live_changed = 0; break;
+    case AR_GAIN: in_set.gain_db = in_set.gain_db + dir * (ui.held[B_B] ? 1 : 3); break;
+    case AR_INMODE: in_set.mode = (in_set.mode + dir + IN_MODES) % IN_MODES; break;
+    case AR_HUM: in_set.hum = (in_set.hum + dir + 3) % 3; break;
+    case AR_LOWCUT: in_set.lowcut = in_set.lowcut + dir < 0 ? 0 : in_set.lowcut + dir >= IN_LOWCUTS ? IN_LOWCUTS - 1 : in_set.lowcut + dir; break;
+    case AR_GATE: in_set.gate = in_set.gate + dir < 0 ? 0 : in_set.gate + dir >= IN_GATES ? IN_GATES - 1 : in_set.gate + dir; break;
+    case AR_LOG: perf_set_level((perf_level() + dir + 3) % 3); perf_log("LOG", "level %d", perf_level()); live_changed = 0; break;
+    default: live_changed = 0;
+    }
+    if (live_changed) {
+        in_set.gain_db = in_set.gain_db < -24 ? -24 : in_set.gain_db > 24 ? 24 : in_set.gain_db;
+        live_apply();
+        ui.dirty_settings = 1;
+    }
+}
+
+static void audio_press_a(int r)
+{
+    if (r == AR_LATENCY && use_bio) { ua_latency_test(); toast("latency test: a cable from the output to the input"); }
+    else if (r == AR_MIDIMAP) { midimap_reset(); toast("MIDI map: RadioScan's own (docs/MIDI.md)"); }
+    else audio_adjust(r, 1);
+}
+
 static int selected_param(void)
 {
-    if (ui.tab == TAB_RADIO || ui.tab == TAB_MIX) return -1;
+    if (ui.tab == TAB_RADIO || ui.tab == TAB_MIX || ui.tab == TAB_AUDIO) return -1;
     int rows[256];
     const char *hdrs[256];
     int n = build_rows(ui.tab, rows, hdrs), sel = ui.sel[ui.tab];
     return sel >= 0 && sel < n ? rows[sel] : -1;
+}
+
+/* the setting MIDI LEARN would take: the selected one on a settings page or MIX, else -1 */
+static int learn_target(void)
+{
+    if (ui.screen != SCR_EDIT || ui.overlay != OV_NONE) return -1;
+    if (ui.tab == TAB_MIX) return mix_strips[ui.sel[TAB_MIX]].id;
+    return selected_param();
 }
 
 /* which of the five stages the selected setting acts on (-1: a voice or nothing) */
@@ -2025,6 +2390,7 @@ static void draw_edit(void)
     draw_tabs();
     if (ui.tab == TAB_RADIO) draw_radio_page();
     else if (ui.tab == TAB_MIX) draw_mix_page();
+    else if (ui.tab == TAB_AUDIO) draw_audio_page();
     else draw_param_page();
 
     /* the two voices, then the five stages, with the stage being edited ringed */
@@ -2036,8 +2402,21 @@ static void draw_edit(void)
     }
     draw_stages(168, 402, 64, 12, 26, selected_stage(), 0);
     draw_beat(440, 456);
+    /* MIDI: the selected setting's CC, and MIDI LEARN */
+    int lid = learn_target();
+    if (lid >= 0) {
+        char b[32];
+        int cc = midimap_cc_of(lid);
+        if (learn_id >= 0) snprintf(b, sizeof b, "LEARN: move a CC");
+        else if (cc >= 0) snprintf(b, sizeof b, "MIDI CC %d", cc);
+        else snprintf(b, sizeof b, "MIDI: no CC");
+        text(462, 382, b, learn_id >= 0 ? C_AMBER : C_DIM, 17);
+        text(462, 402, learn_id >= 0 ? "R2 cancel X none" : "R2 MIDI learn", C_PANEL2, 17);
+    }
     if (raw_on) text(16, 456, "L1/R1 page  START+L1/R1 to RAW (the engine isn't heard)", C_PANEL2, 0);
-    else text(16, 456, ui.tab == TAB_MIX ? "L1/R1 page  Y reset  START+L1/R1 to PLAY" : "L1/R1 page  Y dice  START+L1/R1 to PLAY", C_PANEL2, 0);
+    else text(16, 456, ui.tab == TAB_MIX ? "L1/R1 page  Y reset  R2 MIDI learn"
+                       : ui.tab == TAB_AUDIO ? "L1/R1 page  <> set  A test / reset"
+                                             : "L1/R1 page  Y dice  START+L1/R1 to PLAY", C_PANEL2, 0);
 }
 
 /* ================================================================== input */
@@ -2315,6 +2694,17 @@ static int edit_voice(void)
 
 static void edit_nav(int b)
 {
+    if (ui.tab == TAB_AUDIO) {
+        int *sel = &ui.sel[TAB_AUDIO];
+        if (b == B_UP || b == B_DOWN) {
+            int d = b == B_UP ? -1 : 1;
+            do { *sel = (*sel + d + AR_COUNT) % AR_COUNT; } while (ar_header(*sel));
+        } else
+            audio_adjust(*sel, b == B_LEFT ? -1 : 1);
+        return;
+    }
+    if (learn_id >= 0 && (b == B_UP || b == B_DOWN || ((b == B_LEFT || b == B_RIGHT) && ui.tab == TAB_MIX)))
+        learn_id = -1; /* moved off the setting: MIDI LEARN lets it be */
     if (ui.tab == TAB_MIX) {
         if (b == B_LEFT) ui.sel[TAB_MIX] = (ui.sel[TAB_MIX] + MIX_N - 1) % MIX_N;
         if (b == B_RIGHT) ui.sel[TAB_MIX] = (ui.sel[TAB_MIX] + 1) % MIX_N;
@@ -2355,6 +2745,7 @@ static void log_press(int b)
     else if (ui.screen == SCR_RAW) snprintf(where, sizeof where, "RAW, fader %.2f", raw_xf);
     else if (ui.tab == TAB_MIX) snprintf(where, sizeof where, "MIX, %s", param_info[mix_strips[ui.sel[TAB_MIX]].id].key);
     else if (ui.tab == TAB_RADIO) snprintf(where, sizeof where, "RADIO, station %d", ui.radio_sel + 1);
+    else if (ui.tab == TAB_AUDIO) snprintf(where, sizeof where, "AUDIO, %s", ar_names[ui.sel[TAB_AUDIO]]);
     else {
         int id = selected_param();
         snprintf(where, sizeof where, "%s, %s", tab_names[ui.tab], id >= 0 ? param_info[id].key : "-");
@@ -2434,9 +2825,17 @@ static void on_press(int b)
     }
 
     /* EDIT */
-    if (b == B_L1) { ui.tab = (ui.tab + TAB_COUNT - 1) % TAB_COUNT; ui.confirm_delete = 0; return; }
-    if (b == B_R1) { ui.tab = (ui.tab + 1) % TAB_COUNT; ui.confirm_delete = 0; return; }
+    if (b == B_L1) { ui.tab = (ui.tab + TAB_COUNT - 1) % TAB_COUNT; ui.confirm_delete = 0; learn_id = -1; return; }
+    if (b == B_R1) { ui.tab = (ui.tab + 1) % TAB_COUNT; ui.confirm_delete = 0; learn_id = -1; return; }
     if (b == B_UP || b == B_DOWN || b == B_LEFT || b == B_RIGHT) { edit_nav(b); return; }
+    if (ui.tab == TAB_AUDIO) {
+        if (b == B_A) audio_press_a(ui.sel[TAB_AUDIO]);
+        return;
+    }
+    if (ui.tab != TAB_RADIO) { /* MIDI LEARN: R2 on a setting, X while learning gives it no CC */
+        if (b == B_R2) { learn_toggle(learn_target()); return; }
+        if (b == B_X && learn_id >= 0) { learn_forget(); return; }
+    }
 
     if (ui.tab == TAB_RADIO) {
         int n = stations.count;
@@ -2527,8 +2926,6 @@ static void held_keys_update(Uint32 now)
  * The speaker and headphones, or a USB sound card or DAC while one is plugged in (RS_AUDIO=internal keeps to the
  * speaker; RS_AUDIO=<part of a name> picks a device, see log.txt). The synth always makes 16-bit stereo at
  * audio_rate; SDL converts for a device that wants something else. */
-static int audio_open_ok, audio_buffer = 1024, audio_latency = -1;
-static char adev_name[128]; /* "" is the speaker and headphones */
 
 static int is_usb_name(const char *n)
 {
@@ -2620,7 +3017,7 @@ static void audio_watch(Uint32 now)
     static Uint32 last_check, last_reopen;
     static double last_missing = -1;
     static unsigned last_epoch;
-    if (!audio_open_ok || now - last_check < 2000) return;
+    if (use_bio || !audio_open_ok || now - last_check < 2000) return; /* brickio has a watchdog of its own */
     last_check = now;
     if (aud_epoch != last_epoch) { last_epoch = aud_epoch; last_missing = -1; }
     if (aud_first_ms <= 0 || aud_buf_ms <= 0) return;
@@ -2633,6 +3030,84 @@ static void audio_watch(Uint32 now)
         return;
     }
     last_missing = missing;
+}
+
+/* ------------------------------------------------------------------ brickio's devices (the default path)
+ * usbaudio opens them (USB first, DIRECT, DUPLEX on one interface), follows hot-plugging, reopens one that stops and
+ * grows an AUTO buffer that keeps running dry; this side tells the log, the audio clock and the MIDI clock what it
+ * opened, and shows its notes. */
+static float bio_lat_ms = -1;
+
+static void bio_opened(int frames, const char *device)
+{
+    perf_audio_open(audio_rate, frames, is_usb_name(device) ? device : NULL);
+}
+
+/* the sound's real delay to the speaker, for the audio clock (Wi-Fi sync, the MIDI clock out, the link): brickio's
+ * figure for what is open, measured on the direct path; RS_SYNC_LATENCY (frames) sets it by hand */
+static void bio_latency(void)
+{
+    UaStatus a;
+    ua_status(&a);
+    /* the synth's sound to the ear: the output's buffering (the input's cushion is the live feed's own delay, not the
+     * clock's); DUPLEX measures what it holds. Re-timed only on a real change (a new device or buffer), not the
+     * cushion's wander */
+    float ms = a.duplex ? a.latency_ms : a.latency_ms - (float)a.cushion * 1000.f / (float)(a.rate > 0 ? a.rate : 48000);
+    if (ms < 0.f) ms = 0.f;
+    if (fabsf(ms - bio_lat_ms) < 3.f) return;
+    bio_lat_ms = ms;
+    int lat = audio_latency >= 0 ? audio_latency : (int)(ms * audio_rate / 1000.f);
+    audio_lock();
+    aclock_init(audio_rate, lat);
+    audio_unlock();
+    clock_latency((float)lat / audio_rate);
+    perf_log("AUDIO", "latency %.1f ms (%s): the clock out, the link and Wi-Fi sync timed to it", ms,
+             a.duplex ? "measured, direct" : "the output's buffers");
+}
+
+/* each frame: brickio's watchdog, hot-plug and buffer; its notes as toasts; a latency test's result; the input coming
+ * and going */
+static void bio_tick(void)
+{
+    char nb[160];
+    int notes = ua_tick();
+    for (int b = 1; b <= UA_NOTE_REOPEN; b <<= 1)
+        if ((notes & b) && ua_note_text(b, nb, sizeof nb)) { toast("%s", nb); ev("%s", nb); }
+    bio_latency();
+    UaStatus a;
+    ua_status(&a);
+    static char was_in[128] = "?";
+    if (strcmp(was_in, a.in_name)) {
+        if (a.in_name[0]) perf_log("AUDIO", "live input: %s, %d ch (pair %d)%s", a.in_name, a.in_ch, a.in_pair + 1, a.duplex ? ", DUPLEX" : "");
+        else if (strcmp(was_in, "?")) perf_log("AUDIO", "live input: none");
+        if (strcmp(was_in, "?")) toast("input: %.40s", a.in_name[0] ? a.in_name : "none");
+        snprintf(was_in, sizeof was_in, "%s", a.in_name);
+    }
+    static int lt_was;
+    float ms = 0.f;
+    int lt = ua_latency_result(&ms);
+    if (lt_was == 1 && lt != 1) {
+        /* brickio logs the result (LATENCY, or an ISSUE) */
+        if (lt == 2) toast("round trip %.1f ms", ms);
+        else toast("latency test: nothing came back (a cable from the output to the input?)");
+    }
+    lt_was = lt;
+}
+
+/* audio.txt, brickio's choices (the devices, channel pairs, the buffer for each interface): on a first start the
+ * buffer is 1024 frames, as RadioScan has always run (a stream player wants the room); the AUDIO page sets it lower
+ * (or AUTO) for playing the live input with less delay */
+static void bio_settings(char *path, size_t n)
+{
+    const char *at = getenv("RS_AUDIO_TXT");
+    snprintf(path, n, "%s", at && *at ? at : "");
+    if (!*path) snprintf(path, n, "%s/audio.txt", app_dir);
+    if (access(path, F_OK) == 0) return;
+    FILE *f = fopen(path, "w");
+    if (f) {
+        fputs("buffer=1024\n", f);
+        fclose(f);
+    }
 }
 
 /* settings as they settle (a held fader is one line, not hundreds), station state changes, late audio */
@@ -3231,7 +3706,8 @@ static void on_event(const SDL_Event *e, Uint32 now)
         break;
     case SDL_AUDIODEVICEADDED:
     case SDL_AUDIODEVICEREMOVED:
-        if (!e->adevice.iscapture) audio_hotplug();
+        if (use_bio) ua_event(e); /* brickio follows both directions */
+        else if (!e->adevice.iscapture) audio_hotplug();
         break;
     case SDL_RENDER_TARGETS_RESET:
     case SDL_RENDER_DEVICE_RESET:
@@ -3292,7 +3768,18 @@ static void init_common(void)
         synth_set_param(syn, P_A_STATION, (float)first_of_kind(CAT_MUSIC, 0));
         synth_set_param(syn, P_B_STATION, (float)first_of_kind(CAT_VOICE, 1));
     }
+    midimap_load();
     if (settings_were_reset) toast("new version: sound settings reset, stations kept");
+    /* the live feeds, as stations: the USB interface's input, and a leading Brick's sound over the link. Once, at the
+     * end of the list; taken out (X on RADIO), they stay out */
+    if (!live_stations) {
+        int added = 0;
+        if (stations_find_url(&stations, "input://") < 0) added += stations_add(&stations, "INPUT (USB audio in)", "input://", CAT_ANY) >= 0;
+        if (stations_find_url(&stations, "link://") < 0) added += stations_add(&stations, "BRICK LINK (a leading Brick)", "link://", CAT_ANY) >= 0;
+        if (added) save_stations();
+        live_stations = 1;
+        ui.dirty_settings = 1;
+    }
     if (raw_on) ui.screen = SCR_RAW;
     set_pitch();
     for (int o = 0; o < 2; o++) {
@@ -3704,7 +4191,7 @@ static int joy_test(void)
 static const struct {
     unsigned char cc;
     short id;
-} midi_cc_map[] = {
+} midi_cc_default[] = {
     {3, P_A_GATE_ON},    {9, P_B_GATE_ON},
     {14, V(0, MODE)},    {15, V(0, TUNE)},    {16, V(0, SIZE)},    {17, V(0, TEXTURE)},  {18, V(0, DIR)},
     {19, V(0, FOCUS)},   {20, V(0, LEVEL)},   {21, V(0, MUTE)},    {22, V(0, PAN)},      {23, V(0, DRIVE)},
@@ -3719,7 +4206,85 @@ static const struct {
     {119, P_HIGH},
 };
 #undef V
-#define NMIDI_CC ((int)(sizeof midi_cc_map / sizeof midi_cc_map[0]))
+#define NMIDI_CC ((int)(sizeof midi_cc_default / sizeof midi_cc_default[0]))
+
+/* The CCs in use: RadioScan's own above, unless MIDI LEARN has changed them (R2 on a setting, then move a knob), kept
+ * in midimap.txt ("cc <number> <setting's key>" a line; the file is the whole map). A setting has one CC, on any
+ * channel; the AUDIO page's MIDI MAP puts RadioScan's back. */
+
+static void midimap_default(void)
+{
+    for (int c = 0; c < 128; c++) midi_map[c] = -1;
+    for (int i = 0; i < NMIDI_CC; i++) midi_map[midi_cc_default[i].cc] = midi_cc_default[i].id;
+}
+
+static void midimap_save(void)
+{
+    FILE *f = fopen(midimap_path, "w");
+    if (!f) { toast("could not save midimap.txt"); return; }
+    fprintf(f, "# RadioScan's MIDI map: cc <number> <setting>, any channel (MIDI LEARN writes it; delete it for the default)\n");
+    for (int c = 0; c < 128; c++)
+        if (midi_map[c] >= 0) fprintf(f, "cc %d %s\n", c, param_info[midi_map[c]].key);
+    fclose(f);
+}
+
+static void midimap_load(void)
+{
+    snprintf(midimap_path, sizeof midimap_path, "%s/midimap.txt", app_dir);
+    midimap_default();
+    FILE *f = fopen(midimap_path, "r");
+    if (!f) return;
+    for (int c = 0; c < 128; c++) midi_map[c] = -1;
+    char l[256], key[96];
+    int cc, n = 0;
+    while (fgets(l, sizeof l, f))
+        if (sscanf(l, "cc %d %95s", &cc, key) == 2 && cc >= 0 && cc < 128)
+            for (int i = 0; i < P_COUNT; i++)
+                if (!strcmp(param_info[i].key, key)) { midi_map[cc] = (short)i; n++; }
+    fclose(f);
+    fprintf(stderr, "radioscan: MIDI map from midimap.txt, %d CCs\n", n);
+}
+
+/* the CC a setting answers to, or -1 */
+static int midimap_cc_of(int id)
+{
+    for (int c = 0; c < 128; c++)
+        if (midi_map[c] == id) return c;
+    return -1;
+}
+
+/* MIDI LEARN: R2 on a setting (EDIT's settings pages and MIX) waits for a CC; R2 again lets it be, X forgets the
+ * setting's CC */
+static int learn_id = -1;
+static void learn_toggle(int id)
+{
+    if (id < 0) return;
+    learn_id = learn_id == id ? -1 : id;
+    if (learn_id >= 0) toast("MIDI LEARN: move a knob for %s  (R2: cancel, X: no CC)", param_label(id, synth_params(syn)));
+    else toast("MIDI LEARN off");
+}
+static void learn_forget(void)
+{
+    int c = midimap_cc_of(learn_id);
+    if (c >= 0) midi_map[c] = -1, midimap_save();
+    toast("%s: no CC", param_label(learn_id, synth_params(syn)));
+    learn_id = -1;
+}
+
+static void midimap_reset(void)
+{
+    unlink(midimap_path);
+    midimap_default();
+    learn_id = -1;
+    ev("MIDI map: RadioScan's own");
+}
+
+static int midimap_count(void)
+{
+    int n = 0;
+    for (int c = 0; c < 128; c++) n += midi_map[c] >= 0;
+    return n;
+}
 
 /* a setting stepped in whole numbers: a choice, or a count */
 static int param_whole(int id)
@@ -3737,20 +4302,29 @@ static float midi_cc_value(int id, int v)
     return param_whole(id) ? roundf(y) : y;
 }
 
-static int midi_cc(int cc, int v)
+static int midi_cc(int ch, int cc, int v)
 {
-    for (int i = 0; i < NMIDI_CC; i++)
-        if (midi_cc_map[i].cc == cc) {
-            int id = midi_cc_map[i].id;
-            float x = midi_cc_value(id, v);
-            if (id == P_BPM && (sync_status()->following || midi_following())) return 1; /* the lead unit sets the tempo */
-            if (x != synth_get_param(syn, id)) {
-                synth_set_param(syn, id, x);
-                ui.dirty_settings = 1;
-            }
-            return 1;
-        }
-    return 0;
+    (void)ch;
+    if (cc < 0 || cc > 127) return 0;
+    if (learn_id >= 0) { /* MIDI LEARN: this CC is the setting's now, and its only one */
+        for (int c = 0; c < 128; c++)
+            if (midi_map[c] == learn_id) midi_map[c] = -1;
+        midi_map[cc] = (short)learn_id;
+        midimap_save();
+        toast("CC %d: %s", cc, param_label(learn_id, synth_params(syn)));
+        ev("MIDI LEARN: CC %d is %s", cc, param_info[learn_id].key);
+        learn_id = -1;
+        return 1;
+    }
+    int id = midi_map[cc];
+    if (id < 0) return 0;
+    float x = midi_cc_value(id, v);
+    if (id == P_BPM && (sync_status()->following || midi_following())) return 1; /* the lead unit sets the tempo */
+    if (x != synth_get_param(syn, id)) {
+        synth_set_param(syn, id, x);
+        ui.dirty_settings = 1;
+    }
+    return 1;
 }
 
 /* each voice's held keys, oldest first, and its PITCH before the first */
@@ -3760,11 +4334,13 @@ static struct {
     float base;
 } midi_keys[2];
 
+static float midi_bend[2]; /* each voice's pitch bend, in semitones (two either way) */
+
 static void midi_pitch(int o)
 {
     int id = P_A_TUNE + o * OSC_STRIDE;
     float t = midi_keys[o].n ? midi_keys[o].base + (midi_keys[o].key[midi_keys[o].n - 1] - 60) : midi_keys[o].base;
-    synth_set_param(syn, id, t); /* clamped to the setting's two octaves */
+    synth_set_param(syn, id, t + midi_bend[o]); /* clamped to the setting's two octaves */
 }
 
 static void midi_note(int o, int key, int on)
@@ -3779,7 +4355,7 @@ static void midi_note(int o, int key, int on)
             break;
         }
     if (on) {
-        if (!h->n) h->base = synth_get_param(syn, P_A_TUNE + o * OSC_STRIDE);
+        if (!h->n) h->base = synth_get_param(syn, P_A_TUNE + o * OSC_STRIDE) - midi_bend[o];
         if (h->n == (int)sizeof h->key) memmove(&h->key[0], &h->key[1], (size_t)--h->n);
         h->key[h->n++] = (unsigned char)key;
     } else if (!h->n && !was_held)
@@ -3797,9 +4373,19 @@ static void midi_poll(void)
     }
     int kind, ch, a, b;
     while (midi_take(&kind, &ch, &a, &b)) {
-        if (kind == 0xb0) midi_cc(a, b);
-        else if (ch < 2) midi_note(ch, a, kind == 0x90);
+        if (kind == 0xb0 && (a == 120 || a == 123)) { /* all sound / notes off: every key let go */
+            for (int o = 0; o < 2; o++)
+                if (midi_keys[o].n) midi_keys[o].n = 0, midi_pitch(o);
+        } else if (kind == 0xb0) midi_cc(ch, a, b);
+        else if (kind == 0xe0 && ch < 2) { /* pitch bend: two semitones either way, on the voice's pitch */
+            float was = midi_bend[ch];
+            int v = ((b << 7) | a) - 8192;
+            midi_bend[ch] = v / (v > 0 ? 8191.0f : 8192.0f) * 2.0f; /* all the way up: two exactly */
+            if (!midi_keys[ch].n) midi_keys[ch].base = synth_get_param(syn, P_A_TUNE + ch * OSC_STRIDE) - was;
+            midi_pitch(ch);
+        } else if (ch < 2 && (kind == 0x90 || kind == 0x80)) midi_note(ch, a, kind == 0x90);
     }
+    midi_tick();
 }
 
 /* the implementation chart's CC table, as Markdown (--midi-chart) */
@@ -3807,10 +4393,10 @@ static int midi_chart(void)
 {
     printf("| CC | Setting | Range |\n|---|---|---|\n");
     for (int i = 0; i < NMIDI_CC; i++) {
-        int id = midi_cc_map[i].id;
+        int id = midi_cc_default[i].id;
         const ParamInfo *pi = &param_info[id];
         const char *who = id >= P_A_STATION && id < P_B_STATION ? "Voice A " : id >= P_B_STATION && id < P_BPM ? "Voice B " : "";
-        printf("| %d | %s%s | ", midi_cc_map[i].cc, who, pi->label);
+        printf("| %d | %s%s | ", midi_cc_default[i].cc, who, pi->label);
         if (pi->choices) {
             int n = (int)(pi->max - pi->min) + 1;
             for (int k = 0; k < n; k++) {
@@ -3845,8 +4431,11 @@ static void mt_fresh(int mode, int clock_only, float lat)
     synth_set_param(syn, P_BPM, 80);
     synth_set_param(syn, P_MIDI, (float)mode);
     synth_set_param(syn, P_MIDI_START, (float)clock_only);
+    synth_set_param(syn, P_MIDI_START_OUT, 1);
+    synth_set_param(syn, P_MIDI_IN_DIV, CLKDIV_X1);
+    synth_set_param(syn, P_MIDI_OUT_DIV, CLKDIV_X1);
     midi_reset();
-    midi_set_latency(lat);
+    clock_latency(lat);
     mt_render(48000); /* the stop's fade over */
 }
 
@@ -3854,7 +4443,7 @@ static void mt_fresh(int mode, int clock_only, float lat)
 static int clock_test(void)
 {
     enum { RATE = 48000 };
-    midi_set_clock(&midi_clock);
+    midi_set_host(&midi_clock);
     const uint8_t start = 0xfa, stop = 0xfc, tick = 0xf8;
     /* AUTO follows and sends, SEND only sends, FOLLOW only follows, OFF neither */
     int got[NMIDIMODE][2], modes_ok = 1;
@@ -3926,6 +4515,40 @@ static int clock_test(void)
     int only_ok = start_ignored && stop_ignored && tempo;
     printf("miditest clock only: START ignored %d, STOP ignored %d, the tempo followed %d: %d\n", start_ignored,
            stop_ignored, tempo, only_ok);
+
+    /* IN DIV 1/2: a 120 BPM clock in plays the rhythms at 60; OUT DIV x2 with START OUT off: 48 ticks a beat out,
+     * and no START or STOP */
+    mt_fresh(MIDI_AUTO, 0, 0.f);
+    synth_set_param(syn, P_MIDI_IN_DIV, CLKDIV_HALF);
+    midi_feed_at(&start, 1, t);
+    for (int i = 0; i < 96; i++) {
+        t += 20833;
+        midi_feed_at(&tick, 1, t);
+        mt_render(1000);
+    }
+    float half = synth_get_param(syn, P_BPM);
+    midi_feed_at(&stop, 1, t);
+    mt_fresh(MIDI_AUTO, 0, 0.f);
+    synth_set_param(syn, P_BPM, 120);
+    synth_set_param(syn, P_MIDI_OUT_DIV, CLKDIV_X2);
+    synth_set_param(syn, P_MIDI_START_OUT, 0);
+    synth_set_running(syn, 1);
+    int dticks = 0, dstarts = 0, dstops = 0;
+    for (int i = 0; i < 200; i++) {
+        mt_render(RATE / 100);
+        t += 10000;
+        int k = midi_clock_step(t, out, sizeof out);
+        for (int j = 0; j < k; j++)
+            dticks += out[j] == 0xf8, dstarts += out[j] == 0xfa;
+    }
+    synth_set_running(syn, 0);
+    n = midi_clock_step(t + 10000, out, sizeof out);
+    for (int k = 0; k < n; k++)
+        dstops += out[k] == 0xfc;
+    int div_ok = fabsf(half - 60.f) < 0.5f && abs(dticks - 192) <= 1 && !dstarts && !dstops;
+    printf("miditest clock divide: IN DIV 1/2 plays a 120 BPM clock at %.1f (want 60), OUT DIV x2 sends %d ticks in "
+           "2 s at 120 BPM (want 192), START OUT off: START %d STOP %d: %d\n", half, dticks, dstarts, dstops, div_ok);
+    mt_fresh(MIDI_AUTO, 0, 0.f);
 
     /* plain MIDI clock at 250 BPM (a tick every 10 ms), each up to 2 ms late at random: how much the sound
      * wobbles around its average offset */
@@ -4068,13 +4691,14 @@ static int clock_test(void)
     printf("miditest link usb: descriptors %d (%d bytes), a linked Brick found, the memory stick passed over: %d\n",
            desc, dn, usb_ok);
     midi_reset();
-    return modes_ok && out_ok && only_ok && tick_ok && link_ok && usb_ok;
+    return modes_ok && out_ok && only_ok && div_ok && tick_ok && link_ok && usb_ok;
 }
 
 /* --miditest: notes play each voice's pitch and give it back, CCs set the settings */
 static int midi_test(void)
 {
     syn = synth_create(48000);
+    midimap_default(); /* RadioScan's own map, whatever midimap.txt says */
     int ok = 1;
     synth_set_param(syn, P_A_TUNE, 3);
     uint8_t m[] = {0x90, 64, 100,  /* A: +4 from its +3 */
@@ -4105,8 +4729,133 @@ static int midi_test(void)
                 synth_get_param(syn, P_B_MUTE) == 1 && !synth_get_param(syn, P_A_MUTE) &&
                 fabsf(synth_get_param(syn, P_B_SIZE) - param_info[P_B_SIZE].min) < 0.01f;
     printf("miditest cc: morph 1, BPM the lowest, B muted, B size the smallest: %d\n", cc_ok);
-    ok = notes_ok && cc_ok && clock_test();
+
+    /* pitch bend: two semitones either way on the voice's pitch, and back */
+    synth_set_param(syn, P_A_TUNE, 3);
+    uint8_t bend_up[] = {0xe0, 127, 127}, bend_mid[] = {0xe0, 0, 64}, bend_down[] = {0xe0, 0, 0};
+    midi_feed(bend_up, 3), midi_poll();
+    float bu = synth_get_param(syn, P_A_TUNE);
+    midi_feed(bend_down, 3), midi_poll();
+    float bd = synth_get_param(syn, P_A_TUNE);
+    midi_feed(bend_mid, 3), midi_poll();
+    float bm = synth_get_param(syn, P_A_TUNE);
+    int bend_ok = fabsf(bu - 5.f) < 0.01f && fabsf(bd - 1.f) < 0.01f && fabsf(bm - 3.f) < 0.01f;
+    printf("miditest bend: up %.2f (want 5), down %.2f (want 1), centred %.2f (want 3): %d\n", bu, bd, bm, bend_ok);
+
+    /* MIDI LEARN: CC 70 (not one of RadioScan's) becomes the morph's, its only one (26 lets it be), kept in midimap.txt and read back */
+    char dir[] = "/tmp/rs-learn-XXXXXX";
+    int learn_ok = 0;
+    if (mkdtemp(dir)) {
+        snprintf(app_dir, sizeof app_dir, "%s", dir);
+        midimap_load();
+        synth_set_param(syn, P_MORPH, 0);
+        learn_toggle(P_MORPH);
+        uint8_t l1[] = {0xb3, 70, 10}, l2[] = {0xb0, 26, 127}, l3[] = {0xb0, 70, 127};
+        midi_feed(l1, 3), midi_poll(); /* learnt: this value isn't applied */
+        int learnt = learn_id < 0 && midi_map[70] == P_MORPH && midi_map[26] < 0;
+        midi_feed(l2, 3), midi_poll();
+        int old_gone = synth_get_param(syn, P_MORPH) == 0;
+        midi_feed(l3, 3), midi_poll();
+        int moves = synth_get_param(syn, P_MORPH) == 1;
+        midimap_default();
+        midimap_load(); /* read back */
+        int kept = midi_map[70] == P_MORPH && midi_map[26] < 0 && midimap_count() == NMIDI_CC;
+        learn_toggle(P_MORPH);
+        learn_forget(); /* X: no CC */
+        int forgot = midimap_cc_of(P_MORPH) < 0;
+        midimap_reset();
+        int reset = midi_map[26] == P_MORPH && midi_map[70] < 0;
+        learn_ok = learnt && old_gone && moves && kept && forgot && reset;
+        printf("miditest learn: CC 70 learnt %d, the old CC let go %d, it moves the morph %d, kept in midimap.txt %d, "
+               "forgotten %d, the default back %d: %d\n", learnt, old_gone, moves, kept, forgot, reset, learn_ok);
+        char rm[64];
+        snprintf(rm, sizeof rm, "rm -rf %s", dir);
+        if (system(rm) != 0) { /* left in /tmp */ }
+        midimap_default();
+    }
+    ok = notes_ok && cc_ok && bend_ok && learn_ok && clock_test();
     printf("miditest: %s\n", ok ? "all good" : "FAILED");
+    return !ok;
+}
+
+/* --inputtest: the live input's stage (the hum notches, the low cut, the gate, the channels) and a voice tuned to
+ * INPUT hearing it through its stream */
+static float it_gain(float f, float amp, int ch_in) /* a tone through the stage: what is left of it, after 1.5 s */
+{
+    static float in[1024 * 2];
+    double ph = 0, sum_in = 0, sum_out = 0;
+    live_apply();
+    for (int b = 0; b < 72; b++) { /* 72 blocks of 1024 frames: 1.5 s */
+        for (int i = 0; i < 1024; i++, ph += f / audio_rate) {
+            float x = amp * sinf(2.0f * (float)M_PI * (float)ph);
+            in[i * 2] = ch_in != 1 ? x : 0.0f, in[i * 2 + 1] = ch_in != 0 ? x : 0.0f;
+        }
+        live_prepare(in, 1024);
+        if (b >= 48)
+            for (int i = 0; i < 1024; i++) {
+                sum_in += (double)amp * amp / 2;
+                sum_out += (double)bufIn[i * 2 + (ch_in == 0)] * bufIn[i * 2 + (ch_in == 0)];
+            }
+    }
+    return (float)(10.0 * log10(sum_out / sum_in + 1e-20));
+}
+
+static int input_test(void)
+{
+    audio_rate = 48000;
+    in_set.gain_db = 0, in_set.mode = IN_STEREO, in_set.lowcut = 0, in_set.gate = 0;
+    in_set.hum = 2; /* 60 Hz */
+    float h1 = it_gain(60, 0.3f, 2), h3 = it_gain(180, 0.3f, 2), h4 = it_gain(240, 0.3f, 2), keep = it_gain(1000, 0.3f, 2);
+    in_set.hum = 1; /* 50 Hz */
+    float e1 = it_gain(50, 0.3f, 2), e2 = it_gain(100, 0.3f, 2), voice = it_gain(440, 0.3f, 2);
+    int hum_ok = h1 < -45 && h3 < -45 && h4 < -45 && e1 < -45 && e2 < -45 && fabsf(keep) < 0.5f && fabsf(voice) < 0.5f;
+    printf("inputtest hum: 60 Hz %.1f dB, 180 Hz %.1f, 240 Hz %.1f, 1 kHz %.2f; 50 Hz %.1f, 100 Hz %.1f, 440 Hz %.2f "
+           "(want under -45, the music within 0.5): %d\n", h1, h3, h4, keep, e1, e2, voice, hum_ok);
+    in_set.hum = 0, in_set.lowcut = 3; /* 120 Hz */
+    float rumble = it_gain(30, 0.3f, 2), above = it_gain(2000, 0.3f, 2);
+    int cut_ok = rumble < -20 && fabsf(above) < 0.5f;
+    printf("inputtest low cut 120 Hz: 30 Hz %.1f dB (want under -20), 2 kHz %.2f: %d\n", rumble, above, cut_ok);
+    in_set.lowcut = 0, in_set.gate = 3; /* below -50 dB */
+    float quiet = it_gain(1000, 0.001f, 2), loud = it_gain(1000, 0.1f, 2); /* -60 dB of hum left, then a phrase */
+    float after = it_gain(1000, 0.001f, 2);
+    int gate_ok = quiet < -60 && fabsf(loud) < 0.5f && after < -60;
+    printf("inputtest gate -50 dB: -60 dB shut %.1f dB, a phrase %.2f, shut again %.1f: %d\n", quiet, loud, after, gate_ok);
+    in_set.gate = 0, in_set.mode = IN_LEFT, in_set.gain_db = 6;
+    float left = it_gain(1000, 0.1f, 0); /* in on the left, heard on the right */
+    in_set.mode = IN_MONO, in_set.gain_db = 0;
+    float mono = it_gain(1000, 0.1f, 0); /* half of the left on each side */
+    int mode_ok = fabsf(left - 6.0f) < 0.1f && fabsf(mono + 6.02f) < 0.1f;
+    printf("inputtest channels: LEFT ONLY +6 dB on the right %.2f (want 6), MONO %.2f (want -6): %d\n", left, mono, mode_ok);
+
+    /* a voice tuned to INPUT: its stream plays this block's input */
+    in_set.mode = IN_STEREO, in_set.lowcut = 0, in_set.hum = 0, in_set.gate = 0;
+    live_apply();
+    stream_set_live(live_read);
+    Stream *s = stream_create(audio_rate);
+    stream_play(s, "input://");
+    static float in[256 * 2], out[256 * 2];
+    float diff = 0, peak = 0;
+    for (int b = 0; b < 40; b++) {
+        for (int i = 0; i < 256; i++) in[i * 2] = 0.5f * sinf(i * 0.1f + b), in[i * 2 + 1] = -in[i * 2];
+        live_prepare(in, 256);
+        stream_read(s, out, 256);
+        if (b >= 20)
+            for (int i = 0; i < 512; i++) diff = fmaxf(diff, fabsf(out[i] - in[i])), peak = fmaxf(peak, fabsf(out[i]));
+    }
+    char st_line[128];
+    stream_status(s, st_line, sizeof st_line);
+    int playing = stream_state(s) == ST_PLAYING;
+    live_prepare(NULL, 256); /* no input: silence, not the last block again */
+    stream_read(s, out, 256);
+    int silent = fabsf(out[511]) < 1e-6f;
+    stream_play(s, "link://");
+    int no_link = stream_state(s) == ST_PLAYING; /* offered, quiet until a leader sends */
+    stream_destroy(s);
+    int feed_ok = playing && diff < 1e-6f && peak > 0.4f && silent && no_link;
+    printf("inputtest feed: \"%s\", the input as it came %d (off by %.2g), silent without it %d, BRICK LINK quiet %d: %d\n",
+           st_line, playing && diff < 1e-6f && peak > 0.4f, diff, silent, no_link, feed_ok);
+    int ok = hum_ok && cut_ok && gate_ok && mode_ok && feed_ok;
+    printf("inputtest: %s\n", ok ? "all good" : "FAILED");
     return !ok;
 }
 
@@ -4244,6 +4993,7 @@ int main(int argc, char **argv)
     if (argc >= 2 && !strcmp(argv[1], "--miditest")) return midi_test();
 
     if (argc >= 2 && !strcmp(argv[1], "--jumptest")) return jump_test();
+    if (argc >= 2 && !strcmp(argv[1], "--inputtest")) return input_test();
     if (argc >= 2 && !strcmp(argv[1], "--ledtest")) return led_test(argc > 2 ? argv[2] : ".");
 #ifndef RS_DEVICE
     if (argc >= 2 && !strcmp(argv[1], "--joytest")) return joy_test();
@@ -4304,13 +5054,27 @@ int main(int argc, char **argv)
         if (argc >= 5) shot_tab = atoi(argv[4]);
     }
 
-    fprintf(stderr, "radioscan v" RS_VERSION " for TrimUI\n");
+    fprintf(stderr, "radioscan v" RS_VERSION " for TrimUI (brickio " RS_BRICKIO ")\n");
+    /* the sound: brickio's, unless RS_AUDIO_PATH=sdl keeps the old SDL path */
+    { const char *ap = getenv("RS_AUDIO_PATH");
+      use_bio = !(ap && !strcasecmp(ap, "sdl")); }
+    /* brickio's audio threads get cores of their own: before SDL's threads, the streams' and MIDI's start. ua_pin
+     * also starts brickio's audio mode (full speed, interrupts off the audio cores; RS_TUNE=0: not) and loads its
+     * newer USB audio driver (snd-usb-audio-bk.ko, shipped beside the app; RS_DRIVER=builtin: not). The audio mode
+     * would turn Wi-Fi off once the app is done with the network: RadioScan never is (the stations, Wi-Fi sync, the
+     * update check), so it is kept, whatever launch.sh says, and ua_wifi(0) is never called. ua_stop on the way out,
+     * however main returns: the driver's safety net counts a run that never gets there as a crash */
+    if (!shot && use_bio) {
+        setenv("RS_WIFI", "1", 1);
+        ua_pin("RS");
+        atexit(ua_stop);
+    }
     if (!shot) perf_init("RS", NULL); /* the performance log, in log.txt (RS_LOG); one build for both devices */
     ev_t0 = perf_now_us();
     perf_before_stat(ev_flush); /* the event log is written out with each STAT line, so the lines stay in order */
     /* 1 GB: the program and its buffers stay in memory, so the sound never waits for a page to be read back in */
 #ifdef RS_DEVICE
-    if (!shot && (!getenv("RS_MLOCK") || atoi(getenv("RS_MLOCK"))) && mlockall(MCL_CURRENT | MCL_FUTURE) != 0)
+    if (!shot && !use_bio && (!getenv("RS_MLOCK") || atoi(getenv("RS_MLOCK"))) && mlockall(MCL_CURRENT | MCL_FUTURE) != 0)
         fprintf(stderr, "radioscan: could not lock memory\n");
 #endif
     SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, getenv("RS_SCALE") ? getenv("RS_SCALE") : "linear");
@@ -4353,10 +5117,27 @@ int main(int argc, char **argv)
     st_next[1] = stream_create(audio_rate);
     if (!syn || !st[0] || !st[1]) { fprintf(stderr, "out of memory\n"); return 1; }
     init_common();
+    stream_set_live(live_read); /* INPUT and BRICK LINK, the live feeds */
+    live_apply();
     int audio_ok = 0;
     if (!shot) {
-        audio_ok = audio_open(pick_output());
+        if (use_bio) {
+            /* lib/brickio: a USB interface first, straight through ALSA (DUPLEX on one interface, its input the live
+             * feed), the system's default otherwise; it follows hot-plugging and keeps its choices in audio.txt */
+            static char audio_txt[PATH_MAX + 16];
+            bio_settings(audio_txt, sizeof audio_txt);
+            UaConfig ac = {.app = "RS", .process = bio_process, .log = perf_log, .settings = audio_txt,
+                           .opened = bio_opened, .rate = audio_rate};
+            ua_start(&ac);
+            bio_tick();
+            UaStatus a;
+            ua_status(&a);
+            audio_ok = a.out_name[0] != 0;
+            buffer = a.buffer;
+        } else
+            audio_ok = audio_open(pick_output());
         if (!audio_ok) toast("audio device unavailable");
+        perf_log("AUDIO", "path: %s", use_bio ? "brickio " RS_BRICKIO " (lib/brickio)" : "SDL (RS_AUDIO_PATH=sdl)");
     }
 
     if (shot) {
@@ -4435,12 +5216,16 @@ int main(int argc, char **argv)
     fprintf(stderr, "radioscan v" RS_VERSION ": update check %s, from %s\n", update_auto ? "on" : "off", update_asset());
     fprintf(stderr, "radioscan: audio %s at %d Hz, %d frames/buffer\n", audio_ok ? "open" : "FAILED", audio_rate, buffer);
     ui.running = 1;
-    midi_set_clock(&midi_clock);
+    midi_set_host(&midi_clock);
     /* the clock out leaves as the sound is heard: the audio clock, else the device's buffer behind the synth */
-    midi_set_latency((float)buffer / audio_rate);
-    midi_start();
-    if (!getenv("RS_MIDI") || atoi(getenv("RS_MIDI")) != 0)
-        link_follow_start(); /* the bottom port as a clock link: a Brick with a hub can lead this one (link.h) */
+    if (use_bio) bio_latency(); /* set as the device opened: again only if it changed */
+    else clock_latency((float)(audio_latency >= 0 ? audio_latency : buffer) / audio_rate);
+    /* brickio's MIDI reader and its clock (mclockio), and the bottom port as the Brick link: a Brick with a hub can
+     * lead this one, its clock and (BRICK LINK) its sound (RS_MIDI=0: none of it) */
+    if (!getenv("RS_MIDI") || atoi(getenv("RS_MIDI")) != 0) {
+        midi_io_start();
+        link_audio = midi_link_audio_on();
+    }
     perf_log("START", "running after %.2f s", (perf_now_us() - ev_t0) / 1e6);
     ev("start (event times are seconds since the app started, as the performance log's)");
     while (ui.running && !got_signal) {
@@ -4448,6 +5233,7 @@ int main(int argc, char **argv)
         Uint32 now = SDL_GetTicks();
         while (SDL_PollEvent(&e)) on_event(&e, now);
         midi_poll();
+        if (use_bio) bio_tick();
         held_keys_update(now);
         logic_update(now);
         sync_poll(now_us());
@@ -4461,13 +5247,13 @@ int main(int argc, char **argv)
     }
 
     ev("quit");
+    midi_io_stop(); /* the clock, the readers, the link's sound, and the bottom port given back */
+    sync_close();
+    save_settings();
+    if (use_bio) ua_stop(); /* brickio's SUMMARY into the log, the system put back, the driver's safety net cleared */
     ev_flush();
     ringleds_close();
     perf_close();
-    link_follow_stop(); /* the bottom port given back */
-    midi_stop();
-    sync_close();
-    save_settings();
     pthread_mutex_lock(&dev_mx);
     if (adev) SDL_CloseAudioDevice(adev);
     adev = 0;

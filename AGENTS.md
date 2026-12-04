@@ -18,24 +18,38 @@ path, `pip install ziglang==0.14.1`.
 minutes after the last press): `idle_inhibit` re-set every 2 s and `caffeine`, given back on exit. The block
 is the same in Jaffedrone, Columbia Street, HI5, RadioScan and Conduit; keep the copies the same.
 
+`lib/brickio` is a copy of sydilaxe/Brickio-dev's `src/` (the version in `lib/brickio/BRICKIO_VERSION`), the
+TrimUI apps' shared USB audio (`usbaudio`, `duplex`, `aring`), MIDI reader (`midi`), musical clock (`mclock`,
+`mclockio`), Brick link (`link`, `linkpos`, `blinkauto` and `blink*` for the leader's sound), Wi-Fi sync (`sync`),
+audio clock (`aclock`) and performance log (`perflog`). Never edit it here: change Brickio-dev, then refresh the
+copy with its `tools/brickio-sync.sh <ref> lib/brickio`, so Columbia Street, Jaffedrone, Conduit and RadioScan stay
+the same. The app's own MIDI (`src/midi.c`: notes, bend, CCs, the RHYTHM page's clock settings) is named apart
+from brickio's (`midi_io_start`, `midi_set_host`).
+
 The platform layer lives in `src/main.c` (the screen, input and sound device sections and `main`): the 640x480
 pages are drawn into a software surface as on the Miyoo and scaled to the screen with an SDL2 renderer; the TrimUI's
 buttons come in as MustardOS's "muOS-Keys" joystick (any other controller is ignored), with the Brick or
 Brick Pro numbering told apart by the controller's product id, else MustardOS's board name (`RS_JOYMAP` remaps
-them); the sound device follows a USB sound card when one is
-plugged in. Everything else (the synth in `src/dsp.c`, streams, stations, Wi-Fi sync, the updater) is shared with
+them); the sound goes through brickio's `usbaudio` (`bio_process`): a USB interface's output takes over and its input
+is the live feed `input://` (the INPUT station; `link://`, BRICK LINK, is a leading Brick's sound), conditioned by
+the AUDIO page's input stage (gain, channels, hum notches, low cut, gate) in `live_prepare`. `RS_AUDIO_PATH=sdl`
+keeps the old SDL-only path (`audio_cb`, no input) working; the whole-app test runs both. `ua_pin` (first in `main`,
+for the app run only, never the test modes) also starts brickio's audio mode (`tune`) and loads its newer USB audio
+driver (`kdrv`, `snd-usb-audio-bk.ko` from `lib/brickio/kmod`, shipped in the package beside the binary). RadioScan
+needs Wi-Fi the whole time: it sets `RS_WIFI=1` before `ua_pin` and never calls `ua_wifi(0)`. `ua_stop` must run
+however `main` ends (it is also registered with `atexit`): the driver's safety net counts a run that never gets
+there as a crash and turns the driver off (`driver-off.txt`). Everything else (the synth in `src/dsp.c`, streams, stations, Wi-Fi sync, the updater) is shared with
 the Miyoo version: keep it the same so changes can be carried across in either direction. The updater differs in
 one place: it fetches the release file `RadioScan-mustardos.muxapp`.
 
-`src/midi.c` is USB MIDI: notes and CCs for the main thread, and the MIDI clock in and out, run from the MIDI thread
-through the main program's clock (`MidiClock`, the same calls Wi-Fi sync makes). `src/link.c` is the clock link
-between Bricks (a follower's bottom port as a USB gadget through configfs and FunctionFS, found and driven by the
-leader through usbfs); keep it and the link's messages in `midi.c` the same as Columbia Street's, HI5's and
-Jaffedrone's (`link.c` differs only in `RS_LINK` and calling `midi_feed_at`), so the apps link to each other.
-`radioscan --miditest` checks the clock and the link.
+`src/midi.c` is USB MIDI on brickio: notes, bend and CCs queued for the main thread (the CC map and MIDI learn,
+`midimap.txt`, are in `main.c`), and the RHYTHM page's clock settings applied to brickio's `mclock`, which follows
+and sends the clock through the main program's clock (`MidiClock`, the same calls Wi-Fi sync makes). The clock link
+between Bricks is brickio's `link.c` (started as "RS"), so the apps link to each other. `radioscan --miditest`
+checks the notes, bend, learn, the clock and the link; `radioscan --inputtest` the live input's stage and feed.
 
-`src/perflog.c` (the performance log in `log.txt`, `RS_LOG`) and `Apps/RadioScan/sysinfo.sh` (`sysinfo.txt`) are
-shared with HI5 (and `sysinfo.sh` with Jaffedrone); keep the copies the same. So is `src/ringleds.c`, the Brick
+`lib/brickio/perflog.c` (the performance log in `log.txt`, `RS_LOG`) and `Apps/RadioScan/sysinfo.sh`
+(`sysinfo.txt`) are shared with HI5 (and `sysinfo.sh` with Jaffedrone); keep `sysinfo.sh` the same. So is `src/ringleds.c`, the Brick
 Pro's lights. The audio callback only calls
 `perf_audio_begin` / `perf_audio_end`; the event log is written out with each STAT line.
 

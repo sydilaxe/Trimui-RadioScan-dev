@@ -36,6 +36,15 @@ static const char *const outputs[] = {"STEREO", "MONO + CLOCK", NULL};
 static const char *const clk_sides[] = {"RIGHT", "LEFT", NULL};
 static const char *const midi_modes[] = {"AUTO", "SEND", "FOLLOW", "OFF", NULL};
 static const char *const midi_starts[] = {"FOLLOW", "IGNORE", NULL};
+static const char *const midi_start_outs[] = {"OFF", "ON", NULL};
+/* as Jaffedrone's MIDI page: the clock's tempo to the rhythms' */
+static const char *const clkdivs[] = {"1/4", "1/3", "1/2", "2/3", "x1", "3/2", "x2", "x3", "x4", NULL};
+static const int clkdiv_r[][2] = {{1, 4}, {1, 3}, {1, 2}, {2, 3}, {1, 1}, {3, 2}, {2, 1}, {3, 1}, {4, 1}};
+double clkdiv_ratio(int i)
+{
+    i = i < 0 || i >= NCLKDIV ? CLKDIV_X1 : i;
+    return (double)clkdiv_r[i][0] / clkdiv_r[i][1];
+}
 static const char *const ppqns[] = {"1", "2  PO / VOLCA", "4", "8", "16", "24  DIN", "32", NULL};
 static const int ppqn_values[] = {1, 2, 4, 8, 16, 24, 32};
 int clk_ppqn_value(int i) { return ppqn_values[i < 0 ? 0 : i > 6 ? 6 : i]; }
@@ -111,6 +120,9 @@ const ParamInfo param_info[P_COUNT] = {
     [P_CLK_PULSE] = {"clock_pulse", "Pulse Width", PAGE_RHYTHM, 1, 20, 5, 1, 0, "ms", NULL},
     [P_MIDI]       = {"midi_clock", "MIDI Clock", PAGE_RHYTHM, 0, 3, 0, 1, 0, "", midi_modes},
     [P_MIDI_START] = {"midi_start", "MIDI Start/Stop", PAGE_RHYTHM, 0, 1, 0, 1, 0, "", midi_starts},
+    [P_MIDI_START_OUT] = {"midi_start_out", "MIDI Start Out", PAGE_RHYTHM, 0, 1, 1, 1, 0, "", midi_start_outs},
+    [P_MIDI_IN_DIV]    = {"midi_in_div", "MIDI In Div", PAGE_RHYTHM, 0, 8, 4, 1, 0, "", clkdivs},
+    [P_MIDI_OUT_DIV]   = {"midi_out_div", "MIDI Out Div", PAGE_RHYTHM, 0, 8, 4, 1, 0, "", clkdivs},
     [P_VOCODE]     = {"vocode", "Vocode", PAGE_ENGINE, 0, 2, 0, 1, 0, "", vocodes},
     [P_VOCODE_AMT] = {"vocode_amt", "Vocode Amount", PAGE_ENGINE, 0, 1, 0.8f, 0.05f, 0, "", NULL},
     [P_BANDS]      = {"bands", "Vocode Bands", PAGE_ENGINE, 0, 4, 2, 1, 0, "", band_names},
@@ -159,7 +171,7 @@ const char *param_section(int id)
     if (id >= P_X_GATE_ON) return "RHYTHM CROSS";
     if (id <= P_FADE) return "CLOCK";
     if (id <= P_CLK_PULSE) return "CLOCK OUT";
-    if (id <= P_MIDI_START) return "MIDI CLOCK";
+    if (id <= P_MIDI_OUT_DIV) return "MIDI CLOCK";
     if (id <= P_CONVERSE) return "CROSS";
     if (id <= P_ROOT) return "KEY";
     if (id <= P_CRUSH) return "SHAPE";
@@ -717,7 +729,7 @@ static int dice_excluded(int id)
     int o = osc_of(id);
     int f = o >= 0 ? osc_field(id) : id;
     return f == P_A_STATION || f == P_A_FOCUS || f == P_A_DRIVE || f == P_A_MUTE || id == P_VOLUME || id == P_BPM || id == P_SYNC || id == P_FADE || id == P_ROOT ||
-           (id >= P_OUTPUT && id <= P_MIDI_START) ||
+           (id >= P_OUTPUT && id <= P_MIDI_OUT_DIV) ||
            (id >= P_CROSS_LEVEL && id <= P_AUTO_LEVEL); /* the effect returns stay where the player set them */
 }
 

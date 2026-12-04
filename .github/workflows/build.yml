@@ -147,7 +147,7 @@ jobs:
       - name: Self-update test against a local fake GitHub
         run: |
           # the MustardOS package: the app folder in "RadioScan/", with mux_launch.sh
-          mkdir -p rel/RadioScan && cp -r Apps/RadioScan/. mustardos/mux_launch.sh build/desktop/radioscan rel/RadioScan/
+          mkdir -p rel/RadioScan && cp -r Apps/RadioScan/. mustardos/mux_launch.sh build/desktop/radioscan lib/brickio/kmod/snd-usb-audio-bk.ko rel/RadioScan/
           echo 9.9.9 > rel/RadioScan/VERSION
           (cd rel && zip -qr RadioScan-mustardos.muxapp RadioScan)
           python3 tools/fake_github.py rel --port 8767 --tag v9.9.9 --asset RadioScan-mustardos.muxapp &
@@ -159,6 +159,7 @@ jobs:
           cmp u/mux_launch.sh rel/RadioScan/mux_launch.sh
           test -x u/mux_launch.sh
           cmp u/wav/README.txt rel/RadioScan/wav/README.txt   # files in the wav folder come along too
+          cmp u/snd-usb-audio-bk.ko rel/RadioScan/snd-usb-audio-bk.ko   # brickio's USB audio driver comes along
           test "$(cat u/VERSION)" = 9.9.9
           test "$(cat u/stations.txt)" = 'Mine|http://example.com/mine|music'   # the user's stations are kept
           if ls u/*.new 2>/dev/null; then echo "::error::.new files were left behind"; exit 1; fi
@@ -181,12 +182,19 @@ jobs:
           grep -q "^miditest modes .*: 1$" midi.txt
           grep -q "^miditest clock out: .*: 1$" midi.txt
           grep -q "^miditest clock only: .*: 1$" midi.txt
+          grep -q "^miditest clock divide: .*: 1$" midi.txt
+          grep -q "^miditest bend: .*: 1$" midi.txt
+          grep -q "^miditest learn: .*: 1$" midi.txt
           grep -q "^miditest clock in at 250 BPM: .*: 1$" midi.txt
           grep -q "^miditest link sync: .*: 1$" midi.txt
           grep -q "^miditest link usb: .*: 1$" midi.txt
           ./build/desktop/radioscan --midi-chart > cc.md
           sed -n '/<!-- cc table -->/,/<!-- end cc table -->/p' docs/MIDI.md | sed '1d;$d' | diff cc.md -
 
+      - name: The live input (hum notches, low cut, gate, channels) and a voice tuned to INPUT
+        run: |
+          ./build/desktop/radioscan --inputtest | tee input.txt
+          grep -q "inputtest: all good" input.txt
       - name: The click check (JUMP) finds a click and nothing in a tone, a square wave or a crushed sound
         run: ./build/desktop/radioscan --jumptest
       - name: The Brick Pro's lights (rings, level bar, beat) against a stand-in LED driver
@@ -210,8 +218,26 @@ jobs:
           # the performance log: the system, a status line, the session's summary
           grep -q " SYS   " a/log.txt
           grep -q " STAT  audio load avg .* dropouts .* screen .* fps" a/log.txt
-          grep -q " AUDIO SDL .* driver: 48000 Hz, 2 channels" a/log.txt
           grep -q " END   session " a/log.txt
+          # the sound through brickio (lib/brickio's usbaudio): the output, the input as a live feed, the clock's latency
+          grep -q " AUDIO out: .* 48000 Hz, 1024 frames" a/log.txt
+          grep -q " AUDIO live input: " a/log.txt
+          grep -q " AUDIO latency .* ms .*: the clock out" a/log.txt
+          grep -q " AUDIO path: brickio " a/log.txt
+          # brickio 0.4: the audio mode (off here: not root; on a Brick, Wi-Fi kept for the radio), the newer driver
+          # (no module here: the built-in one), the run's SUMMARY at the end, and the driver's safety net cleared
+          grep -q " AUDIO audio mode: " a/log.txt
+          grep -q " AUDIO driver: " a/log.txt
+          grep -q " SUMMARY .* output dropouts" a/log.txt
+          test ! -f driver.run
+          grep -q "^buffer=1024" a/audio.txt
+          grep -q "|input://$" a/stations.txt && grep -q "|link://$" a/stations.txt
+          # and SDL's own audio path, kept working (RS_AUDIO_PATH=sdl)
+          mkdir -p s && cp Apps/RadioScan/cacert.pem s/
+          RS_AUDIO_PATH=sdl SDL_VIDEODRIVER=offscreen SDL_AUDIODRIVER=dummy RADIOSCAN_DIR=s timeout -s TERM 5 ./build/desktop/radioscan > s/log.txt 2>&1 || true
+          grep -q " AUDIO SDL .* driver: 48000 Hz, 2 channels" s/log.txt
+          grep -q " AUDIO path: SDL" s/log.txt
+          grep -q " END   session " s/log.txt
           # and every second, with every button, at RS_LOG=2; the screen wake runs once the window is up
           SDL_VIDEODRIVER=offscreen SDL_AUDIODRIVER=dummy RADIOSCAN_DIR=a RS_LOG=2 RS_SCREEN_WAKE='touch a/woke' \
             timeout -s TERM 4 ./build/desktop/radioscan > a/log2.txt 2>&1 || true

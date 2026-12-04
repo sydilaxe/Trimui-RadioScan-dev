@@ -53,7 +53,17 @@ struct Stream {
      * runs dry, holding its last sample while it fades out, instead of jumping to or from silence */
     float gain, last[2];
     float hist[2];                    /* the frame just before ring_r, for the cubic resampler */
+    volatile int live;                /* STREAM_LIVE_*: a live feed instead of the ring (see stream.h) */
 };
+
+static void (*live_read)(int kind, float *out, int frames);
+void stream_set_live(void (*read)(int kind, float *out, int frames)) { live_read = read; }
+int stream_live_kind(const char *url)
+{
+    if (!strncasecmp(url, "input://", 8)) return STREAM_LIVE_INPUT;
+    if (!strncasecmp(url, "link://", 7)) return STREAM_LIVE_LINK;
+    return STREAM_LIVE_NONE;
+}
 
 
 #define DECLICK_SEC 0.005f
@@ -79,6 +89,10 @@ static void set_status(Stream *s, StreamState st, const char *fmt, ...)
 {
     va_list ap;
     pthread_mutex_lock(&s->mtx);
+    if (s->live) { /* a station still winding down after a live feed took over: its news is old */
+        pthread_mutex_unlock(&s->mtx);
+        return;
+    }
     s->state = st;
     va_start(ap, fmt);
     vsnprintf(s->status_msg, sizeof s->status_msg, fmt, ap);
@@ -477,9 +491,25 @@ void stream_destroy(Stream *s)
 
 void stream_play(Stream *s, const char *url)
 {
+    int live = stream_live_kind(url);
     pthread_mutex_lock(&s->mtx);
     snprintf(s->req_url, sizeof s->req_url, "%s", url);
     s->generation++;
+    if (live) { /* no worker: the audio thread reads the feed itself, from the next block on */
+        s->want_play = 0;
+        s->title[0] = 0;
+        s->bitrate = 0;
+        s->src_rate = s->out_rate;
+        s->state = live_read ? ST_PLAYING : ST_ERROR;
+        snprintf(s->status_msg, sizeof s->status_msg, "%s", !live_read ? "No live input on this device"
+                                                          : live == STREAM_LIVE_INPUT ? "Live: the audio input"
+                                                                                      : "Live: a leading Brick (link)");
+        s->live = live;
+        pthread_mutex_unlock(&s->mtx);
+        s->flush_req = 1;
+        return;
+    }
+    s->live = STREAM_LIVE_NONE;
     s->want_play = 1;
     s->state = ST_CONNECTING;
     snprintf(s->status_msg, sizeof s->status_msg, "Connecting...");
@@ -493,6 +523,7 @@ void stream_stop(Stream *s)
     pthread_mutex_lock(&s->mtx);
     s->generation++;
     s->want_play = 0;
+    s->live = STREAM_LIVE_NONE;
     s->state = ST_IDLE;
     snprintf(s->status_msg, sizeof s->status_msg, "No station");
     s->title[0] = 0;
@@ -508,6 +539,15 @@ void stream_read(Stream *s, float *out, int frames)
         s->playing_gate = 0;
         s->flush_req = 0;
         s->hist[0] = s->hist[1] = 0;
+    }
+    int live = s->live;
+    if (live) { /* a live feed: as it comes, faded in like a station */
+        if (live_read && frames > 0) {
+            live_read(live, out, frames);
+            declick(s, out, frames, frames);
+        } else
+            declick(s, out, 0, frames);
+        return;
     }
     unsigned avail = ring_avail(s);
     if (!s->playing_gate && avail > (unsigned)(s->src_rate * PREBUFFER_SEC)) s->playing_gate = 1;
@@ -566,4 +606,4 @@ void stream_title(Stream *s, char *buf, int n)
 
 int stream_src_rate(Stream *s) { return s->src_rate; }
 int stream_bitrate(Stream *s) { return s->bitrate; }
-float stream_buffer_seconds(Stream *s) { return (float)ring_avail(s) / (float)s->src_rate; }
+float stream_buffer_seconds(Stream *s) { return s->live ? 10.0f : (float)ring_avail(s) / (float)s->src_rate; }
