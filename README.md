@@ -421,7 +421,9 @@ Plug a USB audio interface into the top port (through a hub, with MIDI or a lead
 input becomes the **INPUT** station: a voice tuned to it plays the input live through its engine, rhythms, stutter
 and cross-modulation, as it would a station. The interface's output takes over from the speaker as before. Both run
 through brickio's USB audio: one interface both ways runs from one real-time thread (DUPLEX: one clock, no
-cushion), else the input is resampled onto the output's clock. A mono interface, or one channel chosen with **In
+cushion), else the input is resampled onto the output's clock. The interface runs on brickio's newer USB audio
+driver where it can (AUDIO's status line: `driver NEW`; see `RS_DRIVER` under [Settings](#settings)), in its own
+sample format (`NATIVE`). A mono interface, or one channel chosen with **In
 Channels Used**, plays on both sides.
 
 **Hum.** Powering or charging the Brick while it's wired to other gear can make a ground loop: a steady mains hum
@@ -572,6 +574,15 @@ governor back afterwards), as the other TrimUI ports do. It has a few optional s
 - `RS_INPUT`: the same for the live input (`internal`: none).
 - `RS_DIRECT=0`, `RS_DUPLEX=0`, `RS_PERIODS=3`, `RS_PIN=0`, `RS_CORES=out,in`: brickio's USB audio, for comparing
   (the shared ALSA path, no single-thread DUPLEX, a period more queued, no cores of their own for the audio threads).
+- `RS_TUNE=0`: no audio mode. By default, while RadioScan runs, brickio puts the processor at full speed and keeps
+  every interrupt but USB's off the two audio cores, and puts it all back when the app ends, however it ends.
+  brickio's audio mode can also turn Wi-Fi off; RadioScan always keeps it on (the stations, Wi-Fi sync and the
+  update check need it), whatever `RS_WIFI` says.
+- `RS_DRIVER=builtin`: the kernel's own USB audio driver. By default brickio loads a newer one (Linux 5.15's, built
+  for the Brick: `snd-usb-audio-bk.ko` in the app folder) and moves USB audio interfaces to it; any it won't take
+  stay with the built-in one, and on any other kernel nothing changes. If a run with it doesn't end cleanly (a
+  crash, the Brick frozen), the next start writes `driver-off.txt` saying so and uses the built-in driver from then
+  on; delete the file, or set `RS_DRIVER=bk`, to try the newer one again. The AUDIO page says which is in use.
 - `RS_AUDIO_PATH=sdl`: the old SDL-only sound path (no input, no device choice), to compare.
 - `RS_ROTATE`: 90, 180 or 270 turns the picture, for a firmware whose screen is turned.
 - `RS_JOYMAP`: another firmware's button numbers, e.g. `RS_JOYMAP=A=0,B=1`.

@@ -198,7 +198,6 @@ void midi_set_host(const MidiClock *c)
 int midi_following(void) { return mclock_following(); }
 int midi_links(void) { return mcio_links(); }
 int midi_ports(void) { return midi_count() + mcio_links(); }
-const char *midi_port_name(void) { return midi_count() ? midi_name() : ""; }
 
 /* ---------------------------------------------------- for the tests */
 
@@ -259,15 +258,14 @@ void midi_io_start(void)
     init_clock(1); /* the reader's clock and SysEx hooks, the links */
     midi_reset();
     apply();
-    /* the readers at real-time priority (below the sound, above the screen): each byte's time is taken as it arrives */
-    midi_set_priority(40);
+    /* the readers at brickio's real-time priority (70: below the sound, above the screen), each byte's time taken
+     * as it arrives */
     midi_set_raw(on_raw, NULL);
     midi_start(NULL, NULL);
     /* the bottom port as a clock link: a Brick with a hub can lead this one (RS_LINK=0: left alone), with the data
      * channel beside it for the leader's sound (BRICK LINK, a live feed; RS_LINK_AUDIO=0: not) */
     link_audio = env_on("RS_LINK_AUDIO");
     link_follow_data(link_audio);
-    link_follow_priority(40);
     link_on = link_follow_start("RS", mcio_link_bytes, NULL, notice_line);
     if (link_on && link_audio) {
         BlConfig bc = {.app = "RS", .name = "RadioScan", .rate = 48000, .nports = 1};

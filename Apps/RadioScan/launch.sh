@@ -30,6 +30,10 @@ export RADIOSCAN_DIR="$(pwd)"
 # export RS_DUPLEX=0        # one USB interface both ways, but not from one thread (DUPLEX)
 # export RS_PERIODS=3       # DUPLEX: a period more queued out (if a fast interface drops out at small buffers)
 # export RS_PIN=0           # don't give the audio threads cores of their own;  RS_CORES=3,2: which ones
+# export RS_TUNE=0          # no audio mode (the processor at full speed, interrupts off the audio cores, put back
+#                           # at the end). Wi-Fi is always kept on: the stations need it
+# export RS_DRIVER=builtin  # the kernel's own USB audio driver, not brickio's newer one (snd-usb-audio-bk.ko);
+#                           # RS_DRIVER=bk: the newer one again after a crash turned it off (driver-off.txt)
 # export RS_AUDIO_PATH=sdl  # the old SDL-only sound path: no input, no AUDIO page device settings (to compare)
 # export RS_AUDIO_TXT=/path # where the AUDIO page's device choices are kept (audio.txt in the app folder)
 # export RS_ROTATE=180      # turn the picture, for a firmware whose screen is turned

@@ -21,8 +21,8 @@ SDL_INC  := third_party/SDL2-2.30.9-headers
 BIO      := lib/brickio
 BIO_SRC  := $(BIO)/aclock.c $(BIO)/perflog.c $(BIO)/link.c $(BIO)/linkpos.c $(BIO)/mclock.c $(BIO)/mclockio.c \
             $(BIO)/midi.c $(BIO)/sync.c $(BIO)/usbaudio.c $(BIO)/duplex.c $(BIO)/aring.c $(BIO)/blinkauto.c \
-            $(BIO)/blinkio.c $(BIO)/blink.c
-BIO_AUDIO := $(BIO)/usbaudio.c $(BIO)/duplex.c $(BIO)/aring.c
+            $(BIO)/blinkio.c $(BIO)/blink.c $(BIO)/tune.c $(BIO)/kdrv.c
+BIO_AUDIO := $(BIO)/usbaudio.c $(BIO)/duplex.c $(BIO)/aring.c $(BIO)/tune.c $(BIO)/kdrv.c
 APP_SRC  := src/main.c src/midi.c src/ringleds.c src/dsp.c src/stream.c src/net.c src/stations.c src/update.c
 SRC      := $(APP_SRC) $(BIO_SRC)
 HDR      := $(wildcard src/*.h) $(wildcard $(BIO)/*.h)
@@ -99,17 +99,19 @@ build/trimui build/trimui/mbedtls build/trimui/bio build/desktop build/desktop/m
 package: build/RadioScan-mustardos.muxapp
 
 MUX := mustardos
-build/RadioScan-mustardos.muxapp: build/trimui/$(APP) $(shell find $(APPDIR) $(MUX) -type f)
+build/RadioScan-mustardos.muxapp: build/trimui/$(APP) $(shell find $(APPDIR) $(MUX) -type f) $(BIO)/kmod/snd-usb-audio-bk.ko
 	rm -rf build/mux $@
 	mkdir -p build/mux/RadioScan
 	cp -r $(APPDIR)/. build/mux/RadioScan/
 	cp -r $(MUX)/. build/mux/RadioScan/
-	rm -f build/mux/RadioScan/settings.cfg build/mux/RadioScan/log.txt build/mux/RadioScan/sysinfo.txt
+	rm -f build/mux/RadioScan/settings.cfg build/mux/RadioScan/log.txt build/mux/RadioScan/sysinfo.txt \
+		build/mux/RadioScan/audio.txt build/mux/RadioScan/midimap.txt build/mux/RadioScan/driver.run build/mux/RadioScan/driver-off.txt
 	cp build/trimui/$(APP) build/mux/RadioScan/$(APP)
 	cp $(MBED_DIR)/LICENSE build/mux/RadioScan/LICENSE-mbedtls.txt
+	cp $(BIO)/kmod/snd-usb-audio-bk.ko $(BIO)/kmod/bk-usb-audio.sh build/mux/RadioScan/ # brickio's newer USB audio driver
 	echo $(VERSION) > build/mux/RadioScan/VERSION # read by install.sh to tell whether the TrimUI is up to date
 	chmod +x build/mux/RadioScan/launch.sh build/mux/RadioScan/sysinfo.sh build/mux/RadioScan/$(APP) \
-		build/mux/RadioScan/mux_launch.sh build/mux/RadioScan/wake_screen.sh
+		build/mux/RadioScan/mux_launch.sh build/mux/RadioScan/wake_screen.sh build/mux/RadioScan/bk-usb-audio.sh
 	cd build/mux && zip -qr ../RadioScan-mustardos.muxapp RadioScan
 	@echo "$@ ready: copy it into ARCHIVE on the MustardOS card and install it from the Archive Manager"
 

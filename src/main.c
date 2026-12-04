@@ -41,6 +41,7 @@
 #include "link.h"
 #include "update.h"
 #include "usbaudio.h"
+#include "kdrv.h"
 
 #ifndef M_PI
 #define M_PI 3.14159265358979323846
@@ -2302,8 +2303,12 @@ static void draw_audio_page(void)
     if (use_bio) {
         UaStatus a;
         ua_status(&a);
-        snprintf(b, sizeof b, "%s  %s  RT %s  dropouts %u%s", a.duplex ? (a.have_input ? "DUPLEX" : "PLAYBACK") : a.direct_out ? "DIRECT" : "SHARED",
-                 a.hw_out[0] ? a.hw_out : "", a.rt > 0 ? "on" : a.rt < 0 ? "REFUSED" : "-", a.dropouts, a.in_clips ? "  INPUT CLIPS" : "");
+        /* the path, the interface's own format or ALSA converting the rate, brickio's newer USB driver or the
+         * kernel's own (the hardware's format and period are in log.txt) */
+        snprintf(b, sizeof b, "%s%s  driver %s  RT %s  dropouts %u%s",
+                 a.duplex ? (a.have_input ? "DUPLEX" : "PLAYBACK") : a.direct_out ? "DIRECT" : "SHARED",
+                 a.resampling ? " RESAMPLED" : a.native ? " NATIVE" : "", kd_loaded() ? "NEW" : "BUILT-IN",
+                 a.rt > 0 ? "on" : a.rt < 0 ? "REFUSED" : "-", a.dropouts, a.in_clips ? "  INPUT CLIPS" : "");
         text(24, 38 + AR_COUNT * 18 + 2, b, C_PANEL2, 61);
         if (link_audio) {
             char nm[64] = "";
@@ -3082,14 +3087,9 @@ static void bio_tick(void)
     float ms = 0.f;
     int lt = ua_latency_result(&ms);
     if (lt_was == 1 && lt != 1) {
-        if (lt == 2) {
-            perf_log("LATENCY", "measured %.1f ms round trip (out, through the cable, in), buffer %d, %s", ms, a.buffer,
-                     a.duplex ? "DUPLEX" : a.direct_out ? "DIRECT" : "shared");
-            toast("round trip %.1f ms", ms);
-        } else {
-            perf_log("LATENCY", "nothing came back within 0.5 s: no cable from the output to the input?");
-            toast("latency test: nothing came back (a cable from the output to the input?)");
-        }
+        /* brickio logs the result (LATENCY, or an ISSUE) */
+        if (lt == 2) toast("round trip %.1f ms", ms);
+        else toast("latency test: nothing came back (a cable from the output to the input?)");
     }
     lt_was = lt;
 }
@@ -5058,14 +5058,23 @@ int main(int argc, char **argv)
     /* the sound: brickio's, unless RS_AUDIO_PATH=sdl keeps the old SDL path */
     { const char *ap = getenv("RS_AUDIO_PATH");
       use_bio = !(ap && !strcasecmp(ap, "sdl")); }
-    /* brickio's audio threads get cores of their own: before SDL's threads, the streams' and MIDI's start */
-    if (!shot && use_bio) ua_pin("RS");
+    /* brickio's audio threads get cores of their own: before SDL's threads, the streams' and MIDI's start. ua_pin
+     * also starts brickio's audio mode (full speed, interrupts off the audio cores; RS_TUNE=0: not) and loads its
+     * newer USB audio driver (snd-usb-audio-bk.ko, shipped beside the app; RS_DRIVER=builtin: not). The audio mode
+     * would turn Wi-Fi off once the app is done with the network: RadioScan never is (the stations, Wi-Fi sync, the
+     * update check), so it is kept, whatever launch.sh says, and ua_wifi(0) is never called. ua_stop on the way out,
+     * however main returns: the driver's safety net counts a run that never gets there as a crash */
+    if (!shot && use_bio) {
+        setenv("RS_WIFI", "1", 1);
+        ua_pin("RS");
+        atexit(ua_stop);
+    }
     if (!shot) perf_init("RS", NULL); /* the performance log, in log.txt (RS_LOG); one build for both devices */
     ev_t0 = perf_now_us();
     perf_before_stat(ev_flush); /* the event log is written out with each STAT line, so the lines stay in order */
     /* 1 GB: the program and its buffers stay in memory, so the sound never waits for a page to be read back in */
 #ifdef RS_DEVICE
-    if (!shot && (!getenv("RS_MLOCK") || atoi(getenv("RS_MLOCK"))) && mlockall(MCL_CURRENT | MCL_FUTURE) != 0)
+    if (!shot && !use_bio && (!getenv("RS_MLOCK") || atoi(getenv("RS_MLOCK"))) && mlockall(MCL_CURRENT | MCL_FUTURE) != 0)
         fprintf(stderr, "radioscan: could not lock memory\n");
 #endif
     SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, getenv("RS_SCALE") ? getenv("RS_SCALE") : "linear");
@@ -5238,13 +5247,13 @@ int main(int argc, char **argv)
     }
 
     ev("quit");
-    ev_flush();
-    ringleds_close();
-    perf_close();
     midi_io_stop(); /* the clock, the readers, the link's sound, and the bottom port given back */
     sync_close();
     save_settings();
-    if (use_bio) ua_stop();
+    if (use_bio) ua_stop(); /* brickio's SUMMARY into the log, the system put back, the driver's safety net cleared */
+    ev_flush();
+    ringleds_close();
+    perf_close();
     pthread_mutex_lock(&dev_mx);
     if (adev) SDL_CloseAudioDevice(adev);
     adev = 0;

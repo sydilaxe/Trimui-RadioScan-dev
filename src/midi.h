@@ -60,7 +60,6 @@ void midi_tick(void);      /* main thread, each frame: the settings into the clo
 int midi_following(void);  /* an outside clock leads */
 int midi_ports(void);      /* the MIDI ports open, links included */
 int midi_links(void);      /* Bricks following this one over the USB clock link */
-const char *midi_port_name(void); /* the first MIDI port's name ("" if none) */
 /* a message for the screen, any thread (fmt with one %s) */
 void midi_notice(const char *fmt, const char *arg);
 /* messages for the screen ("MIDI: <device>"), main thread */

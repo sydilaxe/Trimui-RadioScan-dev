@@ -33,7 +33,12 @@ Brick Pro numbering told apart by the controller's product id, else MustardOS's 
 them); the sound goes through brickio's `usbaudio` (`bio_process`): a USB interface's output takes over and its input
 is the live feed `input://` (the INPUT station; `link://`, BRICK LINK, is a leading Brick's sound), conditioned by
 the AUDIO page's input stage (gain, channels, hum notches, low cut, gate) in `live_prepare`. `RS_AUDIO_PATH=sdl`
-keeps the old SDL-only path (`audio_cb`, no input) working; the whole-app test runs both. Everything else (the synth in `src/dsp.c`, streams, stations, Wi-Fi sync, the updater) is shared with
+keeps the old SDL-only path (`audio_cb`, no input) working; the whole-app test runs both. `ua_pin` (first in `main`,
+for the app run only, never the test modes) also starts brickio's audio mode (`tune`) and loads its newer USB audio
+driver (`kdrv`, `snd-usb-audio-bk.ko` from `lib/brickio/kmod`, shipped in the package beside the binary). RadioScan
+needs Wi-Fi the whole time: it sets `RS_WIFI=1` before `ua_pin` and never calls `ua_wifi(0)`. `ua_stop` must run
+however `main` ends (it is also registered with `atexit`): the driver's safety net counts a run that never gets
+there as a crash and turns the driver off (`driver-off.txt`). Everything else (the synth in `src/dsp.c`, streams, stations, Wi-Fi sync, the updater) is shared with
 the Miyoo version: keep it the same so changes can be carried across in either direction. The updater differs in
 one place: it fetches the release file `RadioScan-mustardos.muxapp`.
 

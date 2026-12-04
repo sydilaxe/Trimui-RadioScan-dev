@@ -147,7 +147,7 @@ jobs:
       - name: Self-update test against a local fake GitHub
         run: |
           # the MustardOS package: the app folder in "RadioScan/", with mux_launch.sh
-          mkdir -p rel/RadioScan && cp -r Apps/RadioScan/. mustardos/mux_launch.sh build/desktop/radioscan rel/RadioScan/
+          mkdir -p rel/RadioScan && cp -r Apps/RadioScan/. mustardos/mux_launch.sh build/desktop/radioscan lib/brickio/kmod/snd-usb-audio-bk.ko rel/RadioScan/
           echo 9.9.9 > rel/RadioScan/VERSION
           (cd rel && zip -qr RadioScan-mustardos.muxapp RadioScan)
           python3 tools/fake_github.py rel --port 8767 --tag v9.9.9 --asset RadioScan-mustardos.muxapp &
@@ -159,6 +159,7 @@ jobs:
           cmp u/mux_launch.sh rel/RadioScan/mux_launch.sh
           test -x u/mux_launch.sh
           cmp u/wav/README.txt rel/RadioScan/wav/README.txt   # files in the wav folder come along too
+          cmp u/snd-usb-audio-bk.ko rel/RadioScan/snd-usb-audio-bk.ko   # brickio's USB audio driver comes along
           test "$(cat u/VERSION)" = 9.9.9
           test "$(cat u/stations.txt)" = 'Mine|http://example.com/mine|music'   # the user's stations are kept
           if ls u/*.new 2>/dev/null; then echo "::error::.new files were left behind"; exit 1; fi
@@ -223,6 +224,12 @@ jobs:
           grep -q " AUDIO live input: " a/log.txt
           grep -q " AUDIO latency .* ms .*: the clock out" a/log.txt
           grep -q " AUDIO path: brickio " a/log.txt
+          # brickio 0.4: the audio mode (off here: not root; on a Brick, Wi-Fi kept for the radio), the newer driver
+          # (no module here: the built-in one), the run's SUMMARY at the end, and the driver's safety net cleared
+          grep -q " AUDIO audio mode: " a/log.txt
+          grep -q " AUDIO driver: " a/log.txt
+          grep -q " SUMMARY .* output dropouts" a/log.txt
+          test ! -f driver.run
           grep -q "^buffer=1024" a/audio.txt
           grep -q "|input://$" a/stations.txt && grep -q "|link://$" a/stations.txt
           # and SDL's own audio path, kept working (RS_AUDIO_PATH=sdl)

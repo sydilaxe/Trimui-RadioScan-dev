@@ -29,6 +29,10 @@ RadioScan checks for new releases when it starts and offers to update itself.
 - The sound, MIDI, clock, Brick link, Wi-Fi sync and log are now [brickio](https://github.com/sydilaxe/Brickio-dev),
   shared with Columbia Street, Jaffedrone and Conduit: a USB interface runs straight through ALSA (DIRECT), from one
   real-time thread when it plays both ways (DUPLEX), with the audio threads on cores of their own.
+- brickio 0.4.0's audio mode (the processor at full speed, interrupts kept off the audio cores, all put back when
+  RadioScan ends) and its newer USB audio driver (Linux 5.15's, built for the Brick, shipped as
+  `snd-usb-audio-bk.ko`), both on by default; `RS_TUNE=0` and `RS_DRIVER=builtin` in `launch.sh` turn them off.
+  Wi-Fi always stays on: the stations need it.
 
 **New: MIDI**
 - **MIDI learn**: R2 on a setting, then move a knob. The map is kept in `midimap.txt`; AUDIO → MIDI Map puts
