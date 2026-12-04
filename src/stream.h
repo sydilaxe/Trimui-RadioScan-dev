@@ -28,4 +28,13 @@ void stream_set_file_root(const char *dir);
 int stream_is_file(const char *url);
 void stream_file_path(const char *url, char *out, int n);
 
+/* Live feeds: input:// plays the sound coming in on a USB audio interface's input instead of a station, and link://
+ * a leading Brick's sound over the Brick link, through the same Stream, so a voice tunes to them, scans and
+ * crossfades as with any station. The device's audio code gives the reader (stream_set_live): it fills `frames`
+ * stereo floats of the feed asked for, from the block the audio thread is making now. Without one (the Miyoo), they
+ * show as an error. */
+enum { STREAM_LIVE_NONE, STREAM_LIVE_INPUT, STREAM_LIVE_LINK };
+int stream_live_kind(const char *url);                 /* STREAM_LIVE_* */
+void stream_set_live(void (*read)(int kind, float *out, int frames));
+
 #endif

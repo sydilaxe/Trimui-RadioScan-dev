@@ -181,12 +181,19 @@ jobs:
           grep -q "^miditest modes .*: 1$" midi.txt
           grep -q "^miditest clock out: .*: 1$" midi.txt
           grep -q "^miditest clock only: .*: 1$" midi.txt
+          grep -q "^miditest clock divide: .*: 1$" midi.txt
+          grep -q "^miditest bend: .*: 1$" midi.txt
+          grep -q "^miditest learn: .*: 1$" midi.txt
           grep -q "^miditest clock in at 250 BPM: .*: 1$" midi.txt
           grep -q "^miditest link sync: .*: 1$" midi.txt
           grep -q "^miditest link usb: .*: 1$" midi.txt
           ./build/desktop/radioscan --midi-chart > cc.md
           sed -n '/<!-- cc table -->/,/<!-- end cc table -->/p' docs/MIDI.md | sed '1d;$d' | diff cc.md -
 
+      - name: The live input (hum notches, low cut, gate, channels) and a voice tuned to INPUT
+        run: |
+          ./build/desktop/radioscan --inputtest | tee input.txt
+          grep -q "inputtest: all good" input.txt
       - name: The click check (JUMP) finds a click and nothing in a tone, a square wave or a crushed sound
         run: ./build/desktop/radioscan --jumptest
       - name: The Brick Pro's lights (rings, level bar, beat) against a stand-in LED driver
@@ -210,8 +217,20 @@ jobs:
           # the performance log: the system, a status line, the session's summary
           grep -q " SYS   " a/log.txt
           grep -q " STAT  audio load avg .* dropouts .* screen .* fps" a/log.txt
-          grep -q " AUDIO SDL .* driver: 48000 Hz, 2 channels" a/log.txt
           grep -q " END   session " a/log.txt
+          # the sound through brickio (lib/brickio's usbaudio): the output, the input as a live feed, the clock's latency
+          grep -q " AUDIO out: .* 48000 Hz, 1024 frames" a/log.txt
+          grep -q " AUDIO live input: " a/log.txt
+          grep -q " AUDIO latency .* ms .*: the clock out" a/log.txt
+          grep -q " AUDIO path: brickio " a/log.txt
+          grep -q "^buffer=1024" a/audio.txt
+          grep -q "|input://$" a/stations.txt && grep -q "|link://$" a/stations.txt
+          # and SDL's own audio path, kept working (RS_AUDIO_PATH=sdl)
+          mkdir -p s && cp Apps/RadioScan/cacert.pem s/
+          RS_AUDIO_PATH=sdl SDL_VIDEODRIVER=offscreen SDL_AUDIODRIVER=dummy RADIOSCAN_DIR=s timeout -s TERM 5 ./build/desktop/radioscan > s/log.txt 2>&1 || true
+          grep -q " AUDIO SDL .* driver: 48000 Hz, 2 channels" s/log.txt
+          grep -q " AUDIO path: SDL" s/log.txt
+          grep -q " END   session " s/log.txt
           # and every second, with every button, at RS_LOG=2; the screen wake runs once the window is up
           SDL_VIDEODRIVER=offscreen SDL_AUDIODRIVER=dummy RADIOSCAN_DIR=a RS_LOG=2 RS_SCREEN_WAKE='touch a/woke' \
             timeout -s TERM 4 ./build/desktop/radioscan > a/log2.txt 2>&1 || true

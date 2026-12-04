@@ -11,11 +11,35 @@ Or, with the TrimUI's SSH server on, run this on a computer on the same network:
 curl -fsSL https://raw.githubusercontent.com/sydilaxe/Trimui-RadioScan-dev/main/install.sh | bash
 ```
 
+RadioScan checks for new releases when it starts and offers to update itself.
+
+**New: the live input**
+- A USB audio interface's input is a feed a voice can play: tune a voice to the **INPUT** station and its engine,
+  rhythms, stutter and cross-modulation work on what comes in, as on a radio station. **BRICK LINK** plays the sound
+  of a Brick this one follows over the USB link.
+- Against the charge port's ground-loop hum: **Hum Filter** (notches at 50 or 60 Hz and three harmonics), **Low Cut**
+  and a **Noise Gate**, with **In Gain** and **In Channels Used**, on the new AUDIO page. The README's Live input
+  section says how to stop the hum at its source.
+
+**New: the AUDIO page** (after MIX), as TrimFX's SETUP
+- The output and input devices (AUTO: a USB interface first), their channel pairs, the buffer (AUTO or 64 to 2048
+  frames, kept for each interface in `audio.txt`), a round-trip latency test, the MIDI map and the log's level.
+
+**New: brickio**
+- The sound, MIDI, clock, Brick link, Wi-Fi sync and log are now [brickio](https://github.com/sydilaxe/Brickio-dev),
+  shared with Columbia Street, Jaffedrone and Conduit: a USB interface runs straight through ALSA (DIRECT), from one
+  real-time thread when it plays both ways (DUPLEX), with the audio threads on cores of their own.
+
+**New: MIDI**
+- **MIDI learn**: R2 on a setting, then move a knob. The map is kept in `midimap.txt`; AUDIO → MIDI Map puts
+  RadioScan's own back.
+- Pitch bend (two semitones), CC 120 / 123 let every key go.
+- RHYTHM → MIDI CLOCK: **Start Out** (the clock without START / STOP), **In Div** and **Out Div** (1/4 to x4 of the
+  tempo). A followed clock is passed on to the other ports; CONTINUE lands on the tick; lost ticks are logged.
+
 **Change: MustardOS only**
 - RadioScan is now built only for MustardOS. `RadioScan-trimui.zip` is no longer released; a copy installed from it
   won't find its update, so install the `.muxapp` instead.
-
-RadioScan checks for new releases when it starts and offers to update itself.
 
 **New: USB MIDI**
 - A MIDI keyboard plays the voices' pitches: channel 1 voice A, channel 2 voice B. Middle C is the voice's own

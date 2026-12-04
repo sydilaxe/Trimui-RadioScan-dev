@@ -10,11 +10,13 @@ a wavefolder, echo and space.
 
 This is the TrimUI port of the Miyoo Mini Plus version ([Miyoo-RadioScan-dev](https://github.com/sydilaxe/Miyoo-RadioScan-dev)):
 the same instrument and the same sound, on SDL2, with the 640x480 pages scaled 1.6x to fill the Brick's 1024x768
-screen. What's new on the TrimUI: half the Miyoo's audio delay, a USB sound card or DAC takes over the output while
-it's plugged in, and the Brick Pro's sticks sweep the stations and play morph and the filter by hand. Settings and
+screen. What's new on the TrimUI: half the Miyoo's audio delay, a USB audio interface takes over the output while
+it's plugged in and its **input becomes a live feed** a voice can play like a station, MIDI learn, and the Brick
+Pro's sticks sweep the stations and play morph and the filter by hand. The sound, MIDI, clock and Brick link are
+[brickio](https://github.com/sydilaxe/Brickio-dev), shared with Columbia Street, Jaffedrone and Conduit. Settings and
 station lists from the Miyoo load as they are.
 
-**Latest release:** [v0.5.0](../../releases/tag/v0.5.0) · [all releases](../../releases)
+**Latest release:** [v0.6.0](../../releases/tag/v0.6.0) · [all releases](../../releases)
 
 ## How it works
 
@@ -27,6 +29,11 @@ station lists from the Miyoo load as they are.
 
   LOOP, WAVE and GRAIN voices can play **forward**, in **reverse**, or **both** (a loop ping-pongs; grains go
   either way at random). Loops can be up to 2.7 seconds long.
+
+  A voice can also play a **live feed** instead of a station: **INPUT** is what comes in on a USB audio
+  interface (a mic, a synth, a mixer's send), and **BRICK LINK** is the sound of a Brick this one follows over the
+  USB link. Both are in the station list and every engine plays them: loop, stutter, vocode or morph the input with
+  the radio on the other voice. See [Live input](#live-input).
 
   Each voice has its own **level**, **drive** and **pan**. **Focus** can make a voice listen only to speech or only to
   music; either voice can play any station. An optional **oscillator** (sine,
@@ -233,12 +240,12 @@ ring is outlined, and every change shows its pattern briefly, like `A  E(5,8) >2
 | L1 / R1 | pitch down / up an octave (LOOP, WAVE and GRAIN voices) |
 | SELECT | tap tempo |
 | START | start / stop (any screen; see below) |
-| START + L1 / R1 | previous / next page (any screen): R1 goes to EDIT's RADIO page, L1 to MIX |
+| START + L1 / R1 | previous / next page (any screen): R1 goes to EDIT's RADIO page, L1 to AUDIO |
 | hold MENU + START | clean slate (any screen): both voices plain LIVE feeds, no effects |
 | hold MENU + SELECT | RAW in / out (any screen): the two stations untouched, with a crossfader |
 | MENU twice | quit |
 
-**EDIT** (RADIO, VOICES, RHYTHM, ENGINE, MOD, MIX)
+**EDIT** (RADIO, VOICES, RHYTHM, ENGINE, MOD, MIX, AUDIO)
 
 | Button | Action |
 |---|---|
@@ -249,7 +256,8 @@ ring is outlined, and every change shows its pattern briefly, like `A  E(5,8) >2
 | F1 / F2 | new Euclidean patterns / dice on the sound, as on PLAY |
 | SELECT | tap tempo |
 | START | start / stop |
-| START + L1 / R1 | previous / next page, PLAY included (R1 on MIX or L1 on RADIO goes to PLAY) |
+| START + L1 / R1 | previous / next page, PLAY included (R1 on AUDIO or L1 on RADIO goes to PLAY) |
+| R2 | MIDI learn on the selected setting (VOICES, RHYTHM, ENGINE, MOD and MIX): move a knob and it's that setting's CC; R2 again cancels, X while learning leaves the setting with no CC |
 | hold MENU + START | clean slate (see below) |
 
 **MIX page:** faders in four groups: VOICE A and VOICE B (a level fader with a drive knob under it), EFFECTS
@@ -262,6 +270,17 @@ A mutes or unmutes the selected voice, and Y puts a control back to its default.
 how much it is turning the sound down. An effect's return level sets how loud it comes back, while its amount on
 the ENGINE page still sets its character (echo feedback, reverb length, how hard the folder works).
 
+**AUDIO page:** the sound devices and the live input, as TrimFX's SETUP. Up / Down choose a row, Left / Right
+change it, A runs the latency test or puts the MIDI map back. **Output** and **Input**: AUTO (a USB interface
+first, else the speaker and no input) or a device by name, kept across restarts and hot-plugs in `audio.txt`.
+**Out / In Channels**: the pair of a multichannel interface (1-2, 3-4...). **Buffer**: AUTO (small, growing a step
+if the output runs dry) or 64 to 2048 frames, kept for each interface. **Latency Test**: with a cable from the
+output to the input, A measures the round trip. Then the live input (see [Live input](#live-input)): **In Gain**
+(-24 to +24 dB), **In Channels Used** (STEREO, LEFT ONLY, RIGHT ONLY or MONO), **Hum Filter**, **Low Cut** and
+**Noise Gate**, with a meter beside the heading. **MIDI Map** shows how many CCs are mapped (A: RadioScan's own
+again) and **Log** sets `log.txt`'s level. Lines under the rows say what runs: DUPLEX or DIRECT, the hardware's
+format, real-time priority, dropouts, and the Brick leading over the link.
+
 **RADIO page:** A sends the selected station to voice A and B sends it to voice B. Y adds a URL, X deletes
 (press twice), L2 sets the station's kind (voice / music / sound), and R2 scans the directory.
 
@@ -269,7 +288,7 @@ the ENGINE page still sets its character (echo feedback, reverb length, how hard
 silent, then stop); start begins on the downbeat and fades back in. The fade time is **RHYTHM → CLOCK →
 Start/Stop Fade** (cut, 0.5 to 16 s; 2 s by default). START only starts or stops when it is let go without another
 button pressed, so START + L1 / R1 just changes page. The pages go round in a ring: PLAY (RAW while RAW is on), then
-EDIT's RADIO, VOICES, RHYTHM, ENGINE, MOD and MIX.
+EDIT's RADIO, VOICES, RHYTHM, ENGINE, MOD, MIX and AUDIO.
 
 **Clean slate (hold MENU + START, from any screen):** both voices become plain LIVE feeds at unity level (no
 pitch, crush, oscillator or drive, unmuted), the gate, stutter and cross rhythms are switched off (their patterns
@@ -292,7 +311,7 @@ Hold MENU + SELECT again to go back to the engine. The switch either way is a 10
 | hold L2 + up / down | the previous / next station on A |
 | hold R2 + up / down | the previous / next station on B |
 | START | start / stop (the engine underneath; RAW plays on) |
-| START + L1 / R1 | EDIT (the RADIO page picks stations too); START + L1 / R1 from RADIO / MIX comes back to RAW |
+| START + L1 / R1 | EDIT (the RADIO page picks stations too); START + L1 / R1 from RADIO / AUDIO comes back to RAW |
 
 Each side shows its station, its song title, a meter of the stream as it arrives and how much the fader lets
 through. Only the crossfade happens to the sound. At either end of the fader the other station is
@@ -347,11 +366,16 @@ Plug a class-compliant MIDI keyboard or controller into the TrimUI's USB host po
 works from any page:
 
 - **Notes:** channel 1 plays voice A's pitch, channel 2 voice B's. Middle C (60) is the voice's own PITCH, each key
-  a semitone from it; with every key let go, the voice goes back to its PITCH.
+  a semitone from it; with every key let go, the voice goes back to its PITCH. **Pitch bend** moves it up to two
+  semitones either way; CC 120 and 123 let every key go.
 - **CCs, on any channel:** 14-25 voice A's engine, pitch, size, texture, direction, focus, level, mute, pan, drive,
   oscillator and osc mix; 102-113 the same for voice B; 3 and 9 their rhythms on and off; 26-31, 85-90 and 114-119
   morph, filter, resonance, FM, ring, converse, vocode, drive, fold, crush, echo, space, width, volume, tempo,
   bass and treble.
+- **MIDI learn:** on any setting of VOICES, RHYTHM, ENGINE, MOD or MIX, press **R2** (the panel says *LEARN: move a
+  CC*) and move a knob: that CC is the setting's now, and its only one. R2 again cancels; X while learning leaves
+  the setting with no CC. The panel shows each setting's CC. The map is kept in `midimap.txt` in the app folder;
+  **AUDIO → MIDI Map** (A) or deleting the file puts RadioScan's own back.
 
 - **Clock** (RHYTHM, MIDI CLOCK): **MIDI Clock** picks which way it goes. **AUTO** (the default) sends clock (24 a
   quarter note), START and STOP to every MIDI port while the rhythms run, and follows a clock that comes in
@@ -361,17 +385,22 @@ works from any page:
   START, CONTINUE, STOP and song position start, stop and place the rhythms. **MIDI Start/Stop** set to **IGNORE**
   follows the tempo only, so you start and stop RadioScan yourself. The clock going out is timed to the sound as
   it is heard (the audio clock, through whichever output plays it), so a drum machine lands on the beat, with USB
-  audio on the same hub too.
+  audio on the same hub too. **MIDI Start Out** OFF sends the clock without START and STOP. **MIDI In Div** follows a
+  clock at a ratio of its tempo (1/2: half time, x2: double) and **MIDI Out Div** sends one at a ratio of RadioScan's
+  (1/4 to x4). Following a clock on AUTO, RadioScan passes it on to its other MIDI ports and the Bricks following
+  it, from its own heard sound. Lost ticks are counted in `log.txt`.
 
 [docs/MIDI.md](docs/MIDI.md) is the full MIDI implementation chart. `RS_MIDI=0` in `launch.sh` turns MIDI off;
-`RS_MIDI_CLOCK=0` never sends clock and `RS_MIDI_FOLLOW=0` never follows it, whatever MIDI Clock says.
+`RS_MIDI_CLOCK=0` never sends clock and `RS_MIDI_FOLLOW=0` never follows it, whatever MIDI Clock says;
+`RS_MIDI_RELAY=0` doesn't pass a followed clock on. The reader, the clock and the link are brickio's
+(`lib/brickio`), the same code as Columbia Street, Jaffedrone and Conduit run.
 
 ## Linking Bricks over USB
 
 Several Bricks can play in time with one, by cable, with no MIDI interface between them: the **leader** has a
 powered USB hub in its **top** port, and each **follower** plugs its **bottom** (charging) port into the hub with a
 data cable. The wiring decides who leads, and any number can follow (up to eight MIDI devices and Bricks on the
-leader together). Columbia Street, HI5 and Jaffedrone link the same way, so a Brick running any of them can lead
+leader together). Columbia Street, HI5, Jaffedrone and Conduit link the same way, so a Brick running any of them can lead
 RadioScan, or follow it.
 
 Nothing to set up: RadioScan offers its bottom port as a "TrimUI clock link" (TrimUI's kernel has no USB MIDI
@@ -381,6 +410,27 @@ that, measured by its audio clock, so they sound together within a tenth of a mi
 BPM. A follower plugged in mid-song comes in at the leader's place; one set to MIDI Start/Stop IGNORE keeps the
 leader's tempo and bar but is started and stopped by hand. A leader that follows a drum machine's clock passes it
 on. `RS_LINK=0` in `launch.sh` leaves the bottom port alone.
+
+The same cable carries the leader's sound: tune a voice to **BRICK LINK** and it plays what the leading Brick
+plays (a leader running an app that sends it, such as Columbia Street). The AUDIO page names the Brick sending.
+`RS_LINK_AUDIO=0` doesn't offer it.
+
+## Live input
+
+Plug a USB audio interface into the top port (through a hub, with MIDI or a leading Brick's link beside it) and its
+input becomes the **INPUT** station: a voice tuned to it plays the input live through its engine, rhythms, stutter
+and cross-modulation, as it would a station. The interface's output takes over from the speaker as before. Both run
+through brickio's USB audio: one interface both ways runs from one real-time thread (DUPLEX: one clock, no
+cushion), else the input is resampled onto the output's clock. A mono interface, or one channel chosen with **In
+Channels Used**, plays on both sides.
+
+**Hum.** Powering or charging the Brick while it's wired to other gear can make a ground loop: a steady mains hum
+(50 or 60 Hz and its harmonics) on the input. Best is to stop it at the source: run the Brick on its battery, power
+the hub (not the Brick) from the wall, or put a ground-loop isolator or a USB isolator in the audio or USB line.
+What's left, the AUDIO page takes off: **Hum Filter** 50 Hz or 60 Hz (your country's mains) puts narrow notches on it
+and its next three harmonics (over 45 dB down, the music around them untouched), **Low Cut** (30 Hz by default, up to
+240) takes rumble and DC, and **Noise Gate** (-72 to -30 dB) shuts what hum or hiss is left between phrases (2 ms
+open, held 100 ms, closing over 80 ms).
 
 ## Wi-Fi sync
 
@@ -435,6 +485,10 @@ pip install ziglang==0.14.1     # or put zig 0.14 on the PATH, or pass ZIG=/path
 make package
 # -> build/trimui/radioscan and build/RadioScan-mustardos.muxapp
 ```
+
+`lib/brickio` is a copy of [Brickio-dev](https://github.com/sydilaxe/Brickio-dev)'s `src/`, the version in
+`lib/brickio/BRICKIO_VERSION`: refresh it with Brickio-dev's `tools/brickio-sync.sh <tag or branch> lib/brickio`,
+never by editing it here.
 
 Desktop build for development (needs the SDL2 dev files, e.g. `libsdl2-dev`):
 
@@ -507,18 +561,23 @@ version changes the sound defaults, older settings keep their stations but start
 `launch.sh` keeps all four cores online with the performance CPU governor while RadioScan runs (and puts the
 governor back afterwards), as the other TrimUI ports do. It has a few optional switches:
 
-- `RS_BUFFER`: audio buffer size in frames, 1024 by default (about 21 ms, half the Miyoo's). 2048 if you hear
-  crackle.
+- `RS_BUFFER`: one audio buffer size for every device, over the AUDIO page's **Buffer** (1024 frames by default,
+  about 21 ms, half the Miyoo's; 2048 if you hear crackle).
 - `RS_SYNC_LATENCY`: the frames the sound driver holds before they're heard (`RS_BUFFER` by default). Change it
   only if Wi-Fi sync sounds early or late against another app.
 - `RS_RATE`: engine rate (48000 by default; 44100 is a little lighter).
 - `RS_AUDIO`: `internal` keeps the sound on the speaker and headphones; part of a device's name picks that device
   (the names are in `log.txt`). By default a USB sound card or DAC takes over while it's plugged in, and the
-  speaker comes back when it's unplugged.
+  speaker comes back when it's unplugged. The AUDIO page's **Output** choice is kept in `audio.txt`.
+- `RS_INPUT`: the same for the live input (`internal`: none).
+- `RS_DIRECT=0`, `RS_DUPLEX=0`, `RS_PERIODS=3`, `RS_PIN=0`, `RS_CORES=out,in`: brickio's USB audio, for comparing
+  (the shared ALSA path, no single-thread DUPLEX, a period more queued, no cores of their own for the audio threads).
+- `RS_AUDIO_PATH=sdl`: the old SDL-only sound path (no input, no device choice), to compare.
 - `RS_ROTATE`: 90, 180 or 270 turns the picture, for a firmware whose screen is turned.
 - `RS_JOYMAP`: another firmware's button numbers, e.g. `RS_JOYMAP=A=0,B=1`.
 - `RS_MIDI=0`: no USB MIDI (and no clock link); `RS_MIDI_CLOCK=0` / `RS_MIDI_FOLLOW=0`: never send / follow MIDI
-  clock, whatever RHYTHM's MIDI Clock says; `RS_LINK=0`: leave the bottom USB port alone (see
+  clock, whatever RHYTHM's MIDI Clock says; `RS_MIDI_RELAY=0`: don't pass a followed clock on; `RS_LINK=0`: leave
+  the bottom USB port alone, `RS_LINK_AUDIO=0`: no BRICK LINK feed (see
   [Linking Bricks over USB](#linking-bricks-over-usb)).
 - `RS_MLOCK=0`: don't lock the program in memory (it is by default, so the sound never waits on a page being read
   back in).

@@ -32,6 +32,7 @@ enum {
     P_BPM, P_SYNC, P_FADE, /* P_FADE: how long start / stop fades the sound in / out */
     P_OUTPUT, P_CLK_SIDE, P_CLK_PPQN, P_CLK_PULSE, /* stereo, or mono sound + clock pulses for other gear */
     P_MIDI, P_MIDI_START, /* the MIDI clock over USB: which way (midi.h's MIDI_*), and START / STOP followed or not */
+    P_MIDI_START_OUT, P_MIDI_IN_DIV, P_MIDI_OUT_DIV, /* START / STOP sent with it; a clock in and out at a ratio */
     P_VOCODE, P_VOCODE_AMT, P_BANDS, P_FM, P_FM_DIR, P_RING, P_MORPH, P_CONVERSE,
     P_ROOT,
     P_TONE, P_RESO, P_LOW, P_HIGH, P_DRIVE, P_FOLD, P_CRUSH,
@@ -78,6 +79,9 @@ enum { LFO_OFF, LFO_PITCH, LFO_LEVEL, LFO_PAN, LFO_SIZE, LFO_TEXTURE, LFO_DRIVE,
  * plays from the centre; the settings are kept. */
 enum { OUT_STEREO, OUT_MONO_CLOCK };
 int clk_ppqn_value(int i);                             /* P_CLK_PPQN index -> pulses per quarter note */
+/* P_MIDI_IN_DIV / P_MIDI_OUT_DIV: 1/4 .. x4 of the tempo (CLKDIV_X1, the tempo itself, by default) */
+enum { CLKDIV_4TH, CLKDIV_3RD, CLKDIV_HALF, CLKDIV_2_3, CLKDIV_X1, CLKDIV_3_2, CLKDIV_X2, CLKDIV_X3, CLKDIV_X4, NCLKDIV };
+double clkdiv_ratio(int i);
 enum { VOC_OFF, VOC_A_TO_B, VOC_B_TO_A };
 enum { FM_B_TO_A, FM_A_TO_B };
 

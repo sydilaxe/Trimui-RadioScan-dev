@@ -2,7 +2,9 @@
 
 RadioScan reads MIDI over USB: plug a class-compliant keyboard or controller into the TrimUI's USB host port (the
 Brick's top USB-C, through an OTG adapter or hub). Ports are found as they are plugged in, and a message names each
-one. Everything below works from any page.
+one. Everything below works from any page. The reader (at real-time priority, each message stamped as it arrives),
+the clock and the Brick link are [brickio](https://github.com/sydilaxe/Brickio-dev)'s, shared with Columbia Street,
+Jaffedrone and Conduit.
 
 ## Summary
 
@@ -13,14 +15,14 @@ one. Everything below works from any page.
 | Note number | none | 0-127 | The voice's pitch: middle C (60) is its own PITCH setting, each key a semitone from it, up to two octaves either way. |
 | Velocity | none | no | |
 | Aftertouch | none | no | |
-| Pitch bend | none | no | |
-| Control change | none | yes | The settings in the CC table below. |
+| Pitch bend | none | yes | Channels 1 and 2: two semitones either way on the voice's pitch. |
+| Control change | none | yes | The settings in the CC table below, or as MIDI learn has changed them. CC 120 and 123 let every key go. |
 | Program change | none | no | |
 | System exclusive | yes | yes | Only the Brick link's position (`F0 7D 'T' 'L' ... F7`, 14 bytes, about 50 a second, to linked Bricks only); others pass by. |
 | Song position | none | yes | Places the rhythms, in 16ths (not with MIDI Start/Stop set to IGNORE). |
 | Song select | none | no | |
-| Clock | yes | yes | Out: 24 a quarter note while the rhythms run and no clock comes in, timed to the sound as it is heard. In: the tempo follows it, and its phase is held. RHYTHM's MIDI Clock picks the way (AUTO, SEND, FOLLOW, OFF). `RS_MIDI_CLOCK=0` sends none; `RS_MIDI_FOLLOW=0` ignores it. |
-| Start, Continue, Stop | yes | yes | Out with the rhythms. In: START from the top, CONTINUE, STOP; ignored with MIDI Start/Stop set to IGNORE. |
+| Clock | yes | yes | Out: 24 a quarter note while the rhythms run and no clock comes in, timed to the sound as it is heard, at MIDI Out Div times the tempo (1/4 to x4). In: the tempo follows it (at MIDI In Div times its tempo), its phase is held, lost ticks are counted. Followed on AUTO, it goes on to the other ports from the heard sound (`RS_MIDI_RELAY=0`: not). RHYTHM's MIDI Clock picks the way (AUTO, SEND, FOLLOW, OFF). `RS_MIDI_CLOCK=0` sends none; `RS_MIDI_FOLLOW=0` ignores it. |
+| Start, Continue, Stop | yes | yes | Out with the rhythms (not with MIDI Start Out OFF). In: START from the top, CONTINUE on the next tick, STOP; ignored with MIDI Start/Stop set to IGNORE. |
 | Active sensing, reset | none | no | |
 
 `RS_MIDI=0` in `launch.sh` turns MIDI off.
@@ -42,6 +44,12 @@ The important voice, engine and mix settings, on any channel. A CC's 0-127 spans
 steps evenly in octaves, and a choice or an on / off takes the nearest. CC 14-25 are voice A, 102-113 the same
 settings for voice B; 3 and 9 turn their rhythms on and off; 26-31, 85-90 and 114-119 are the engine and mix. The
 numbers are ones MIDI leaves free. While another unit leads by Wi-Fi sync, it sets the tempo and CC 117 is ignored.
+
+The table is RadioScan's own map. **MIDI learn** changes it: on a setting of VOICES, RHYTHM, ENGINE, MOD or MIX,
+press R2 and move a knob, and that CC is the setting's (its only one; a CC another setting had is taken from it). R2
+again cancels; X while learning leaves the setting with no CC. The map is kept in `midimap.txt` in the app folder, a
+line `cc <number> <setting>` for each CC (the settings' names as in `settings.cfg`); it is the whole map, so a CC not
+in it does nothing. **AUDIO → MIDI Map** (A), or deleting the file, puts the table below back.
 
 <!-- cc table -->
 | CC | Setting | Range |

@@ -15,29 +15,42 @@ CPU      := cortex_a53
 APP      := radioscan
 APPDIR   := Apps/RadioScan
 SDL_INC  := third_party/SDL2-2.30.9-headers
-SRC      := src/main.c src/midi.c src/perflog.c src/ringleds.c src/dsp.c src/stream.c src/net.c src/stations.c src/sync.c src/aclock.c src/update.c src/link.c
-HDR      := $(wildcard src/*.h)
+# lib/brickio: the TrimUI apps' shared USB audio, MIDI, clock, Brick link, Wi-Fi sync and performance log, a copy of
+# sydilaxe/Brickio-dev's src/ at lib/brickio/BRICKIO_VERSION (update it with Brickio-dev's tools/brickio-sync.sh,
+# never by editing it here)
+BIO      := lib/brickio
+BIO_SRC  := $(BIO)/aclock.c $(BIO)/perflog.c $(BIO)/link.c $(BIO)/linkpos.c $(BIO)/mclock.c $(BIO)/mclockio.c \
+            $(BIO)/midi.c $(BIO)/sync.c $(BIO)/usbaudio.c $(BIO)/duplex.c $(BIO)/aring.c $(BIO)/blinkauto.c \
+            $(BIO)/blinkio.c $(BIO)/blink.c
+BIO_AUDIO := $(BIO)/usbaudio.c $(BIO)/duplex.c $(BIO)/aring.c
+APP_SRC  := src/main.c src/midi.c src/ringleds.c src/dsp.c src/stream.c src/net.c src/stations.c src/update.c
+SRC      := $(APP_SRC) $(BIO_SRC)
+HDR      := $(wildcard src/*.h) $(wildcard $(BIO)/*.h)
+BIO_VER  := $(shell cat $(BIO)/BRICKIO_VERSION)
 MBED_DIR := third_party/mbedtls
 MBED_SRC := $(wildcard $(MBED_DIR)/library/*.c)
 VERSION  := $(shell sed -n 's/^\#define RS_VERSION "\([^"]*\)".*/\1/p' src/update.h)
 
 WARN     := -Wall -Wextra -Wno-unused-parameter -Wno-missing-field-initializers
 CFLAGS   ?= -O2
-CFLAGS   += -std=gnu11 $(WARN) -I$(MBED_DIR)/include -DRS_VERSION='"$(VERSION)"'
+CFLAGS   += -std=gnu11 $(WARN) -I$(MBED_DIR)/include -I$(BIO) -DRS_VERSION='"$(VERSION)"' -DRS_BRICKIO='"$(BIO_VER)"'
 MBED_CFLAGS := -O2 -I$(MBED_DIR)/include -I$(MBED_DIR)/library
 
 # --- the TrimUI build
 DEV_CC   = $(ZIG) cc -target $(ZTARGET) -mcpu=$(CPU)
-DEV_OBJ  := $(patsubst src/%.c,build/trimui/%.o,$(SRC))
+DEV_OBJ  := $(patsubst src/%.c,build/trimui/%.o,$(APP_SRC)) $(patsubst $(BIO)/%.c,build/trimui/bio/%.o,$(BIO_SRC))
 DEV_MBED := $(patsubst $(MBED_DIR)/library/%.c,build/trimui/mbedtls/%.o,$(MBED_SRC))
 
 all: build/trimui/$(APP)
 
 build/trimui/$(APP): $(DEV_OBJ) build/trimui/libmbedtls.a build/sdl2/libSDL2-2.0.so.0
-	$(DEV_CC) -o $@ $(DEV_OBJ) build/trimui/libmbedtls.a build/sdl2/libSDL2-2.0.so.0 -lm -lpthread \
+	$(DEV_CC) -o $@ $(DEV_OBJ) build/trimui/libmbedtls.a build/sdl2/libSDL2-2.0.so.0 -lm -lpthread -ldl \
 		-Wl,--allow-shlib-undefined -s
 
 build/trimui/%.o: src/%.c $(HDR) | build/trimui
+	$(DEV_CC) $(CFLAGS) -DRS_DEVICE -I$(SDL_INC) -c -o $@ $<
+
+build/trimui/bio/%.o: $(BIO)/%.c $(HDR) | build/trimui/bio
 	$(DEV_CC) $(CFLAGS) -DRS_DEVICE -I$(SDL_INC) -c -o $@ $<
 
 build/trimui/libmbedtls.a: $(DEV_MBED)
@@ -47,14 +60,14 @@ build/trimui/mbedtls/%.o: $(MBED_DIR)/library/%.c | build/trimui/mbedtls
 	$(DEV_CC) $(MBED_CFLAGS) -c -o $@ $<
 
 # a stand-in for the device's libSDL2-2.0.so.0, to link against (the device has the real one)
-build/sdl2/libSDL2-2.0.so.0: tools/mksdlstub.py src/main.c
+build/sdl2/libSDL2-2.0.so.0: tools/mksdlstub.py src/main.c $(BIO_AUDIO)
 	@mkdir -p build/sdl2
-	python3 tools/mksdlstub.py build/sdl2/sdl2_stub.c src/main.c
+	python3 tools/mksdlstub.py build/sdl2/sdl2_stub.c src/main.c $(BIO_AUDIO)
 	$(ZIG) cc -target $(ZTARGET) -shared -Wl,-soname,libSDL2-2.0.so.0 -o $@ build/sdl2/sdl2_stub.c
 
 # --- a desktop build, for trying it and for the tests
 HOST_CC  ?= cc
-HOST_OBJ := $(patsubst src/%.c,build/desktop/%.o,$(SRC))
+HOST_OBJ := $(patsubst src/%.c,build/desktop/%.o,$(APP_SRC)) $(patsubst $(BIO)/%.c,build/desktop/bio/%.o,$(BIO_SRC))
 HOST_MBED := $(patsubst $(MBED_DIR)/library/%.c,build/desktop/mbedtls/%.o,$(MBED_SRC))
 # GCC 15 stopped zeroing a whole union for `= {0}`, which Mbed TLS 3.6.2 relies on (TLS 1.3 fails without this)
 HOST_MBED_CFLAGS := $(MBED_CFLAGS) $(shell $(HOST_CC) -fzero-init-padding-bits=unions -E -x c /dev/null >/dev/null 2>&1 && echo -fzero-init-padding-bits=unions)
@@ -62,9 +75,12 @@ HOST_MBED_CFLAGS := $(MBED_CFLAGS) $(shell $(HOST_CC) -fzero-init-padding-bits=u
 desktop: build/desktop/$(APP)
 
 build/desktop/$(APP): $(HOST_OBJ) build/desktop/libmbedtls.a
-	$(HOST_CC) -o $@ $(HOST_OBJ) build/desktop/libmbedtls.a $(shell sdl2-config --libs) -lpthread -lm
+	$(HOST_CC) -o $@ $(HOST_OBJ) build/desktop/libmbedtls.a $(shell sdl2-config --libs) -lpthread -lm -ldl
 
 build/desktop/%.o: src/%.c $(HDR) | build/desktop
+	$(HOST_CC) $(CFLAGS) $(shell sdl2-config --cflags | sed 's|-I\([^ ]*\)/SDL2|-I\1|') -c -o $@ $<
+
+build/desktop/bio/%.o: $(BIO)/%.c $(HDR) | build/desktop/bio
 	$(HOST_CC) $(CFLAGS) $(shell sdl2-config --cflags | sed 's|-I\([^ ]*\)/SDL2|-I\1|') -c -o $@ $<
 
 build/desktop/libmbedtls.a: $(HOST_MBED)
@@ -73,7 +89,7 @@ build/desktop/libmbedtls.a: $(HOST_MBED)
 build/desktop/mbedtls/%.o: $(MBED_DIR)/library/%.c | build/desktop/mbedtls
 	$(HOST_CC) $(HOST_MBED_CFLAGS) -c -o $@ $<
 
-build/trimui build/trimui/mbedtls build/desktop build/desktop/mbedtls:
+build/trimui build/trimui/mbedtls build/trimui/bio build/desktop build/desktop/mbedtls build/desktop/bio:
 	mkdir -p $@
 
 # --- the package. MustardOS: a .muxapp is a zip that its Archive Manager unpacks into the application folder
