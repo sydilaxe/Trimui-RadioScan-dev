@@ -32,7 +32,7 @@ buttons come in as MustardOS's "muOS-Keys" joystick (any other controller is ign
 Brick Pro numbering told apart by the controller's product id, else MustardOS's board name (`RS_JOYMAP` remaps
 them); the sound goes through brickio's `usbaudio` (`bio_process`): a USB interface's output takes over and its input
 is the live feed `input://` (the INPUT station; `link://`, BRICK LINK, is a leading Brick's sound), conditioned by
-the AUDIO page's input stage (gain, channels, hum notches, low cut, gate) in `live_prepare`. `RS_AUDIO_PATH=sdl`
+the AUDIO page's input stage (gain, channels, hum notches, low cut, gate) in `live_prepare`. Holding MENU opens brickio's audio pop-up (`uapanel`, the same in every app: devices, buffer, latency test, audio mode, driver), with the input stage as its own rows (`pop_rows`); a tap of MENU counts on release (twice quits). `RS_AUDIO_PATH=sdl`
 keeps the old SDL-only path (`audio_cb`, no input) working; the whole-app test runs both. `ua_pin` (first in `main`,
 for the app run only, never the test modes) also starts brickio's audio mode (`tune`) and loads its newer USB audio
 driver (`kdrv`, `snd-usb-audio-bk.ko` from `lib/brickio/kmod`, shipped in the package beside the binary). RadioScan

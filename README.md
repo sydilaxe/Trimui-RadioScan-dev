@@ -156,7 +156,7 @@ the Brick, Brick Hammer and Brick Pro.
 2. Copy it into the `ARCHIVE` folder at the root of the first SD card (SD1).
 3. On the device, open **Applications → Archive Manager** and install it. It lands in
    `MUOS/application/RadioScan` (on SD2 if you have one, else SD1).
-4. Turn Wi-Fi on, then open **Applications → RadioScan**. Press MENU twice to quit.
+4. Turn Wi-Fi on, then open **Applications → RadioScan**. Press MENU twice to quit; hold MENU for the audio settings.
 
 By hand instead: unzip the `.muxapp` (it is a zip) and copy its `RadioScan` folder into `MUOS/application/` on the
 card. RadioScan reads MustardOS's own controller and tells the Brick from the Brick Pro by it, so the buttons are as
@@ -243,7 +243,8 @@ ring is outlined, and every change shows its pattern briefly, like `A  E(5,8) >2
 | START + L1 / R1 | previous / next page (any screen): R1 goes to EDIT's RADIO page, L1 to AUDIO |
 | hold MENU + START | clean slate (any screen): both voices plain LIVE feeds, no effects |
 | hold MENU + SELECT | RAW in / out (any screen): the two stations untouched, with a crossfader |
-| MENU twice | quit |
+| hold MENU | the audio pop-up (any screen; see below) |
+| MENU twice | quit (each tap counts as it's let go) |
 
 **EDIT** (RADIO, VOICES, RHYTHM, ENGINE, MOD, MIX, AUDIO)
 
@@ -259,6 +260,7 @@ ring is outlined, and every change shows its pattern briefly, like `A  E(5,8) >2
 | START + L1 / R1 | previous / next page, PLAY included (R1 on AUDIO or L1 on RADIO goes to PLAY) |
 | R2 | MIDI learn on the selected setting (VOICES, RHYTHM, ENGINE, MOD and MIX): move a knob and it's that setting's CC; R2 again cancels, X while learning leaves the setting with no CC |
 | hold MENU + START | clean slate (see below) |
+| hold MENU | the audio pop-up (see below) |
 
 **MIX page:** faders in four groups: VOICE A and VOICE B (a level fader with a drive knob under it), EFFECTS
 (cross, shape, echo and space return levels) and MASTER: **limit** (how hard the mix is pushed into the limiter,
@@ -280,6 +282,16 @@ output to the input, A measures the round trip. Then the live input (see [Live i
 **Noise Gate**, with a meter beside the heading. **MIDI Map** shows how many CCs are mapped (A: RadioScan's own
 again) and **Log** sets `log.txt`'s level. Lines under the rows say what runs: DUPLEX or DIRECT, the hardware's
 format, real-time priority, dropouts, and the Brick leading over the link.
+
+**Audio pop-up (hold MENU, from any screen):** the same sound settings as every TrimUI app on brickio, over the
+page that's showing, while the music plays on. Up / Down choose a row, Left / Right (or Y / X) change it, A runs
+it, B or MENU closes it; START still starts and stops. **OUTPUT**, **INPUT**, **OUT CH** / **IN CH**, **BUFFER**
+and **LATENCY** are the AUDIO page's; on BUFFER, A keeps the buffer running now (AUTO's, after it grew for an
+interface that needed more) as that interface's own. **AUDIO MODE** (the processor at full speed, interrupts off
+the audio cores): OFF at once, ON from the next start. **DRIVER**: brickio's newer USB audio driver (NEW) or the
+kernel's own (BUILT-IN), from the next start. Then the **LIVE INPUT** rows: gain, channels used, hum filter, low
+cut and gate. Every choice is kept in `audio.txt` for the next time; `RS_TUNE`, `RS_DRIVER` and `RS_BUFFER` in
+`launch.sh` still win. A tap of MENU is still the first half of quitting, now when it's let go.
 
 **RADIO page:** A sends the selected station to voice A and B sends it to voice B. Y adds a URL, X deletes
 (press twice), L2 sets the station's kind (voice / music / sound), and R2 scans the directory.

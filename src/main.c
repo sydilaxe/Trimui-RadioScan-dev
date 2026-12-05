@@ -42,6 +42,7 @@
 #include "update.h"
 #include "usbaudio.h"
 #include "kdrv.h"
+#include "uapanel.h"
 
 #ifndef M_PI
 #define M_PI 3.14159265358979323846
@@ -2353,6 +2354,39 @@ static void audio_press_a(int r)
     else audio_adjust(r, 1);
 }
 
+/* ------------------------------------------------------------------ the audio pop-up (brickio's uapanel): hold MENU
+ * over any page. brickio's rows (devices, buffer, latency test, audio mode, driver), then the live input's stage as
+ * the AUDIO page has it */
+static void pop_value(char *b, int n, void *ud) { audio_row_value((int)(intptr_t)ud, b, n); }
+static void pop_adjust(int dir, void *ud) { audio_adjust((int)(intptr_t)ud, dir); }
+static const UapRow pop_rows[] = {
+    {"IN GAIN", pop_value, pop_adjust, NULL, (void *)(intptr_t)AR_GAIN},
+    {"IN CH USED", pop_value, pop_adjust, NULL, (void *)(intptr_t)AR_INMODE},
+    {"HUM FILTER", pop_value, pop_adjust, NULL, (void *)(intptr_t)AR_HUM},
+    {"LOW CUT", pop_value, pop_adjust, NULL, (void *)(intptr_t)AR_LOWCUT},
+    {"NOISE GATE", pop_value, pop_adjust, NULL, (void *)(intptr_t)AR_GATE},
+};
+static void pop_fill(int x, int y, int w, int h, unsigned rgb, void *ud) { (void)ud; fill(x, y, w, h, rgb); }
+static void pop_text(int x, int y, const char *t, unsigned rgb, void *ud) { (void)ud; text(x, y, t, rgb, 0); }
+static void pop_draw(void)
+{
+    static int set;
+    if (!set) set = 1, uap_set_title("RadioScan"), uap_set_rows("LIVE INPUT", pop_rows, 5);
+    UapDraw d = {pop_fill, pop_text, FONT_W, FONT_H + 2, 0, C_BG, C_PANEL2, C_LEAF, C_TEXT, C_DIM, C_SEL, C_AMBER, C_RUST,
+                 NULL};
+    uap_draw(&d, 0, 0, SCREEN_W, SCREEN_H);
+}
+/* a button while it's open: everything but START (a tap still starts and stops) */
+static int pop_button(int b)
+{
+    static const int map[B_COUNT] = {[B_UP] = UAP_UP + 1, [B_DOWN] = UAP_DOWN + 1, [B_LEFT] = UAP_LEFT + 1,
+                                     [B_RIGHT] = UAP_RIGHT + 1, [B_A] = UAP_A + 1, [B_B] = UAP_B + 1, [B_X] = UAP_X + 1,
+                                     [B_Y] = UAP_Y + 1, [B_L1] = UAP_L1 + 1, [B_R1] = UAP_R1 + 1};
+    if (!uap_is_open() || b == B_START) return 0;
+    if (map[b]) uap_button(map[b] - 1);
+    return 1;
+}
+
 static int selected_param(void)
 {
     if (ui.tab == TAB_RADIO || ui.tab == TAB_MIX || ui.tab == TAB_AUDIO) return -1;
@@ -2415,7 +2449,7 @@ static void draw_edit(void)
     }
     if (raw_on) text(16, 456, "L1/R1 page  START+L1/R1 to RAW (the engine isn't heard)", C_PANEL2, 0);
     else text(16, 456, ui.tab == TAB_MIX ? "L1/R1 page  Y reset  R2 MIDI learn"
-                       : ui.tab == TAB_AUDIO ? "L1/R1 page  <> set  A test / reset"
+                       : ui.tab == TAB_AUDIO ? "<> set  A test  hold MENU: pop-up"
                                              : "L1/R1 page  Y dice  START+L1/R1 to PLAY", C_PANEL2, 0);
 }
 
@@ -2768,6 +2802,8 @@ static void page_step(int dir)
 static void on_press(int b)
 {
     if (!ui.repeating) log_press(b);
+    if (b == B_MENU) { if (!ui.repeating) uap_menu_press(SDL_GetTicks()); return; } /* a tap quits on release */
+    if (ui.held[B_MENU] && b != B_MENU) uap_menu_combo(); /* MENU + START / SELECT: not a tap, not a hold */
     if (b == B_START) ui.start_used = ui.held[B_MENU] || ui.overlay != OV_NONE; /* a tap of START starts / stops */
     else if (ui.held[B_START]) ui.start_used = 1;
     if (b == B_START && ui.held[B_MENU]) { /* MENU + START, from anywhere: a clean slate */
@@ -2778,7 +2814,7 @@ static void on_press(int b)
         return;
     }
     if (b == B_SELECT && ui.held[B_MENU]) { raw_toggle(); return; } /* MENU + SELECT, from anywhere: RAW in / out */
-    Uint32 now = SDL_GetTicks();
+    if (pop_button(b)) return;
     if (ui.overlay == OV_KEYBOARD) { kb_input(b); return; }
     if (ui.overlay == OV_SCANMENU) { scan_menu_input(b); return; }
     if (ui.overlay == OV_SCANRESULTS) { scan_results_input(b); return; }
@@ -2795,12 +2831,6 @@ static void on_press(int b)
     }
     if (b == B_F2) { synth_dice(syn, DICE_SOUND); toast("new sound"); ui.dirty_settings = 1; return; }
 
-    if (b == B_MENU) {
-        if (ui.menu_armed && now - ui.menu_armed < 1500) { ui.running = 0; return; }
-        ui.menu_armed = now;
-        toast("MENU again: leave  hold MENU + START: clean, + SELECT: raw");
-        return;
-    }
     if (ui.screen == SCR_PLAY && ui.held[B_R2] && b != B_R2) { /* sound gestures and dice */
         if (b == B_L1) { synth_dice(syn, DICE_RHYTHM); toast("new rhythms"); ui.dirty_settings = 1; }
         if (b == B_R1) { synth_dice(syn, DICE_SOUND); toast("new sound"); ui.dirty_settings = 1; }
@@ -2877,6 +2907,20 @@ static void on_press(int b)
 
 static void on_release(int b)
 {
+    if (b == B_MENU && uap_menu_release(SDL_GetTicks()) == UAP_MENU_QUIT) { /* a tap of MENU: twice leaves */
+        Uint32 now = SDL_GetTicks();
+        if (ui.overlay == OV_NONE && ui.menu_armed && now - ui.menu_armed < 1500) { ui.running = 0; return; }
+        if (ui.overlay != OV_NONE) { /* an overlay's own MENU (cancel, back) */
+            if (ui.overlay == OV_KEYBOARD) kb_input(b);
+            else if (ui.overlay == OV_SCANMENU) scan_menu_input(b);
+            else if (ui.overlay == OV_SCANRESULTS) scan_results_input(b);
+            else if (ui.overlay == OV_UPDATE) update_input(b);
+            return;
+        }
+        ui.menu_armed = now;
+        toast("MENU again: leave  hold MENU: audio  + START: clean");
+        return;
+    }
     if (b == B_START && !ui.start_used && ui.overlay == OV_NONE) transport_toggle(); /* a tap of START */
     if (ui.screen == SCR_PLAY && ui.overlay == OV_NONE && b == B_L2 && !ui.l2_used) do_grab(play_voice()); /* a tap of L2 */
 }
@@ -2887,7 +2931,7 @@ static void held_keys_update(Uint32 now)
     for (int i = 0; i < 8; i++) {
         int b = keys[i];
         if (!ui.held[b] || ui.held[B_START]) continue; /* START + a button does nothing more */
-        if (ui.screen == SCR_PLAY && ui.overlay == OV_NONE && ui.held[B_R2]) {
+        if (ui.screen == SCR_PLAY && ui.overlay == OV_NONE && ui.held[B_R2] && !uap_is_open()) {
             /* real-time sound: d-pad = filter (up brighter) / morph (right toward B), X/B = fold, Y/A = space */
             float step = ui.held[B_L2] ? 0.004f : 0.015f;
             int id = -1, dir = 0;
@@ -2905,7 +2949,9 @@ static void held_keys_update(Uint32 now)
             ui.dirty_settings = 1;
             continue;
         }
-        if (ui.screen == SCR_PLAY && i >= 4 && ui.overlay == OV_NONE) { /* face buttons repeat on PLAY only */
+        if (uap_is_open()) { /* the pop-up: the d-pad repeats, the face buttons don't */
+            if (i >= 4) continue;
+        } else if (ui.screen == SCR_PLAY && i >= 4 && ui.overlay == OV_NONE) { /* face buttons repeat on PLAY only */
         } else if (i >= 4) {
             continue;
         }
@@ -3727,6 +3773,7 @@ static void render(void)
     else if (ui.overlay == OV_SCANMENU) draw_scan_menu();
     else if (ui.overlay == OV_SCANRESULTS) draw_scan_results();
     else if (ui.overlay == OV_UPDATE) draw_update();
+    if (uap_is_open()) pop_draw();
     draw_toast();
 }
 
@@ -4139,6 +4186,20 @@ static int joy_test(void)
                  m1 > 0.99f && t1 > 0.99f && fabsf(m0 - 0.25f) < 1e-3f && fabsf(t0) < 1e-3f &&
                      synth_get_param(syn, P_MORPH) == 0.25f && synth_get_param(syn, P_TONE) == 0);
         synth_set_param(syn, P_MORPH, 0);
+    }
+    { /* hold MENU: the audio pop-up, over any page; its release doesn't quit; B closes it; MENU + START isn't a tap */
+        jt_button(15, 1);
+        int opened = uap_menu_tick(SDL_GetTicks() + UAP_HOLD_MS) == UAP_MENU_OPEN && uap_is_open();
+        jt_button(15, 0);
+        int stays = ui.running && uap_is_open();
+        int oct = ui.octave;
+        ui.held[B_L1] = 1, on_press(B_L1), ui.held[B_L1] = 0, on_release(B_L1); /* the pop-up's, not PLAY's octave */
+        ui.held[B_B] = 1, on_press(B_B), ui.held[B_B] = 0, on_release(B_B);
+        int closed = !uap_is_open() && ui.octave == oct;
+        jt_button(15, 1), ui.held[B_START] = 1, on_press(B_START), ui.held[B_START] = 0, on_release(B_START);
+        jt_button(15, 0);
+        int combo = ui.running && !ui.menu_armed;
+        JT_CHECK("hold MENU (15): the audio pop-up, B closes it, MENU + START no tap", opened && stays && closed && combo);
     }
     jt_button(15, 1), jt_button(15, 0);
     int running = ui.running;
@@ -5045,7 +5106,7 @@ int main(int argc, char **argv)
         return 0;
     }
 
-    /* --shot file.bmp <play|edit|radio|motion|kb|scan|update> [tab] : render one frame (for docs/tests) */
+    /* --shot file.bmp <play|edit|radio|motion|kb|scan|update|audio> [tab] : render one frame (for docs/tests) */
     const char *shot = NULL, *shot_view = "play";
     int shot_tab = TAB_VOICES;
     if (argc >= 3 && !strcmp(argv[1], "--shot")) {
@@ -5066,6 +5127,9 @@ int main(int argc, char **argv)
      * however main returns: the driver's safety net counts a run that never gets there as a crash */
     if (!shot && use_bio) {
         setenv("RS_WIFI", "1", 1);
+        static char pin_txt[PATH_MAX + 16]; /* where the pop-up's audio mode and driver are kept: audio.txt */
+        bio_settings(pin_txt, sizeof pin_txt);
+        ua_settings(pin_txt);
         ua_pin("RS");
         atexit(ua_stop);
     }
@@ -5177,6 +5241,7 @@ int main(int argc, char **argv)
         }
         if (!strcmp(shot_view, "kb")) open_keyboard(KB_ADD_URL, "http://ice1.somafm.com/");
         if (!strcmp(shot_view, "scan")) ui.overlay = OV_SCANMENU;
+        if (!strcmp(shot_view, "audio")) uap_open(1);
         if (!strcmp(shot_view, "update")) { /* the prompt, as if v9.9.9 were out */
             UpdateStatus *u = (UpdateStatus *)update_status();
             snprintf(u->latest, sizeof u->latest, "9.9.9");
@@ -5235,6 +5300,11 @@ int main(int argc, char **argv)
         midi_poll();
         if (use_bio) bio_tick();
         held_keys_update(now);
+        if (uap_menu_tick(now) == UAP_MENU_OPEN) {
+            ui.menu_armed = 0;
+            if (!use_bio) uap_open(0), toast("the audio pop-up needs brickio (RS_AUDIO_PATH=sdl)");
+            else ev("audio pop-up opened");
+        }
         logic_update(now);
         sync_poll(now_us());
         double f0 = mono_ms();

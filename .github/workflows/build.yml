@@ -244,3 +244,9 @@ jobs:
           test "$(grep -c " STAT  " a/log2.txt)" -ge 3
           grep -q " PROC  cpu .*%.* | memory .* MB, peak" a/log2.txt
           test -f a/woke
+          # the audio pop-up's choices, kept in audio.txt, hold at the next start: the audio mode off, the built-in driver
+          mkdir -p p && printf 'buffer=1024\ntune=0\ndriver=builtin\n' > p/audio.txt
+          SDL_VIDEODRIVER=offscreen SDL_AUDIODRIVER=dummy RADIOSCAN_DIR=p timeout -s TERM 4 ./build/desktop/radioscan > p/log.txt 2>&1 || true
+          grep -q "audio mode: off (chosen on the audio pop-up" p/log.txt
+          grep -q "driver: the built-in one (chosen on the audio pop-up" p/log.txt
+          grep -q "^tune=0" p/audio.txt
