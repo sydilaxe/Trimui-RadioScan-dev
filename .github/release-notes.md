@@ -13,6 +13,10 @@ curl -fsSL https://raw.githubusercontent.com/sydilaxe/Trimui-RadioScan-dev/main/
 
 RadioScan checks for new releases when it starts and offers to update itself.
 
+**Controls shared with the other apps** (brickio 0.7.5's `padnav`): the buttons do what they did; the timing of a
+held button is now the same in every app. On the settings pages the D-pad walks at a steady pace and X / B speed up
+the longer they're held; hold L2 for fine steps; a lone tap of L2 grabs, of START starts and stops.
+
 **New in 0.9: multichannel** (brickio 0.7.2)
 - **AUDIO → Multichannel** (off by default): 1-2 the mix, 3-4 voice A, 5-6 voice B, 7-8 the morph output (the
   cross-modulation), for a mixer or recorder on an 8-channel interface (an MCHStreamer over ADAT, a MixPre-6 II).

@@ -37,7 +37,7 @@ and each voice's live input its own pair or mono channel). The table is built on
 handed over through `RouteBox` (two copies, an atomic index): the callback never waits on it, allocates or logs.
 `radioscan --routetest` checks the layouts, the inputs and that MULTICHANNEL off gives the same samples as the stereo
 path. The settings pages are two-column grids (`build_grid`: voice A left, voice B right on VOICES, RHYTHM and MOD;
-the clock-out and MIDI-clock params are AUDIO rows, `ar_param`); `radioscan --uitest` checks them and PLAY's ring grid. A USB interface's output takes over and its input
+the clock-out and MIDI-clock params are AUDIO rows, `ar_param`); `radioscan --uitest` checks them and PLAY's ring grid. The buttons go through brickio's `padnav` (`ui.nav`): it paces held buttons' repeats (`held_keys_update`) and says when L2 or START was tapped alone (grab, start / stop); RadioScan's `B_*` buttons are `PN_*` in the same order. A USB interface's output takes over and its input
 is the live feed `input://` (the INPUT station; `link://`, BRICK LINK, is a leading Brick's sound), conditioned by
 the AUDIO page's input stage (gain, channels, hum notches, low cut, gate) in `live_prepare`. Holding MENU opens brickio's audio pop-up (`uapanel`, the same in every app: devices, buffer, latency test, audio mode, driver), with the input stage as its own rows (`pop_rows`); a tap of MENU counts on release (twice quits). `RS_AUDIO_PATH=sdl`
 keeps the old SDL-only path (`audio_cb`, no input) working; the whole-app test runs both. `ua_pin` (first in `main`,

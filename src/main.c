@@ -44,6 +44,7 @@
 #include "usbaudio.h"
 #include "kdrv.h"
 #include "uapanel.h"
+#include "padnav.h"
 
 #ifndef M_PI
 #define M_PI 3.14159265358979323846
@@ -127,8 +128,8 @@ static struct {
     int octave;
     int held[B_COUNT];
     Uint32 held_since[B_COUNT], last_repeat[B_COUNT];
-    int l2_used;              /* L2 acted as a modifier while held (otherwise a tap = grab) */
-    int start_used;           /* START acted as a modifier while held (otherwise a tap = start / stop) */
+    PadNav nav;               /* brickio's shared controls: the repeats, L2 fine, and the lone taps of L2 (grab) and START
+                               * (start / stop): a button pressed while either is held makes it a modifier, not a tap */
     int cell;                 /* PLAY: selected rhythm, SEQ_A, SEQ_B or SEQ_X (the cross rhythm in the middle) */
     char toast[128];
     Uint32 toast_until;
@@ -2612,7 +2613,7 @@ static void audio_adjust(int r, int dir)
         route_update();
         break;
     }
-    case AR_GAIN: in_set.gain_db = in_set.gain_db + dir * (ui.held[B_L2] ? 1 : 3); ui.l2_used |= ui.held[B_L2]; break;
+    case AR_GAIN: in_set.gain_db = in_set.gain_db + dir * (ui.held[B_L2] ? 1 : 3); if (ui.held[B_L2]) pn_use(&ui.nav, PN_L2); break;
     case AR_INMODE: in_set.mode = (in_set.mode + dir + IN_MODES) % IN_MODES; break;
     case AR_HUM: in_set.hum = (in_set.hum + dir + 3) % 3; break;
     case AR_LOWCUT: in_set.lowcut = in_set.lowcut + dir < 0 ? 0 : in_set.lowcut + dir >= IN_LOWCUTS ? IN_LOWCUTS - 1 : in_set.lowcut + dir; break;
@@ -2773,7 +2774,7 @@ static void hop(int o)
 static void adjust_param(int id, int dir)
 {
     int fine = ui.screen == SCR_EDIT && ui.tab == TAB_MIX ? ui.held[B_B] : ui.held[B_L2]; /* MIX: hold B; else hold L2 */
-    if (ui.held[B_L2]) ui.l2_used = 1;
+    if (ui.held[B_L2]) pn_use(&ui.nav, PN_L2);
     const ParamInfo *pi = &param_info[id];
     if (!strcmp(pi->unit, "station")) {
         int o = id == P_A_STATION ? 0 : 1;
@@ -2931,7 +2932,7 @@ static void cell_button(int b)
     int on = SEQ_PARAM(q, 0), steps = SEQ_PARAM(q, 1), pulses = SEQ_PARAM(q, 2), rot = SEQ_PARAM(q, 3);
     int st = (int)synth_get_param(syn, steps);
     if (ui.held[B_L2]) { /* steps, rate and gate length */
-        ui.l2_used = 1;
+        pn_use(&ui.nav, PN_L2);
         if (b == B_UP || b == B_DOWN) { synth_set_param(syn, steps, st + (b == B_UP ? 1 : -1)); cell_fix(q); }
         if (b == B_LEFT || b == B_RIGHT) { /* jump between 1/4, 1/8, 1/16 and 1/32; right = faster */
             static const int quick[] = {0, 1, 3, 7}; /* indices of 1/32, 1/16, 1/8, 1/4 in the rate list */
@@ -3142,8 +3143,8 @@ static void on_press(int b)
     if (!ui.repeating) log_press(b);
     if (b == B_MENU) { if (!ui.repeating) uap_menu_press(SDL_GetTicks()); return; } /* a tap quits on release */
     if (ui.held[B_MENU] && b != B_MENU) uap_menu_combo(); /* MENU + START / SELECT: not a tap, not a hold */
-    if (b == B_START) ui.start_used = ui.held[B_MENU] || ui.overlay != OV_NONE; /* a tap of START starts / stops */
-    else if (ui.held[B_START]) ui.start_used = 1;
+    if (b == B_START && (ui.held[B_MENU] || ui.overlay != OV_NONE)) pn_use(&ui.nav, PN_START); /* a lone tap starts / stops */
+    else if (ui.held[B_START] && b >= PN_COUNT) pn_use(&ui.nav, PN_START); /* MENU, F1, F2: not padnav's buttons */
     if (b == B_START && ui.held[B_MENU]) { /* MENU + START, from anywhere: a clean slate */
         synth_clean(syn);
         ui.menu_armed = 0;
@@ -3185,8 +3186,7 @@ static void on_press(int b)
     if (ui.screen == SCR_RAW) { raw_button(b); return; }
 
     if (ui.screen == SCR_PLAY) {
-        if (b == B_L2) { ui.l2_used = 0; return; }
-        if (b == B_R2) return;
+        if (b == B_L2 || b == B_R2) return;
         if (b == B_L1 && ui.octave > -3) { ui.octave--; set_pitch(); ui.dirty_settings = 1; return; }
         if (b == B_R1 && ui.octave < 3) { ui.octave++; set_pitch(); ui.dirty_settings = 1; return; }
         cell_button(b);
@@ -3203,7 +3203,6 @@ static void on_press(int b)
     if (ui.tab == TAB_AUDIO) {
         if (b == B_A) audio_press_a(ui.sel[TAB_AUDIO]);
         if (b == B_X || b == B_B) audio_adjust(ui.sel[TAB_AUDIO], b == B_X ? 1 : -1); /* as Right / Left */
-        if (b == B_L2) ui.l2_used = 0;
         return;
     }
     if (ui.tab != TAB_RADIO) { /* MIDI LEARN: R2 on a setting, X while learning gives it no CC */
@@ -3236,7 +3235,7 @@ static void on_press(int b)
         }
         return;
     }
-    if (b == B_L2) { ui.l2_used = 0; return; } /* a tap grabs (on release); held, X / B take fine steps */
+    if (b == B_L2) return; /* a tap grabs (on release); held, X / B take fine steps */
     if ((b == B_X || b == B_B) && ui.tab != TAB_MIX) { /* the settings pages: X up, B down */
         int id = selected_param();
         if (id >= 0) adjust_param(id, b == B_X ? 1 : -1);
@@ -3254,7 +3253,8 @@ static void on_press(int b)
     } else if (b == B_Y) dice_section();
 }
 
-static void on_release(int b)
+/* tap: padnav says L2 or START was let go with nothing pressed while it was held */
+static void on_release(int b, int tap)
 {
     if (b == B_MENU && uap_menu_release(SDL_GetTicks()) == UAP_MENU_QUIT) { /* a tap of MENU: twice leaves */
         Uint32 now = SDL_GetTicks();
@@ -3270,19 +3270,26 @@ static void on_release(int b)
         toast("MENU again: leave  hold MENU: audio  + START: clean");
         return;
     }
-    if (b == B_START && !ui.start_used && ui.overlay == OV_NONE) transport_toggle(); /* a tap of START */
-    if (ui.screen == SCR_PLAY && ui.overlay == OV_NONE && b == B_L2 && !ui.l2_used) do_grab(play_voice()); /* a tap of L2 */
-    if (ui.screen == SCR_EDIT && ui.overlay == OV_NONE && b == B_L2 && !ui.l2_used && ui.tab != TAB_RADIO && ui.tab != TAB_AUDIO)
+    if (b == B_START && tap && ui.overlay == OV_NONE) transport_toggle(); /* a tap of START */
+    if (ui.screen == SCR_PLAY && ui.overlay == OV_NONE && b == B_L2 && tap) do_grab(play_voice()); /* a tap of L2 */
+    if (ui.screen == SCR_EDIT && ui.overlay == OV_NONE && b == B_L2 && tap && ui.tab != TAB_RADIO && ui.tab != TAB_AUDIO)
         do_grab(edit_voice()); /* a tap of L2 on EDIT: a fresh slice */
 }
 
+_Static_assert((int)B_UP == (int)PN_UP && (int)B_A == (int)PN_A && (int)B_L2 == (int)PN_L2 && (int)B_START == (int)PN_START &&
+                   (int)B_MENU == (int)PN_COUNT,
+               "RadioScan's buttons are padnav's, in its order");
+
+static int is_face(int b) { return b == B_A || b == B_B || b == B_X || b == B_Y; }
+
 static void held_keys_update(Uint32 now)
 {
-    static const int keys[8] = {B_UP, B_DOWN, B_LEFT, B_RIGHT, B_X, B_B, B_Y, B_A};
-    for (int i = 0; i < 8; i++) {
-        int b = keys[i];
-        if (!ui.held[b] || ui.held[B_START]) continue; /* START + a button does nothing more */
-        if (ui.screen == SCR_PLAY && ui.overlay == OV_NONE && ui.held[B_R2] && !uap_is_open()) {
+    int gesture = ui.screen == SCR_PLAY && ui.overlay == OV_NONE && ui.held[B_R2] && !uap_is_open() && !ui.held[B_START];
+    if (gesture) {
+        static const int keys[8] = {B_UP, B_DOWN, B_LEFT, B_RIGHT, B_X, B_B, B_Y, B_A};
+        for (int i = 0; i < 8; i++) {
+            int b = keys[i];
+            if (!ui.held[b]) continue;
             /* real-time sound: d-pad = filter (up brighter) / morph (right toward B), X/B = fold, Y/A = space */
             float step = ui.held[B_L2] ? 0.004f : 0.015f;
             int id = -1, dir = 0;
@@ -3298,24 +3305,34 @@ static void held_keys_update(Uint32 now)
             }
             synth_set_param(syn, id, synth_get_param(syn, id) + dir * step);
             ui.dirty_settings = 1;
-            continue;
         }
+    }
+    /* the repeats, paced by brickio's padnav: the D-pad steady, X / B faster the longer they're held (on EDIT);
+     * on PLAY every face button repeats, all at one steady pace */
+    PadNav *p = &ui.nav;
+    int play = ui.screen == SCR_PLAY && ui.overlay == OV_NONE;
+    p->repeats = PN_BIT(PN_UP) | PN_BIT(PN_DOWN) | PN_BIT(PN_LEFT) | PN_BIT(PN_RIGHT) | PN_BIT(PN_X) | PN_BIT(PN_B) |
+                 (play ? PN_BIT(PN_A) | PN_BIT(PN_Y) : 0);
+    p->move_every = play ? 140 : 110;
+    p->change_every = play ? 140 : 70;
+    p->fast_after = play ? 0xffffffffu : 1500;
+    PnAction r[8];
+    int n = pn_tick(p, now, r, 8);
+    for (int i = 0; i < n; i++) {
+        int b = r[i].button;
+        if (gesture || ui.held[B_START]) continue; /* R2 acts continuously, above; START + a button does nothing more */
         if (uap_is_open()) { /* the pop-up: the d-pad repeats, the face buttons don't */
-            if (i >= 4) continue;
-        } else if (ui.screen == SCR_PLAY && i >= 4 && ui.overlay == OV_NONE) { /* face buttons repeat on PLAY */
+            if (is_face(b)) continue;
+        } else if (play) { /* face buttons repeat on PLAY */
         } else if (ui.screen == SCR_EDIT && ui.overlay == OV_NONE && (b == B_X || b == B_B) && ui.tab != TAB_RADIO &&
                    ui.tab != TAB_MIX && learn_id < 0) { /* and X / B where they change a setting */
-        } else if (i >= 4) {
+        } else if (is_face(b)) {
             continue;
         }
-        Uint32 held_for = now - ui.held_since[b];
-        Uint32 interval = ui.screen == SCR_PLAY ? 140 : held_for > 1500 ? 30 : 70;
-        if (held_for > 320 && now - ui.last_repeat[b] >= interval) {
-            ui.last_repeat[b] = now;
-            ui.repeating = 1; /* a held key repeating: not logged as a new press */
-            on_press(b);
-            ui.repeating = 0;
-        }
+        ui.last_repeat[b] = now;
+        ui.repeating = 1; /* a held key repeating: not logged as a new press */
+        on_press(b);
+        ui.repeating = 0;
     }
 }
 
@@ -4027,10 +4044,14 @@ static void button(int b, int down, Uint32 now)
         if (ui.held[b]) return;
         ui.held[b] = 1;
         ui.held_since[b] = ui.last_repeat[b] = now;
+        PnAction a;
+        if (b < PN_COUNT) pn_button(&ui.nav, b, 1, now, &a);
         on_press(b);
     } else if (ui.held[b]) {
         ui.held[b] = 0;
-        on_release(b);
+        PnAction a;
+        int tap = b < PN_COUNT && pn_button(&ui.nav, b, 0, now, &a) && a.kind == PN_TAP;
+        on_release(b, tap);
     }
 }
 
@@ -4144,6 +4165,7 @@ static void resolve_paths(void)
 
 static void init_common(void)
 {
+    pn_init(&ui.nav);
     char ca[PATH_MAX + 16];
     snprintf(ca, sizeof ca, "%s/cacert.pem", app_dir);
     net_init(ca);
@@ -4547,10 +4569,11 @@ static int joy_test(void)
         jt_button(15, 0);
         int stays = ui.running && uap_is_open();
         int oct = ui.octave;
-        ui.held[B_L1] = 1, on_press(B_L1), ui.held[B_L1] = 0, on_release(B_L1); /* the pop-up's, not PLAY's octave */
-        ui.held[B_B] = 1, on_press(B_B), ui.held[B_B] = 0, on_release(B_B);
+        Uint32 t = SDL_GetTicks();
+        button(B_L1, 1, t), button(B_L1, 0, t); /* the pop-up's, not PLAY's octave */
+        button(B_B, 1, t), button(B_B, 0, t);
         int closed = !uap_is_open() && ui.octave == oct;
-        jt_button(15, 1), ui.held[B_START] = 1, on_press(B_START), ui.held[B_START] = 0, on_release(B_START);
+        jt_button(15, 1), button(B_START, 1, t), button(B_START, 0, t);
         jt_button(15, 0);
         int combo = ui.running && !ui.menu_armed;
         JT_CHECK("hold MENU (15): the audio pop-up, B closes it, MENU + START no tap", opened && stays && closed && combo);
@@ -5359,6 +5382,7 @@ static void rt_run(McIo *io, int blocks, float *mix, float *dev)
 static int ui_check(const char *what, int ok) { printf("uitest %s: %d\n", what, ok); return ok; }
 static int ui_test(void)
 {
+    pn_init(&ui.nav);
     audio_rate = 48000;
     syn = synth_create(audio_rate);
     int ok = 1;
@@ -5421,15 +5445,36 @@ static int ui_test(void)
     int id = selected_param();
     float v0 = synth_get_param(syn, id);
     memset(ui.held, 0, sizeof ui.held);
+    pn_release_all(&ui.nav);
     on_press(B_X);
     float v1 = synth_get_param(syn, id);
     on_press(B_B);
     float v2 = synth_get_param(syn, id);
-    ui.held[B_L2] = 1, on_press(B_L2), on_press(B_X);
-    int used = ui.l2_used;
-    ui.held[B_L2] = 0;
+    button(B_L2, 1, 0), button(B_X, 1, 0), button(B_X, 0, 0);
+    int used = ui.nav.used[PN_L2];
+    Uint32 grabs = ui.grab_flash;
+    button(B_L2, 0, 0);
+    used &= ui.grab_flash == grabs;
     ok &= ui_check("EDIT: X up, B down, L2 + X a step, L2 marked used (no grab on release)",
                    id == P_HIGH && v1 > v0 && v2 == v0 && used);
+    /* padnav's pace on EDIT: X held repeats only after 320 ms, then about every 70 ms; L2 alone is a tap (a grab) */
+    synth_set_param(syn, id, v0);
+    button(B_X, 1, 10000);
+    float h0 = synth_get_param(syn, id);
+    held_keys_update(10300);
+    float h1 = synth_get_param(syn, id);
+    held_keys_update(10330);
+    float h2 = synth_get_param(syn, id);
+    held_keys_update(10400);
+    float h3 = synth_get_param(syn, id);
+    button(B_X, 0, 10400);
+    held_keys_update(11000);
+    float h4 = synth_get_param(syn, id);
+    ui.grab_flash = 0;
+    button(B_L2, 1, 12000), button(B_L2, 0, 12500);
+    ok &= ui_check("EDIT: X held repeats at padnav's pace, stops when let go; L2 tapped alone grabs",
+                   h1 == h0 && h2 > h1 && h3 > h2 && h4 == h3 && ui.grab_flash != 0);
+    synth_set_param(syn, id, v0);
     /* AUDIO: the clock rows are the settings */
     ui.tab = TAB_AUDIO, ui.sel[TAB_AUDIO] = AR_MIDI;
     float m0 = synth_get_param(syn, P_MIDI);
