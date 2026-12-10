@@ -21,7 +21,7 @@ Jaffedrone and Conduit.
 | System exclusive | yes | yes | Only the Brick link's position (`F0 7D 'T' 'L' ... F7`, 14 bytes, about 50 a second, to linked Bricks only); others pass by. |
 | Song position | none | yes | Places the rhythms, in 16ths (not with MIDI Start/Stop set to IGNORE). |
 | Song select | none | no | |
-| Clock | yes | yes | Out: 24 a quarter note while the rhythms run and no clock comes in, timed to the sound as it is heard, at MIDI Out Div times the tempo (1/4 to x4). In: the tempo follows it (at MIDI In Div times its tempo), its phase is held, lost ticks are counted. Followed on AUTO, it goes on to the other ports from the heard sound (`RS_MIDI_RELAY=0`: not). RHYTHM's MIDI Clock picks the way (AUTO, SEND, FOLLOW, OFF). `RS_MIDI_CLOCK=0` sends none; `RS_MIDI_FOLLOW=0` ignores it. |
+| Clock | yes | yes | Out: 24 a quarter note while the rhythms run and no clock comes in, timed to the sound as it is heard, at MIDI Out Div times the tempo (1/4 to x4). In: the tempo follows it (at MIDI In Div times its tempo), its phase is held, lost ticks are counted. Followed on AUTO, it goes on to the other ports from the heard sound (`RS_MIDI_RELAY=0`: not). AUDIO's MIDI Clock picks the way (AUTO, SEND, FOLLOW, OFF). `RS_MIDI_CLOCK=0` sends none; `RS_MIDI_FOLLOW=0` ignores it. |
 | Start, Continue, Stop | yes | yes | Out with the rhythms (not with MIDI Start Out OFF). In: START from the top, CONTINUE on the next tick, STOP; ignored with MIDI Start/Stop set to IGNORE. |
 | Active sensing, reset | none | no | |
 

@@ -16,7 +16,7 @@ Pro's sticks sweep the stations and play morph and the filter by hand. The sound
 [brickio](https://github.com/sydilaxe/Brickio-dev), shared with Columbia Street, Jaffedrone and Conduit. Settings and
 station lists from the Miyoo load as they are.
 
-**Latest release:** [v0.7.0](../../releases/tag/v0.7.0) · [all releases](../../releases)
+**Latest release:** [v0.9.0](../../releases/tag/v0.9.0) · [all releases](../../releases)
 
 ## How it works
 
@@ -214,18 +214,19 @@ in `launch.sh` turns the check off. An update replaces `launch.sh`, so set any o
 
 **PLAY** (performance)
 
-The six rhythm rings (voice A, A's stutter, cross, the cross stutter under it, B's stutter, voice B) are played
-like hi5's pattern cells. The selected
-ring is outlined, and every change shows its pattern briefly, like `A  E(5,8) >2  1/8`.
+The six rhythm rings are played like hi5's pattern cells. The d-pad moves round them as they sit on screen: voice A,
+the cross and voice B along the top, each one's stutter ring under it. The selected ring is outlined, and every change
+shows its pattern briefly, like `A  E(5,8) >2  1/8`.
 
 | Button | Action |
 |---|---|
-| D-pad left / right | select the rhythm: voice A, A stutter, cross, cross stutter, B stutter, voice B |
-| D-pad up / down | more / fewer pulses |
-| A | rhythm on / off (off = the voice plays continuously; a stutter off never ratchets) |
+| D-pad left / right | the ring beside: voice A, cross, voice B (round from one end to the other) |
+| D-pad up / down | the ring above or below: a voice's (or the cross) ring, or its stutter |
+| X | more pulses |
 | B | fewer pulses, wrapping back to all |
-| X | rotate |
-| Y | a new random pattern |
+| A | rhythm on / off (off = the voice plays continuously; a stutter off never ratchets) |
+| Y | rotate |
+| hold L2 + A | a new random pattern |
 | hold L2 + up / down | steps |
 | hold L2 + left / right | rate: jump between 1/4, 1/8, 1/16 and 1/32 (right = faster; every rate is on the RHYTHM page) |
 | hold L2 + Y / X | gate length shorter / longer (a stutter: fewer / more ratchets) |
@@ -251,9 +252,10 @@ ring is outlined, and every change shows its pattern briefly, like `A  E(5,8) >2
 | Button | Action |
 |---|---|
 | L1 / R1 | previous / next page |
-| Up / Down | choose a row; Left / Right change it (hold B for fine steps) |
-| X / L2 | grab a fresh slice for the voice of the selected setting (both when it isn't a voice setting) |
-| Y | roll the dice on the selected section |
+| D-pad | move round the page: up / down a setting, left / right the other column |
+| X / B | the selected setting up / down (held: it keeps going); hold L2 for fine steps |
+| tap L2 | grab a fresh slice for the voice of the selected setting (both when it isn't a voice setting) |
+| Y | roll the dice on the selected section (one column's: voice A's or voice B's) |
 | F1 / F2 | new Euclidean patterns / dice on the sound, as on PLAY |
 | SELECT | tap tempo |
 | START | start / stop |
@@ -261,6 +263,13 @@ ring is outlined, and every change shows its pattern briefly, like `A  E(5,8) >2
 | R2 | MIDI learn on the selected setting (VOICES, RHYTHM, ENGINE, MOD and MIX): move a knob and it's that setting's CC; R2 again cancels, X while learning leaves the setting with no CC |
 | hold MENU + START | clean slate (see below) |
 | hold MENU | the audio pop-up (see below) |
+
+**VOICES, RHYTHM, ENGINE and MOD** are in two columns. On VOICES, RHYTHM and MOD voice A is on the left and voice B
+on the right, the same setting on the same row, so Left / Right flips between the two voices on one setting. RHYTHM
+has the tempo, Start/Stop Fade and Wi-Fi Sync along the top, then each voice's rhythm and stutter, then the cross
+rhythm beside the cross stutter. ENGINE has the cross effects (vocode, FM, ring, morph, converse, the pitch root) on
+the left and the stages (filter to stereo width, in the order of PLAY's circles) on the right. A line under the
+columns gives the selected setting's whole name and value, where the columns cut them short.
 
 **MIX page:** faders in four groups: VOICE A and VOICE B (a level fader with a drive knob under it), EFFECTS
 (cross, shape, echo and space return levels) and MASTER: **limit** (how hard the mix is pushed into the limiter,
@@ -281,8 +290,10 @@ the morph output to channels of their own. **Buffer**: AUTO (small, growing a st
 if the output runs dry) or 64 to 2048 frames, kept for each interface. **Latency Test**: with a cable from the
 output to the input, A measures the round trip. Then the live input (see [Live input](#live-input)): **Voice A Input**
 and **Voice B Input** (with Multichannel on: the pair or mono channel each voice's INPUT station hears), **In Gain**
-(-24 to +24 dB), **In Channels Used** (STEREO, LEFT ONLY, RIGHT ONLY or MONO), **Hum Filter**, **Low Cut** and
-**Noise Gate**, with a meter beside the heading. **MIDI Map** shows how many CCs are mapped (A: RadioScan's own
+(-24 to +24 dB, hold L2 for 1 dB steps), **In Channels Used** (STEREO, LEFT ONLY, RIGHT ONLY or MONO), **Hum Filter**, **Low Cut** and
+**Noise Gate**, with a meter beside the heading. **CLOCK OUT AND MIDI CLOCK**: Output, Clock On, PPQN and Pulse Width
+(see [Clock out](#clock-out-mono--clock)), then MIDI Clock, Start/Stop, Start Out, In Div and Out Div (see
+[USB MIDI](#usb-midi)). X / B change a row too, as Right / Left. **MIDI Map** shows how many CCs are mapped (A: RadioScan's own
 again) and **Log** sets `log.txt`'s level. Lines under the rows say what runs: DUPLEX or DIRECT, the hardware's
 format, real-time priority, dropouts, and the Brick leading over the link. The page scrolls: a mark at the right
 edge shows there are rows above or below.
@@ -396,7 +407,7 @@ works from any page:
   the setting with no CC. The panel shows each setting's CC. The map is kept in `midimap.txt` in the app folder;
   **AUDIO → MIDI Map** (A) or deleting the file puts RadioScan's own back.
 
-- **Clock** (RHYTHM, MIDI CLOCK): **MIDI Clock** picks which way it goes. **AUTO** (the default) sends clock (24 a
+- **Clock** (AUDIO, CLOCK OUT AND MIDI CLOCK): **MIDI Clock** picks which way it goes. **AUTO** (the default) sends clock (24 a
   quarter note), START and STOP to every MIDI port while the rhythms run, and follows a clock that comes in
   instead; **SEND** always sends and ignores one coming in; **FOLLOW** only follows; **OFF** neither. A clock coming
   in sets the tempo (a straight line through the last four beats of ticks, so USB's jitter averages out: within a
@@ -504,7 +515,7 @@ networks and some public Wi-Fi block this; a phone hotspot works well and also g
 
 ## Clock out (mono + clock)
 
-As on HI5, RadioScan can lead other gear with clock pulses. Under **RHYTHM → CLOCK OUT**, set **Output** to
+As on HI5, RadioScan can lead other gear with clock pulses. Under **AUDIO → CLOCK OUT AND MIDI CLOCK**, set **Output** to
 **MONO + CLOCK**: the sound plays in mono on one side of the headphone jack and clock pulses on the other. Split
 it with a stereo-to-two-mono cable and plug the clock side into a Pocket Operator, Volca or other sync input.
 
@@ -593,6 +604,10 @@ virtual joystick and checks what the app does with each, then does the same with
 `radioscan --ledtest [folder]` drives the Brick Pro's lights against a stand-in for the LED driver made in the folder,
 and checks the rings, the level bar, the beat and that the lights are given back.
 
+`radioscan --uitest` checks the two-column pages (every setting of a page once, voice B's beside voice A's, the
+d-pad reaching every setting, X / B and L2's fine steps, the dice on one column's section, the clock rows on AUDIO)
+and PLAY's d-pad round the six rings, with X, B, Y, A and L2 + A on a ring.
+
 `radioscan --routetest` checks Multichannel's routing: the layouts on 2, 4 and 8 channel interfaces (a lane past the
 interface's channels dropped, nothing written past them), mono and pair inputs, an input past the interface's
 channels silent, the hand-over of a new routing to the audio thread, and that Multichannel off gives exactly the same
@@ -636,7 +651,7 @@ governor back afterwards), as the other TrimUI ports do. It has a few optional s
 - `RS_ROTATE`: 90, 180 or 270 turns the picture, for a firmware whose screen is turned.
 - `RS_JOYMAP`: another firmware's button numbers, e.g. `RS_JOYMAP=A=0,B=1`.
 - `RS_MIDI=0`: no USB MIDI (and no clock link); `RS_MIDI_CLOCK=0` / `RS_MIDI_FOLLOW=0`: never send / follow MIDI
-  clock, whatever RHYTHM's MIDI Clock says; `RS_MIDI_RELAY=0`: don't pass a followed clock on; `RS_LINK=0`: leave
+  clock, whatever AUDIO's MIDI Clock says; `RS_MIDI_RELAY=0`: don't pass a followed clock on; `RS_LINK=0`: leave
   the bottom USB port alone, `RS_LINK_AUDIO=0`: no BRICK LINK feed (see
   [Linking Bricks over USB](#linking-bricks-over-usb)).
 - `RS_MLOCK=0`: don't lock the program in memory (it is by default, so the sound never waits on a page being read

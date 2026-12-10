@@ -23,7 +23,7 @@ TrimUI apps' shared USB audio (`usbaudio`, `duplex`, `aring`), MIDI reader (`mid
 `mclockio`), Brick link (`link`, `linkpos`, `blinkauto` and `blink*` for the leader's sound), Wi-Fi sync (`sync`),
 audio clock (`aclock`) and performance log (`perflog`). Never edit it here: change Brickio-dev, then refresh the
 copy with its `tools/brickio-sync.sh <ref> lib/brickio`, so Columbia Street, Jaffedrone, Conduit and RadioScan stay
-the same. The app's own MIDI (`src/midi.c`: notes, bend, CCs, the RHYTHM page's clock settings) is named apart
+the same. The app's own MIDI (`src/midi.c`: notes, bend, CCs, the AUDIO page's clock settings) is named apart
 from brickio's (`midi_io_start`, `midi_set_host`).
 
 The platform layer lives in `src/main.c` (the screen, input and sound device sections and `main`): the 640x480
@@ -36,7 +36,8 @@ In Channels pair, as before; on, 1-2 the mix, 3-4 voice A, 5-6 voice B, 7-8 the 
 and each voice's live input its own pair or mono channel). The table is built on the main thread (`route_update`) and
 handed over through `RouteBox` (two copies, an atomic index): the callback never waits on it, allocates or logs.
 `radioscan --routetest` checks the layouts, the inputs and that MULTICHANNEL off gives the same samples as the stereo
-path. A USB interface's output takes over and its input
+path. The settings pages are two-column grids (`build_grid`: voice A left, voice B right on VOICES, RHYTHM and MOD;
+the clock-out and MIDI-clock params are AUDIO rows, `ar_param`); `radioscan --uitest` checks them and PLAY's ring grid. A USB interface's output takes over and its input
 is the live feed `input://` (the INPUT station; `link://`, BRICK LINK, is a leading Brick's sound), conditioned by
 the AUDIO page's input stage (gain, channels, hum notches, low cut, gate) in `live_prepare`. Holding MENU opens brickio's audio pop-up (`uapanel`, the same in every app: devices, buffer, latency test, audio mode, driver), with the input stage as its own rows (`pop_rows`); a tap of MENU counts on release (twice quits). `RS_AUDIO_PATH=sdl`
 keeps the old SDL-only path (`audio_cb`, no input) working; the whole-app test runs both. `ua_pin` (first in `main`,
@@ -49,7 +50,7 @@ the Miyoo version: keep it the same so changes can be carried across in either d
 one place: it fetches the release file `RadioScan-mustardos.muxapp`.
 
 `src/midi.c` is USB MIDI on brickio: notes, bend and CCs queued for the main thread (the CC map and MIDI learn,
-`midimap.txt`, are in `main.c`), and the RHYTHM page's clock settings applied to brickio's `mclock`, which follows
+`midimap.txt`, are in `main.c`), and the AUDIO page's clock settings applied to brickio's `mclock`, which follows
 and sends the clock through the main program's clock (`MidiClock`, the same calls Wi-Fi sync makes). The clock link
 between Bricks is brickio's `link.c` (started as "RS"), so the apps link to each other. `radioscan --miditest`
 checks the notes, bend, learn, the clock and the link; `radioscan --inputtest` the live input's stage and feed.

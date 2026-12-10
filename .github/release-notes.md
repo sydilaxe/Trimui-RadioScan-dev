@@ -13,7 +13,7 @@ curl -fsSL https://raw.githubusercontent.com/sydilaxe/Trimui-RadioScan-dev/main/
 
 RadioScan checks for new releases when it starts and offers to update itself.
 
-**New in 0.7: multichannel** (brickio 0.7.2)
+**New in 0.9: multichannel** (brickio 0.7.2)
 - **AUDIO → Multichannel** (off by default): 1-2 the mix, 3-4 voice A, 5-6 voice B, 7-8 the morph output (the
   cross-modulation), for a mixer or recorder on an 8-channel interface (an MCHStreamer over ADAT, a MixPre-6 II).
   Fewer channels get what fits. Off, everything sounds and works as before.
@@ -24,6 +24,15 @@ RadioScan checks for new releases when it starts and offers to update itself.
   note when it isn't locked; interfaces with packets under 1 ms stay on the built-in driver; the newer driver module
   fixes "open: Invalid argument" on high-speed interfaces and a kernel Oops.
 - The AUDIO page scrolls.
+
+**New: easier to play**
+- **VOICES, RHYTHM, ENGINE and MOD in two columns**: voice A on the left, voice B on the right, the same setting on
+  the same row (ENGINE: the cross effects beside the stages). The d-pad moves round the page, **X / B** turn the
+  selected setting up / down (hold **L2** for fine steps), a tap of **L2** grabs a slice, **Y** still rolls the dice on
+  the section.
+- **PLAY**: the d-pad moves round the rings as they sit (A, cross, B along the top, their stutters under them), **X /
+  B** more / fewer pulses, **Y** rotates, **A** on / off, **L2 + A** a new random pattern.
+- The clock-out and MIDI-clock settings moved from RHYTHM to **AUDIO → CLOCK OUT AND MIDI CLOCK**.
 
 **New: the live input**
 - A USB audio interface's input is a feed a voice can play: tune a voice to the **INPUT** station and its engine,
