@@ -199,6 +199,10 @@ jobs:
         run: |
           ./build/desktop/radioscan --routetest | tee route.txt
           grep -q "routetest: all good" route.txt
+      - name: The two-column settings pages and PLAY's ring grid
+        run: |
+          ./build/desktop/radioscan --uitest | tee ui.txt
+          grep -q "uitest: all good" ui.txt
       - name: The click check (JUMP) finds a click and nothing in a tone, a square wave or a crushed sound
         run: ./build/desktop/radioscan --jumptest
       - name: The Brick Pro's lights (rings, level bar, beat) against a stand-in LED driver

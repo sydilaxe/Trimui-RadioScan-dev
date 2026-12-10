@@ -10,7 +10,7 @@
 /* the version for untagged builds; a release build gets its version from the release tag
  * (make VERSION=x.y.z, which passes -DRS_VERSION). The app offers any newer release. */
 #ifndef RS_VERSION
-#define RS_VERSION "0.7.0"
+#define RS_VERSION "0.9.0"
 #endif
 #define RS_REPO "sydilaxe/Trimui-RadioScan-dev"
 /* the release file, and the folder its zip holds the app in */
