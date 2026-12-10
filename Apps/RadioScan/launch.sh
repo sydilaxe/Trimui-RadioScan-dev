@@ -16,7 +16,8 @@ export RADIOSCAN_DIR="$(pwd)"
 
 # Optional overrides (remove the # to use one):
 # export RS_BUFFER=2048     # one buffer size for every device, over the AUDIO page's Buffer (1024 by default)
-# export RS_RATE=44100      # a lower sample rate: a little less work (48000 by default)
+# export RS_RATE=44100      # a lower sample rate: a little less work (48000 by default; keep 48000 with a
+#                           # multichannel interface)
 # export RS_RT=0            # the SDL path: no real-time priority for the audio thread (to compare, if the sound stalls)
 # export RS_UPDATE=0        # don't check GitHub for new versions
 # export RS_MIDI=0          # no USB MIDI (and no clock link);  RS_MIDI_CLOCK=0 / RS_MIDI_FOLLOW=0: never send / follow clock
@@ -36,6 +37,9 @@ export RADIOSCAN_DIR="$(pwd)"
 #                           # RS_DRIVER=bk: the newer one again after a crash turned it off (driver-off.txt)
 # export RS_AUDIO_PATH=sdl  # the old SDL-only sound path: no input, no AUDIO page device settings (to compare)
 # export RS_AUDIO_TXT=/path # where the AUDIO page's device choices are kept (audio.txt in the app folder)
+# In audio.txt, clock@<vendor:product>=internal|adat chooses an interface's clock source (the MCHStreamer: its own,
+#   or the ADAT input's), as the pop-up's CLOCK row does: e.g. clock@2752:0019=adat (the key is in log.txt)
+# AUDIO page, Multichannel (kept in settings.cfg, off by default): 1-2 the mix, 3-4 voice A, 5-6 voice B, 7-8 morph
 # export RS_ROTATE=180      # turn the picture, for a firmware whose screen is turned
 # export RS_JOYMAP=A=1,B=0  # another firmware's button numbers (see log.txt for buttons it doesn't know)
 # export RS_LEDS=0          # Brick Pro: leave the lights alone;  RS_LED_BAR=0: keep the top bar dark

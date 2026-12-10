@@ -195,6 +195,10 @@ jobs:
         run: |
           ./build/desktop/radioscan --inputtest | tee input.txt
           grep -q "inputtest: all good" input.txt
+      - name: Multichannel routing (layouts on 2, 4 and 8 channels, the inputs, the off setting as before)
+        run: |
+          ./build/desktop/radioscan --routetest | tee route.txt
+          grep -q "routetest: all good" route.txt
       - name: The click check (JUMP) finds a click and nothing in a tone, a square wave or a crushed sound
         run: ./build/desktop/radioscan --jumptest
       - name: The Brick Pro's lights (rings, level bar, beat) against a stand-in LED driver

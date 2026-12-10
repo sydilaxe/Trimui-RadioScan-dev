@@ -13,6 +13,18 @@ curl -fsSL https://raw.githubusercontent.com/sydilaxe/Trimui-RadioScan-dev/main/
 
 RadioScan checks for new releases when it starts and offers to update itself.
 
+**New in 0.7: multichannel** (brickio 0.7.2)
+- **AUDIO → Multichannel** (off by default): 1-2 the mix, 3-4 voice A, 5-6 voice B, 7-8 the morph output (the
+  cross-modulation), for a mixer or recorder on an 8-channel interface (an MCHStreamer over ADAT, a MixPre-6 II).
+  Fewer channels get what fits. Off, everything sounds and works as before.
+- **Voice A Input** / **Voice B Input**: with Multichannel on, each voice's INPUT station hears its own pair (1-2 ..
+  7-8) or mono channel (1 .. 8). Also on the audio pop-up (hold MENU).
+- brickio 0.7.2: known interfaces start with buffer and periods that suit them (MCHStreamer ADAT, MixPre-6 II,
+  bluebox, OP-Z); a **CLOCK** row in the pop-up for an interface with more than one clock (the MCHStreamer), with a
+  note when it isn't locked; interfaces with packets under 1 ms stay on the built-in driver; the newer driver module
+  fixes "open: Invalid argument" on high-speed interfaces and a kernel Oops.
+- The AUDIO page scrolls.
+
 **New: the live input**
 - A USB audio interface's input is a feed a voice can play: tune a voice to the **INPUT** station and its engine,
   rhythms, stutter and cross-modulation work on what comes in, as on a radio station. **BRICK LINK** plays the sound

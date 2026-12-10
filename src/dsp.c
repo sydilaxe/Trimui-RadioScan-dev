@@ -437,6 +437,7 @@ struct Synth {
     volatile int clean_req;    /* synth_clean asked for: fade out, reset, fade back in */
     int clean_fading;
     float clean_gain;
+    float *stem[3];            /* synth_set_stems: voice A, voice B and the cross-modulation, or NULL */
     float win[WIN_N + 1];
     float tap[TAP_COUNT][TAP_LEN];
     unsigned tap_w;
@@ -560,6 +561,7 @@ void synth_destroy(Synth *s)
     free(s);
 }
 
+void synth_set_stems(Synth *s, float *a, float *b, float *x) { s->stem[0] = a, s->stem[1] = b, s->stem[2] = x; }
 void synth_set_param(Synth *s, int id, float v) { s->p[id] = s->u[id] = param_clamp(id, v); }
 float synth_get_param(const Synth *s, int id) { return s->u[id]; }
 const float *synth_params(const Synth *s) { return s->u; }
@@ -1488,6 +1490,7 @@ void synth_process(Synth *s, const float *inA, const float *inB, float *out, int
 {
     const float fs = s->fs;
     const float *in[2] = {inA, inB};
+    const int stems = s->stem[0] || s->stem[1] || s->stem[2];
     const double beat_inc = s->clock_on ? s->p[P_BPM] / 60.0 / fs * s->clock_rate : 0.0;
 
     for (int b0 = 0; b0 < frames; b0 += BLOCK) {
@@ -1624,7 +1627,7 @@ void synth_process(Synth *s, const float *inA, const float *inB, float *out, int
             float xg = euclid_gate(s, SEQ_X, beat, &xnh);
             xr->gate += (xg - xr->gate) * gate_k;
             const float xgate = xr->gate;
-            float x[2] = {0, 0}, vm[2] = {0, 0};
+            float x[2] = {0, 0}, vm[2] = {0, 0}, sv[3][2] = {{0, 0}, {0, 0}, {0, 0}};
             /* the modulating voice runs first so it can bend the other one's pitch (FM) */
             int first = fm_dir == FM_B_TO_A ? 1 : 0;
             for (int k2 = 0; k2 < 2; k2++) {
@@ -1658,8 +1661,10 @@ void synth_process(Synth *s, const float *inA, const float *inB, float *out, int
                 os->level += (fabsf(vl) + fabsf(vr) - os->level) * 0.001f;
                 meter_peak(&mt[o ? MIX_B : MIX_A], vl * s->s_lvl[o], vr * s->s_lvl[o], fall);
                 float pan = clk_out ? 0.0f : s->p[P_A_PAN + o * OSC_STRIDE];
+                const float x0 = x[0], x1 = x[1];
                 x[0] += vl * s->s_lvl[o] * (1.0f - (pan > 0 ? pan : 0));
                 x[1] += vr * s->s_lvl[o] * (1.0f + (pan < 0 ? pan : 0));
+                if (stems) sv[o][0] = x[0] - x0, sv[o][1] = x[1] - x1; /* the voice's stem: what it adds to the mix */
             }
             s->tap[TAP_VOICES][tw] = 0.5f * (x[0] + x[1]);
 
@@ -1697,6 +1702,7 @@ void synth_process(Synth *s, const float *inA, const float *inB, float *out, int
             }
             for (int c = 0; c < 2; c++) x[c] = dry[c] + cross_lvl * xgate * (x[c] - dry[c]); /* cross return level, opened by the cross rhythm */
             meter_peak(&mt[MIX_CROSS], x[0] - dry[0], x[1] - dry[1], fall);
+            if (stems) sv[2][0] = x[0] - dry[0], sv[2][1] = x[1] - dry[1]; /* the cross-modulation's own return */
             stutter_tick(s, &xr->st, x); /* the cross stutter ratchets the mix from here on */
             s->tap[TAP_CROSS][tw] = 0.5f * (x[0] + x[1]);
 
@@ -1826,6 +1832,11 @@ void synth_process(Synth *s, const float *inA, const float *inB, float *out, int
                 out[i * 2 + 1] *= g;
             }
             meter_peak(&mt[MIX_OUT], out[i * 2], out[i * 2 + 1], fall);
+            if (stems) { /* the stems: the volume and the start / stop and clean-slate fades, then the last safety */
+                float g = s->s_vol * s->clean_gain * s->run_gain * s->run_gain;
+                for (int k = 0; k < 3; k++)
+                    if (s->stem[k]) s->stem[k][i * 2] = soft_clip(sv[k][0] * g), s->stem[k][i * 2 + 1] = soft_clip(sv[k][1] * g);
+            }
             s->tap[TAP_OUT][tw] = 0.5f * (out[i * 2] + out[i * 2 + 1]);
             if (clk_out) {
                 float mono = 0.5f * (out[i * 2] + out[i * 2 + 1]);

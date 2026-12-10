@@ -142,6 +142,11 @@ void synth_dice(Synth *s, int which);
 
 /* inA / inB: interleaved stereo stream audio; out: interleaved stereo */
 void synth_process(Synth *s, const float *inA, const float *inB, float *out, int frames);
+/* stems, for a multichannel interface: synth_process also writes (frame for frame with out, interleaved stereo) voice
+ * A's and voice B's sound as each adds it to the mix (after its rhythm, drive, level, mute and pan), and the cross-
+ * modulation's return (vocode, FM, ring, morph: what CROSS adds to the voices). Before the shared effects; with the
+ * volume and the start / stop and clean-slate fades. NULL: not made (the default); the mix is the same either way */
+void synth_set_stems(Synth *s, float *a, float *b, float *x);
 
 /* display */
 int synth_seq_step(const Synth *s, int seq);           /* current step of SEQ_A, SEQ_B or SEQ_X */
