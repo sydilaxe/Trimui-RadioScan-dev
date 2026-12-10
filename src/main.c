@@ -2639,16 +2639,20 @@ static void audio_press_a(int r)
  * the AUDIO page has it */
 static void pop_value(char *b, int n, void *ud) { audio_row_value((int)(intptr_t)ud, b, n); }
 static void pop_adjust(int dir, void *ud) { audio_adjust((int)(intptr_t)ud, dir); }
+/* folded (brickio 0.7.3): each voice's input under MULTICHANNEL (one press: OFF or ON), the input's stage under IN
+ * GAIN; A on either shows them */
+#define POP(l, r, f) {l, pop_value, pop_adjust, NULL, (void *)(intptr_t)(r), f}
 static const UapRow pop_rows[] = {
-    {"MULTICHANNEL", pop_value, pop_adjust, NULL, (void *)(intptr_t)AR_MC},
-    {"VOICE A IN", pop_value, pop_adjust, NULL, (void *)(intptr_t)AR_IN_A},
-    {"VOICE B IN", pop_value, pop_adjust, NULL, (void *)(intptr_t)AR_IN_B},
-    {"IN GAIN", pop_value, pop_adjust, NULL, (void *)(intptr_t)AR_GAIN},
-    {"IN CH USED", pop_value, pop_adjust, NULL, (void *)(intptr_t)AR_INMODE},
-    {"HUM FILTER", pop_value, pop_adjust, NULL, (void *)(intptr_t)AR_HUM},
-    {"LOW CUT", pop_value, pop_adjust, NULL, (void *)(intptr_t)AR_LOWCUT},
-    {"NOISE GATE", pop_value, pop_adjust, NULL, (void *)(intptr_t)AR_GATE},
+    POP("MULTICHANNEL", AR_MC, UAP_ROW_FOLD),
+    POP("VOICE A IN", AR_IN_A, UAP_ROW_DETAIL),
+    POP("VOICE B IN", AR_IN_B, UAP_ROW_DETAIL),
+    POP("IN GAIN", AR_GAIN, UAP_ROW_FOLD),
+    POP("IN CH USED", AR_INMODE, UAP_ROW_DETAIL),
+    POP("HUM FILTER", AR_HUM, UAP_ROW_DETAIL),
+    POP("LOW CUT", AR_LOWCUT, UAP_ROW_DETAIL),
+    POP("NOISE GATE", AR_GATE, UAP_ROW_DETAIL),
 };
+#undef POP
 static void pop_fill(int x, int y, int w, int h, unsigned rgb, void *ud) { (void)ud; fill(x, y, w, h, rgb); }
 static void pop_text(int x, int y, const char *t, unsigned rgb, void *ud) { (void)ud; text(x, y, t, rgb, 0); }
 static void pop_draw(void)
