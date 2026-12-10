@@ -23,7 +23,7 @@ BIO_SRC  := $(BIO)/aclock.c $(BIO)/perflog.c $(BIO)/link.c $(BIO)/linkpos.c $(BI
             $(BIO)/midi.c $(BIO)/sync.c $(BIO)/usbaudio.c $(BIO)/duplex.c $(BIO)/aring.c $(BIO)/blinkauto.c \
             $(BIO)/blinkio.c $(BIO)/blink.c $(BIO)/tune.c $(BIO)/kdrv.c $(BIO)/uapanel.c
 BIO_AUDIO := $(BIO)/usbaudio.c $(BIO)/duplex.c $(BIO)/aring.c $(BIO)/tune.c $(BIO)/kdrv.c
-APP_SRC  := src/main.c src/midi.c src/ringleds.c src/dsp.c src/stream.c src/net.c src/stations.c src/update.c
+APP_SRC  := src/main.c src/midi.c src/ringleds.c src/dsp.c src/route.c src/stream.c src/net.c src/stations.c src/update.c
 SRC      := $(APP_SRC) $(BIO_SRC)
 HDR      := $(wildcard src/*.h) $(wildcard $(BIO)/*.h)
 BIO_VER  := $(shell cat $(BIO)/BRICKIO_VERSION)

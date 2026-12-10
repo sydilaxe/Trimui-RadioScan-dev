@@ -30,7 +30,13 @@ The platform layer lives in `src/main.c` (the screen, input and sound device sec
 pages are drawn into a software surface as on the Miyoo and scaled to the screen with an SDL2 renderer; the TrimUI's
 buttons come in as MustardOS's "muOS-Keys" joystick (any other controller is ignored), with the Brick or
 Brick Pro numbering told apart by the controller's product id, else MustardOS's board name (`RS_JOYMAP` remaps
-them); the sound goes through brickio's `usbaudio` (`bio_process`): a USB interface's output takes over and its input
+them); the sound goes through brickio's `usbaudio` (`bio_process_mc`, every channel: brickio 0.7's `process_mc`), routed by
+`src/route.c` (MULTICHANNEL on the AUDIO page, off by default: the mix on the Out Channels pair and the input from the
+In Channels pair, as before; on, 1-2 the mix, 3-4 voice A, 5-6 voice B, 7-8 the morph output from `synth_set_stems`,
+and each voice's live input its own pair or mono channel). The table is built on the main thread (`route_update`) and
+handed over through `RouteBox` (two copies, an atomic index): the callback never waits on it, allocates or logs.
+`radioscan --routetest` checks the layouts, the inputs and that MULTICHANNEL off gives the same samples as the stereo
+path. A USB interface's output takes over and its input
 is the live feed `input://` (the INPUT station; `link://`, BRICK LINK, is a leading Brick's sound), conditioned by
 the AUDIO page's input stage (gain, channels, hum notches, low cut, gate) in `live_prepare`. Holding MENU opens brickio's audio pop-up (`uapanel`, the same in every app: devices, buffer, latency test, audio mode, driver), with the input stage as its own rows (`pop_rows`); a tap of MENU counts on release (twice quits). `RS_AUDIO_PATH=sdl`
 keeps the old SDL-only path (`audio_cb`, no input) working; the whole-app test runs both. `ua_pin` (first in `main`,

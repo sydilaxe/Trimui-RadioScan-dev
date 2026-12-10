@@ -30,6 +30,7 @@
 #include "aclock.h"
 #include "blinkauto.h"
 #include "dsp.h"
+#include "route.h"
 #include "font.h"
 #include "net.h"
 #include "perflog.h"
@@ -169,7 +170,9 @@ static void learn_forget(void);
  *   brickio (the default): lib/brickio's usbaudio. A USB interface straight through ALSA, in float, at real-time
  *     priority on a core of its own: one interface both ways runs DUPLEX (a period in, the synth, the same period
  *     out), its input the live feed (input://). Without one, SDL's own devices, as before. It follows hot-plugging,
- *     and the AUDIO page chooses the devices, channel pairs and buffer (kept in audio.txt). bio_process.
+ *     and the AUDIO page chooses the devices, channel pairs and buffer (kept in audio.txt). bio_process_mc: every
+ *     channel of the interface (brickio 0.7's process_mc), routed by route.c: with MULTICHANNEL off the mix on the
+ *     Out Channels pair and the input from the In Channels pair, as before; on, the voices and the morph on 3-8.
  *   SDL (RS_AUDIO_PATH=sdl): the old path, SDL's 16-bit stream with no input. audio_cb.
  * audio_lock() holds off whichever runs while the main thread changes what it reads; dev_mx also keeps the device
  * from being swapped (a USB sound card plugged in) while it is held. brickio's thread takes dev_mx itself. */
@@ -189,7 +192,14 @@ static void audio_unlock(void)
     pthread_mutex_unlock(&dev_mx);
 }
 
-static float bufA[4096], bufB[4096], bufO[4096], bufN[4096], bufIn[4096];
+static float bufA[4096], bufB[4096], bufO[4096], bufN[4096], bufIn[4096], bufIn2[4096];
+
+/* MULTICHANNEL (the AUDIO page, kept in settings.cfg): off, the mix on the Out Channels pair and both voices' live
+ * input from the In Channels pair, as before; on, 1-2 the mix, 3-4 voice A, 5-6 voice B, 7-8 the morph output, and
+ * each voice's live input its own pair or mono channel (in_choice, route.h's RT_INPUTS). The main thread builds the
+ * table (route_update) and hands it over through route_box; the audio thread takes a copy each callback */
+static int mc_on, in_choice[2];
+static RouteBox route_box;
 
 /* ------------------------------------------------------------------ the live input
  * What comes in on the USB interface's input, made ready for the voices that tune to INPUT (input://, a station
@@ -211,16 +221,19 @@ static struct {
 /* in double: a narrow notch this close to DC needs it to be deep (float leaves -30 dB of 50 Hz) */
 typedef struct { double b0, b1, b2, a1, a2, z1[2], z2[2]; } Biquad;
 #define HUM_NOTCHES 4
-static struct {               /* the audio thread's side */
+static struct {               /* the audio thread's side: one stage for each voice (MULTICHANNEL, two inputs) */
     float gain, gate_th;      /* linear; gate_th 0: no gate */
     int mode, nq;             /* nq: filters in use */
     Biquad q[HUM_NOTCHES + 1];
     float env, gate_g;        /* the gate's follower and gain */
     int hold;                 /* frames the gate stays open after the input falls */
-} lin = {1.0f, 0, IN_STEREO, 0};
+} lin[2] = {{1.0f, 0, IN_STEREO, 0}, {1.0f, 0, IN_STEREO, 0}};
 static volatile float in_peak; /* the live input's loudest sample, after its stage, since the screen last looked */
 static volatile int in_frames; /* frames of input the audio thread has had: the meter shows "no input" without */
-static const float *live_in;  /* audio thread: this block's live input (bufIn), or NULL when there is none */
+/* audio thread: this block's live input for voice A and B (bufIn, or bufIn2 when B hears another input), or NULL
+ * when there is none; live_voice: the voice whose stream is reading (read_voice) */
+static const float *live_in[2];
+static int live_voice;
 /* BRICK LINK (link://): a leading Brick's sound over the link's data channel (brickio's blinkauto, as Columbia
  * Street's sampler takes it), when this Brick follows one on its bottom port; RS_LINK_AUDIO=0: not offered */
 static int link_audio;
@@ -253,50 +266,63 @@ static void live_apply(void)
     for (int h = 1; mains > 0 && h <= HUM_NOTCHES; h++) /* a narrow notch on the mains and each of its next harmonics */
         bq_set(&q[n++], 0, mains * h, 30.0f);
     audio_lock();
-    for (int i = 0; i < n; i++) /* a filter kept in place keeps its state: no click as another is added */
-        if (i < lin.nq) memcpy(q[i].z1, lin.q[i].z1, sizeof q[i].z1), memcpy(q[i].z2, lin.q[i].z2, sizeof q[i].z2);
-    memcpy(lin.q, q, sizeof q);
-    lin.nq = n;
-    lin.gain = powf(10.0f, in_set.gain_db / 20.0f);
-    lin.mode = in_set.mode;
-    lin.gate_th = in_set.gate > 0 && in_set.gate < IN_GATES ? powf(10.0f, in_gate_db[in_set.gate] / 20.0f) : 0.0f;
+    for (int v = 0; v < 2; v++) {
+        Biquad qv[HUM_NOTCHES + 1];
+        memcpy(qv, q, sizeof q);
+        for (int i = 0; i < n; i++) /* a filter kept in place keeps its state: no click as another is added */
+            if (i < lin[v].nq) memcpy(qv[i].z1, lin[v].q[i].z1, sizeof qv[i].z1), memcpy(qv[i].z2, lin[v].q[i].z2, sizeof qv[i].z2);
+        memcpy(lin[v].q, qv, sizeof qv);
+        lin[v].nq = n;
+        lin[v].gain = powf(10.0f, in_set.gain_db / 20.0f);
+        lin[v].mode = in_set.mode;
+        lin[v].gate_th = in_set.gate > 0 && in_set.gate < IN_GATES ? powf(10.0f, in_gate_db[in_set.gate] / 20.0f) : 0.0f;
+    }
     audio_unlock();
 }
 
-/* audio thread: a block of input (stereo float, or NULL: none) into bufIn for the live feed */
-static void live_prepare(const float *in, int n)
+/* audio thread: a block of input (stereo float, or NULL: none) through voice v's stage, into bufIn (A) or bufIn2 (B)
+ * for its live feed */
+static void live_stage(int v, const float *in, int n)
 {
-    if (!in) { live_in = NULL; return; }
+    if (!in) { live_in[v] = NULL; return; }
+    float *dst = v ? bufIn2 : bufIn;
+    __typeof__(lin[0]) *lp = &lin[v];
     float pk = in_peak, gate_k = 1.0f - expf(-1.0f / (0.002f * audio_rate)), rel = 1.0f - expf(-1.0f / (0.08f * audio_rate));
     int hold = audio_rate / 10;
     for (int i = 0; i < n; i++) {
         float l = in[i * 2], r = in[i * 2 + 1];
-        switch (lin.mode) {
+        switch (lp->mode) {
         case IN_LEFT: r = l; break;
         case IN_RIGHT: l = r; break;
         case IN_MONO: l = r = 0.5f * (l + r); break;
         }
-        l *= lin.gain, r *= lin.gain;
-        if (lin.nq) {
+        l *= lp->gain, r *= lp->gain;
+        if (lp->nq) {
             double dl = l, dr = r;
-            for (int k = 0; k < lin.nq; k++) dl = bq_run(&lin.q[k], 0, dl), dr = bq_run(&lin.q[k], 1, dr);
+            for (int k = 0; k < lp->nq; k++) dl = bq_run(&lp->q[k], 0, dl), dr = bq_run(&lp->q[k], 1, dr);
             l = (float)dl, r = (float)dr;
         }
-        if (lin.gate_th > 0.0f) { /* opens in a moment, closes 100 ms after the input falls, over 80 ms */
+        if (lp->gate_th > 0.0f) { /* opens in a moment, closes 100 ms after the input falls, over 80 ms */
             float a = fmaxf(fabsf(l), fabsf(r));
-            lin.env = a > lin.env ? a : lin.env * 0.9995f;
-            if (lin.env > lin.gate_th) lin.hold = hold;
-            else if (lin.hold > 0) lin.hold--;
-            float want = lin.hold > 0 ? 1.0f : 0.0f;
-            lin.gate_g += (want - lin.gate_g) * (want > lin.gate_g ? gate_k : rel);
-            l *= lin.gate_g, r *= lin.gate_g;
+            lp->env = a > lp->env ? a : lp->env * 0.9995f;
+            if (lp->env > lp->gate_th) lp->hold = hold;
+            else if (lp->hold > 0) lp->hold--;
+            float want = lp->hold > 0 ? 1.0f : 0.0f;
+            lp->gate_g += (want - lp->gate_g) * (want > lp->gate_g ? gate_k : rel);
+            l *= lp->gate_g, r *= lp->gate_g;
         }
-        bufIn[i * 2] = l, bufIn[i * 2 + 1] = r;
+        dst[i * 2] = l, dst[i * 2 + 1] = r;
         pk = fmaxf(pk, fmaxf(fabsf(l), fabsf(r)));
     }
     in_peak = pk;
-    in_frames += n;
-    live_in = bufIn;
+    if (!v || !live_in[0]) in_frames += n; /* (once a block) */
+    live_in[v] = dst;
+}
+/* the same input for both voices (MULTICHANNEL off, or both on the same channels): voice A's stage, heard by both */
+static void live_prepare(const float *in, int n)
+{
+    live_stage(0, in, n);
+    live_in[1] = live_in[0];
 }
 
 /* audio thread: a block of the leading Brick's sound, taken once a block whether a voice hears it or not (so it
@@ -310,7 +336,7 @@ static void link_prepare(int n)
 /* stream.c's reader for input:// and link://: this block's input or link sound, as the voice asks for it */
 static void live_read(int kind, float *out, int frames)
 {
-    const float *src = kind == STREAM_LIVE_LINK ? live_link : live_in;
+    const float *src = kind == STREAM_LIVE_LINK ? live_link : live_in[live_voice];
     if (src) memcpy(out, src, sizeof(float) * 2 * (size_t)frames);
     else memset(out, 0, sizeof(float) * 2 * (size_t)frames);
 }
@@ -318,6 +344,7 @@ static void live_read(int kind, float *out, int frames)
 /* a voice's radio: its stream, or during a radio-scan switch an equal-power crossfade into the next station */
 static void read_voice(int o, float *buf, int n)
 {
+    live_voice = o; /* (an INPUT station hears this voice's input) */
     stream_read(st[o], buf, n);
     int x = xf_state[o];
     if (x < 2) return;
@@ -340,7 +367,7 @@ static float raw_w; /* audio thread: 0 the engine .. 1 RAW */
  * a fader at either end passes that stream through untouched, and a linear fade never adds up past the louder
  * stream, so nothing can clip and nothing needs limiting. Going in and out of RAW crossfades with the engine's
  * output over 10 ms. Returns 1 when the whole buffer was RAW alone. */
-static int raw_mix(int n)
+static int raw_mix(int n, float *const *stem)
 {
     static float x = -1;
     float w = raw_w, target = toward(raw_xf, raw_hand, 0, 1), want = raw_on ? 1.0f : 0.0f, pk[2] = {raw_peak[0], raw_peak[1]};
@@ -357,6 +384,8 @@ static int raw_mix(int n)
             pk[1] = fmaxf(pk[1], fabsf(b));
             bufO[i * 2 + c] = bufO[i * 2 + c] * (1 - w) + (a * (1 - x) + b * x) * w;
         }
+        for (int k = 0; stem && k < 3; k++) /* RAW: the engine isn't heard, its stems neither */
+            if (stem[k]) stem[k][i * 2] *= 1 - w, stem[k][i * 2 + 1] *= 1 - w;
     }
     raw_w = w;
     raw_peak[0] = pk[0];
@@ -406,23 +435,51 @@ static uint64_t now_us(void)
 
 static double mono_ms(void) { return now_us() / 1000.0; }
 
+/* brickio's every-channel path: the interface's input and output as they are, and the routing for this callback */
+typedef struct {
+    const float *in;  /* in_ch interleaved, or NULL: no input */
+    int in_ch;
+    float *out;       /* out_ch interleaved, zeroed */
+    int out_ch;
+    Route r;
+    unsigned lanes;   /* the lanes with a channel on this interface (route.h's rt_lanes_live) */
+} McIo;
+static float bufG[2][4096], bufSt[3][4096]; /* each voice's input as routed; the stems (voice A, B, the morph) */
+
 /* the synth's sound, `frames` of it, in blocks of up to 2048: into float (outf, brickio's path, straight to the
- * interface's own 24 or 32 bits) or 16-bit with dither (outs, SDL's). in: the input's stereo, or NULL (none) */
-static void make_sound(const float *in, float *outf, int16_t *outs, int frames)
+ * interface's own 24 or 32 bits) or 16-bit with dither (outs, SDL's). in: the input's stereo, or NULL (none).
+ * mc: brickio's every-channel path (in is then ignored): the input routed to each voice, the stereo mix in outf as
+ * well as on its channels, and the stems on theirs */
+static void make_sound(const float *in, float *outf, int16_t *outs, int frames, const McIo *mc)
 {
     for (int done = 0; done < frames;) {
         int n = frames - done > 2048 ? 2048 : frames - done;
-        live_prepare(in ? in + done * 2 : NULL, n);
+        float *stem[3] = {NULL, NULL, NULL};
+        if (mc) {
+            int same;
+            unsigned has = rt_gather(&mc->r, mc->in ? mc->in + (size_t)done * (size_t)mc->in_ch : NULL, mc->in_ch, n,
+                                     bufG[0], bufG[1], &same);
+            if (same) live_prepare(has & 1 ? bufG[0] : NULL, n);
+            else live_stage(0, has & 1 ? bufG[0] : NULL, n), live_stage(1, has & 2 ? bufG[1] : NULL, n);
+            for (int k = 0; k < 3; k++)
+                if (mc->r.mc && (mc->lanes & 1u << (RT_A + k))) stem[k] = bufSt[k];
+        } else
+            live_prepare(in ? in + done * 2 : NULL, n);
         link_prepare(n);
         read_voice(0, bufA, n);
         read_voice(1, bufB, n);
+        synth_set_stems(syn, stem[0], stem[1], stem[2]);
         synth_process(syn, bufA, bufB, bufO, n);
-        int pure = (raw_on || raw_w > 0) && raw_mix(n);
+        int pure = (raw_on || raw_w > 0) && raw_mix(n, stem);
         if (outf) {
             float *o = outf + done * 2;
             for (int i = 0; i < n * 2; i++) { /* full scale at most: the converter's, not a wrap */
                 float v = bufO[i];
                 o[i] = v > 1.0f ? 1.0f : v < -1.0f ? -1.0f : v;
+            }
+            if (mc) {
+                const float *lane[RT_LANES] = {NULL, stem[0], stem[1], stem[2]};
+                rt_scatter(&mc->r, o, lane, n, mc->out + (size_t)done * (size_t)mc->out_ch, mc->out_ch);
             }
         } else if (pure) { /* RAW alone: straight to 16 bits, no dither */
             int16_t *out = outs + done * 2;
@@ -472,33 +529,68 @@ static void audio_cb(void *ud, Uint8 *stream, int len)
     }
     last_start = t0;
     aud_calls++;
-    make_sound(NULL, NULL, (int16_t *)stream, len / 4);
+    make_sound(NULL, NULL, (int16_t *)stream, len / 4, NULL);
     aclock_made(len / 4, synth_position(syn), synth_steps_per_frame(syn)); /* where the music is, for Wi-Fi sync */
     perf_audio_output((const int16_t *)stream, len / 4); /* JUMP: a click made here */
     ringleds_audio((const int16_t *)stream, len / 4);   /* the Brick Pro's top bar meter */
     perf_audio_end(perf_t0);
 }
 
-/* brickio's audio thread (real time, on a core of its own): the input and the output in one call, float at
- * audio_rate. The synth is made holding dev_mx, so the main thread's audio_lock holds it off */
-static void bio_process(const float *in, float *out, int frames, int have_input, void *ud)
+/* brickio's audio thread (real time, on a core of its own): every channel of the input and the output in one call
+ * (process_mc), float at audio_rate. The routing is this callback's copy of the main thread's table (route_box: no
+ * waiting); in_ch / out_ch are read each call, as a hot-plug changes them. The synth is made holding dev_mx, so the
+ * main thread's audio_lock holds it off */
+static void bio_process_mc(const float *in, int in_ch, float *out, int out_ch, int frames, int have_input, void *ud)
 {
     (void)ud;
     static __thread int ftz;
     if (!ftz) enable_flush_to_zero(), ftz = 1;
     static int16_t s16[8192 * 2]; /* the same sound in 16 bits, for the click check and the Brick Pro's meter */
+    static float mix[8192 * 2];   /* the stereo mix */
+    if (frames > 8192) frames = 8192;
+    McIo io = {have_input && in_ch > 0 ? in : NULL, in_ch, out, out_ch};
+    rt_box_take(&route_box, &io.r);
+    io.lanes = rt_lanes_live(&io.r, out_ch);
     uint64_t perf_t0 = perf_audio_begin(frames);
     aclock_request(perf_t0, frames);
     aud_calls++;
     pthread_mutex_lock(&dev_mx);
-    make_sound(have_input ? in : NULL, out, NULL, frames);
+    make_sound(NULL, mix, NULL, frames, &io);
     aclock_made(frames, synth_position(syn), synth_steps_per_frame(syn));
     pthread_mutex_unlock(&dev_mx);
-    int n = frames < 8192 ? frames : 8192;
-    for (int i = 0; i < n * 2; i++) s16[i] = (int16_t)lrintf(out[i] * 32767.0f);
+    int n = frames;
+    for (int i = 0; i < n * 2; i++) s16[i] = (int16_t)lrintf(mix[i] * 32767.0f);
     perf_audio_output(s16, n);
     ringleds_audio(s16, n);
     perf_audio_end(perf_t0);
+}
+
+/* main thread: the routing table for the settings now (MULTICHANNEL, each voice's input, the AUDIO page's pairs), handed
+ * to the audio thread when it changes; called each frame (bio_tick) and when a setting changes. The first call, before
+ * ua_start, sets it up with the pairs at 1-2 */
+static void route_update(void)
+{
+    static Route last;
+    static int have, pending;
+    int ip = 0, op = 0;
+    if (have && use_bio) {
+        UaStatus a;
+        ua_status(&a);
+        ip = a.in_pair, op = a.out_pair;
+    }
+    Route r;
+    rt_build(&r, mc_on, ip, op, in_choice);
+    int first = !have;
+    if (first) rt_box_init(&route_box, &r), have = 1;
+    else if (!pending && !memcmp(&r, &last, sizeof r)) return;
+    else pending = !rt_box_publish(&route_box, &r); /* the audio thread still on the one before: again next frame */
+    if (!pending && (first ? r.mc : r.mc != last.mc || memcmp(r.in, last.in, sizeof r.in))) {
+        char ia[8], ib[8];
+        perf_log("AUDIO", "multichannel %s%s%s%s%s", r.mc ? "on: 1-2 mix, 3-4 voice A, 5-6 voice B, 7-8 morph; inputs A " : "off",
+                 r.mc ? rt_input_name(in_choice[0], ia, sizeof ia) : "", r.mc ? ", B " : "",
+                 r.mc ? rt_input_name(in_choice[1], ib, sizeof ib) : "", "");
+    }
+    if (!pending) last = r;
 }
 
 /* ------------------------------------------------------------------ event log
@@ -746,8 +838,11 @@ static void write_settings(int background)
     }
     if (n < cap) n += snprintf(save_buf + n, cap - n, "octave=%d\n", ui.octave);
     if (n < cap) n += snprintf(save_buf + n, cap - n, "raw=%d\nraw_xf=%g\nraw_fade=%d\n", raw_on, raw_xf, ui.raw_fade);
-    if (n < cap) snprintf(save_buf + n, cap - n, "in_gain=%d\nin_mode=%d\nin_hum=%d\nin_lowcut=%d\nin_gate=%d\nlive_stations=%d\n",
-                          in_set.gain_db, in_set.mode, in_set.hum, in_set.lowcut, in_set.gate, live_stations);
+    if (n < cap) n += snprintf(save_buf + n, cap - n, "in_gain=%d\nin_mode=%d\nin_hum=%d\nin_lowcut=%d\nin_gate=%d\nlive_stations=%d\n",
+                               in_set.gain_db, in_set.mode, in_set.hum, in_set.lowcut, in_set.gate, live_stations);
+    char ia[8], ib[8];
+    if (n < cap) snprintf(save_buf + n, cap - n, "multichannel=%d\nin_a=%s\nin_b=%s\n", mc_on,
+                          rt_input_name(in_choice[0], ia, sizeof ia), rt_input_name(in_choice[1], ib, sizeof ib));
     ui.dirty_settings = 0;
     save_busy = 1;
     pthread_t t;
@@ -788,6 +883,12 @@ static int load_settings(void)
         if (!strcmp(line_, "in_lowcut")) { in_set.lowcut = atoi(v); continue; }
         if (!strcmp(line_, "in_gate")) { in_set.gate = atoi(v); continue; }
         if (!strcmp(line_, "live_stations")) { live_stations = atoi(v); continue; }
+        if (!strcmp(line_, "multichannel")) { mc_on = atoi(v) != 0; continue; }
+        if (!strcmp(line_, "in_a") || !strcmp(line_, "in_b")) {
+            int c = rt_input_parse(v);
+            in_choice[line_[3] == 'b'] = c < 0 ? 0 : c;
+            continue;
+        }
         if ((line_[0] == 'a' || line_[0] == 'b') && !strcmp(line_ + 1, "_url")) {
             int idx = stations_find_url(&stations, v); /* URL wins over a stale index */
             synth_set_param(syn, P_A_STATION + (line_[0] - 'a') * OSC_STRIDE, (float)idx);
@@ -2209,11 +2310,13 @@ static void draw_mix_page(void)
  * As TrimFX's SETUP: the output and input (AUTO, USB first, or a device), the channel pair of a multichannel
  * interface each way, the buffer and a measured round trip (brickio's); the live input's stage (gain, channels, hum
  * filter, low cut, gate) with its meter; the MIDI map and the log. A line of what the hardware runs under them. */
-enum { AR_H_DEV, AR_OUT, AR_IN, AR_OUTPAIR, AR_INPAIR, AR_BUFFER, AR_LATENCY, AR_H_LIVE, AR_GAIN, AR_INMODE, AR_HUM,
-       AR_LOWCUT, AR_GATE, AR_H_MORE, AR_MIDIMAP, AR_LOG, AR_COUNT };
-static const char *const ar_names[AR_COUNT] = {"DEVICES", "Output", "Input", "Out Channels", "In Channels", "Buffer",
-                                               "Latency Test", "LIVE INPUT", "In Gain", "In Channels Used", "Hum Filter",
-                                               "Low Cut", "Noise Gate", "MIDI AND LOG", "MIDI Map", "Log"};
+enum { AR_H_DEV, AR_OUT, AR_IN, AR_OUTPAIR, AR_INPAIR, AR_MC, AR_BUFFER, AR_LATENCY, AR_H_LIVE, AR_IN_A, AR_IN_B,
+       AR_GAIN, AR_INMODE, AR_HUM, AR_LOWCUT, AR_GATE, AR_H_MORE, AR_MIDIMAP, AR_LOG, AR_COUNT };
+static const char *const ar_names[AR_COUNT] = {"DEVICES", "Output", "Input", "Out Channels", "In Channels",
+                                               "Multichannel", "Buffer", "Latency Test", "LIVE INPUT", "Voice A Input",
+                                               "Voice B Input", "In Gain", "In Channels Used", "Hum Filter", "Low Cut",
+                                               "Noise Gate", "MIDI AND LOG", "MIDI Map", "Log"};
+#define AR_VISIBLE 16 /* rows on screen at once: the page scrolls to keep the selected one in view */
 static int ar_header(int r) { return r == AR_H_DEV || r == AR_H_LIVE || r == AR_H_MORE; }
 static void midimap_reset(void);
 static int midimap_count(void);
@@ -2238,7 +2341,30 @@ static void audio_row_value(int r, char *v, int n)
     case AR_INPAIR: {
         int ch = r == AR_INPAIR ? a.in_ch : a.out_ch, pr = r == AR_INPAIR ? a.in_pair : a.out_pair;
         if (!use_bio || ch <= 0) snprintf(v, n, "-");
-        else snprintf(v, n, "%d-%d of %d", pr * 2 + 1, pr * 2 + 2, ch);
+        else snprintf(v, n, "%d-%d of %d%s", pr * 2 + 1, pr * 2 + 2, ch, mc_on ? " (latency test)" : "");
+        break;
+    }
+    case AR_MC: { /* on: the lanes this interface has channels for, and those it hasn't */
+        if (!mc_on) { snprintf(v, n, "OFF: the mix on Out Channels"); break; }
+        if (!use_bio) { snprintf(v, n, "ON (not on the SDL path)"); break; }
+        static const char *const lane[RT_LANES] = {"mix", "A", "B", "morph"};
+        Route rt;
+        rt_build(&rt, 1, 0, 0, in_choice);
+        unsigned m = rt_lanes_live(&rt, a.out_ch);
+        int k = snprintf(v, n, "ON:");
+        for (int l = 0; l < RT_LANES && k < n; l++)
+            if (m & 1u << l) k += snprintf(v + k, n - k, " %d-%d %s", l * 2 + 1, l * 2 + 2, lane[l]);
+        for (int l = 0, first = 1; l < RT_LANES && k < n; l++)
+            if (!(m & 1u << l)) k += snprintf(v + k, n - k, "%s%s", first ? "; no ch for " : ", ", lane[l]), first = 0;
+        break;
+    }
+    case AR_IN_A:
+    case AR_IN_B: {
+        int o = r == AR_IN_B, c = in_choice[o];
+        char nm[8];
+        if (!mc_on) snprintf(v, n, "the In Channels pair (multichannel off)");
+        else if (use_bio && a.in_name[0] && !rt_input_fits(c, a.in_ch)) snprintf(v, n, "%s%s  not on this interface", rt_input_name(c, nm, sizeof nm), rt_input_is_mono(c) ? " (mono)" : "");
+        else snprintf(v, n, "%s%s", rt_input_name(c, nm, sizeof nm), rt_input_is_mono(c) ? " (mono, to both sides)" : "");
         break;
     }
     case AR_BUFFER:
@@ -2278,8 +2404,13 @@ static void draw_audio_page(void)
     int *sel = &ui.sel[TAB_AUDIO];
     if (*sel <= 0 || *sel >= AR_COUNT || ar_header(*sel)) *sel = AR_OUT;
     char v[160];
-    for (int r = 0; r < AR_COUNT; r++) {
-        int y = 38 + r * 18;
+    static int top; /* the first row on screen */
+    if (*sel - 1 < top) top = *sel - 1 < 0 ? 0 : *sel - 1; /* (its heading too, at the top) */
+    if (*sel >= top + AR_VISIBLE) top = *sel - AR_VISIBLE + 1;
+    if (top > AR_COUNT - AR_VISIBLE) top = AR_COUNT - AR_VISIBLE;
+    if (top < 0) top = 0;
+    for (int r = top; r < top + AR_VISIBLE && r < AR_COUNT; r++) {
+        int y = 38 + (r - top) * 18;
         if (ar_header(r)) {
             text(24, y + 1, ar_names[r], C_LEAF, 0);
             fill(24 + (int)strlen(ar_names[r]) * FONT_W + 10, y + 10, 596 - (int)strlen(ar_names[r]) * FONT_W, 1, C_PANEL2);
@@ -2295,10 +2426,15 @@ static void draw_audio_page(void)
     in_peak = 0;
     in_meter = fmaxf(pk, in_meter * 0.85f);
     float db = 20.0f * log10f(fmaxf(in_meter, 1e-4f));
-    int mx = 420, my = 38 + AR_H_LIVE * 18 + 3, mw = 200, w = (int)((db + 60.0f) / 60.0f * mw);
-    fill(mx - 2, my - 2, mw + 4, 14, C_BG);
-    fill(mx, my, mw, 10, C_PANEL);
-    if (w > 0) fill(mx, my, w > mw ? mw : w, 10, db > -3.0f ? C_RUST : db > -12.0f ? C_AMBER : C_LEAF);
+    int mx = 420, my = 38 + (AR_H_LIVE - top) * 18 + 3, mw = 200, w = (int)((db + 60.0f) / 60.0f * mw);
+    if (AR_H_LIVE >= top && AR_H_LIVE < top + AR_VISIBLE) {
+        fill(mx - 2, my - 2, mw + 4, 14, C_BG);
+        fill(mx, my, mw, 10, C_PANEL);
+        if (w > 0) fill(mx, my, w > mw ? mw : w, 10, db > -3.0f ? C_RUST : db > -12.0f ? C_AMBER : C_LEAF);
+    }
+    /* more rows above or below: a mark at the right edge */
+    if (top > 0) fill(632, 40, 4, 12, C_PANEL2);
+    if (top + AR_VISIBLE < AR_COUNT) fill(632, 38 + (AR_VISIBLE - 1) * 18 + 2, 4, 12, C_PANEL2);
     /* what the hardware runs */
     char b[200];
     if (use_bio) {
@@ -2310,16 +2446,16 @@ static void draw_audio_page(void)
                  a.duplex ? (a.have_input ? "DUPLEX" : "PLAYBACK") : a.direct_out ? "DIRECT" : "SHARED",
                  a.resampling ? " RESAMPLED" : a.native ? " NATIVE" : "", kd_loaded() ? "NEW" : "BUILT-IN",
                  a.rt > 0 ? "on" : a.rt < 0 ? "REFUSED" : "-", a.dropouts, a.in_clips ? "  INPUT CLIPS" : "");
-        text(24, 38 + AR_COUNT * 18 + 2, b, C_PANEL2, 61);
+        text(24, 38 + AR_VISIBLE * 18 + 2, b, C_PANEL2, 61);
         if (link_audio) {
             char nm[64] = "";
             int on = midi_link_audio_peer(nm, sizeof nm);
             snprintf(b, sizeof b, "BRICK LINK: %s", on ? nm : "no leading Brick sending");
-            text(24, 38 + AR_COUNT * 18 + 20, b, C_PANEL2, 61);
+            text(24, 38 + AR_VISIBLE * 18 + 20, b, C_PANEL2, 61);
         } else if (!a.in_name[0])
-            text(24, 38 + AR_COUNT * 18 + 20, "no input: plug a USB audio interface into the top port", C_PANEL2, 61);
+            text(24, 38 + AR_VISIBLE * 18 + 20, "no input: plug a USB audio interface into the top port", C_PANEL2, 61);
     } else
-        text(24, 38 + AR_COUNT * 18 + 2, "the SDL path (RS_AUDIO_PATH=sdl): no input, no device choice", C_PANEL2, 61);
+        text(24, 38 + AR_VISIBLE * 18 + 2, "the SDL path (RS_AUDIO_PATH=sdl): no input, no device choice", C_PANEL2, 61);
 }
 
 /* the AUDIO page's rows, changed with left / right (A on LATENCY TEST and MIDI MAP) */
@@ -2332,6 +2468,21 @@ static void audio_adjust(int r, int dir)
     case AR_OUTPAIR: if (use_bio) ua_cycle_pair(0, dir); live_changed = 0; break;
     case AR_INPAIR: if (use_bio) ua_cycle_pair(1, dir); live_changed = 0; break;
     case AR_BUFFER: if (use_bio) ua_cycle_buffer(dir); live_changed = 0; break;
+    case AR_MC:
+        mc_on = !mc_on, live_changed = 0, ui.dirty_settings = 1;
+        ev("multichannel %s", mc_on ? "on" : "off");
+        route_update();
+        break;
+    case AR_IN_A:
+    case AR_IN_B: {
+        int o = r == AR_IN_B;
+        live_changed = 0;
+        if (!mc_on) { toast("each voice's input: turn Multichannel on"); break; }
+        in_choice[o] = (in_choice[o] + dir + RT_INPUTS) % RT_INPUTS;
+        ui.dirty_settings = 1;
+        route_update();
+        break;
+    }
     case AR_GAIN: in_set.gain_db = in_set.gain_db + dir * (ui.held[B_B] ? 1 : 3); break;
     case AR_INMODE: in_set.mode = (in_set.mode + dir + IN_MODES) % IN_MODES; break;
     case AR_HUM: in_set.hum = (in_set.hum + dir + 3) % 3; break;
@@ -2360,6 +2511,9 @@ static void audio_press_a(int r)
 static void pop_value(char *b, int n, void *ud) { audio_row_value((int)(intptr_t)ud, b, n); }
 static void pop_adjust(int dir, void *ud) { audio_adjust((int)(intptr_t)ud, dir); }
 static const UapRow pop_rows[] = {
+    {"MULTICHANNEL", pop_value, pop_adjust, NULL, (void *)(intptr_t)AR_MC},
+    {"VOICE A IN", pop_value, pop_adjust, NULL, (void *)(intptr_t)AR_IN_A},
+    {"VOICE B IN", pop_value, pop_adjust, NULL, (void *)(intptr_t)AR_IN_B},
     {"IN GAIN", pop_value, pop_adjust, NULL, (void *)(intptr_t)AR_GAIN},
     {"IN CH USED", pop_value, pop_adjust, NULL, (void *)(intptr_t)AR_INMODE},
     {"HUM FILTER", pop_value, pop_adjust, NULL, (void *)(intptr_t)AR_HUM},
@@ -2371,7 +2525,7 @@ static void pop_text(int x, int y, const char *t, unsigned rgb, void *ud) { (voi
 static void pop_draw(void)
 {
     static int set;
-    if (!set) set = 1, uap_set_title("RadioScan"), uap_set_rows("LIVE INPUT", pop_rows, 5);
+    if (!set) set = 1, uap_set_title("RadioScan"), uap_set_rows("LIVE INPUT", pop_rows, (int)(sizeof pop_rows / sizeof pop_rows[0]));
     UapDraw d = {pop_fill, pop_text, FONT_W, FONT_H + 2, 0, C_BG, C_PANEL2, C_LEAF, C_TEXT, C_DIM, C_SEL, C_AMBER, C_RUST,
                  NULL};
     uap_draw(&d, 0, 0, SCREEN_W, SCREEN_H);
@@ -3117,9 +3271,10 @@ static void bio_tick(void)
 {
     char nb[160];
     int notes = ua_tick();
-    for (int b = 1; b <= UA_NOTE_REOPEN; b <<= 1)
+    for (int b = 1; b <= UA_NOTE_LAST; b <<= 1) /* every note, CLOCK (0.7.2) and later ones too */
         if ((notes & b) && ua_note_text(b, nb, sizeof nb)) { toast("%s", nb); ev("%s", nb); }
     bio_latency();
+    route_update();
     UaStatus a;
     ua_status(&a);
     static char was_in[128] = "?";
@@ -4920,6 +5075,234 @@ static int input_test(void)
     return !ok;
 }
 
+/* --routetest: MULTICHANNEL's routing (route.c) and the every-channel sound path. The layouts on 2, 4 and 8 channel
+ * interfaces, nothing written past out_ch, mono and pair inputs, an input past in_ch silent, the off setting exactly
+ * brickio's own stereo rules, the table's hand-over, the stems leaving the mix as it was, and the whole sound path
+ * with MULTICHANNEL off giving the same samples as the stereo path before it */
+#define RT_FR 64
+static int rt_check(const char *what, int ok)
+{
+    printf("routetest %s: %d\n", what, ok);
+    return ok;
+}
+/* the mix (lane 0) and the stems (1-3) as constants, scattered onto out_ch channels; the buffer's guard past them */
+static int rt_scatter_case(const Route *r, int och, const float *want)
+{
+    static float mix[RT_FR * 2], st[3][RT_FR * 2], out[RT_FR * 16 + 16];
+    for (int i = 0; i < RT_FR; i++) {
+        mix[i * 2] = 0.1f, mix[i * 2 + 1] = 0.2f;
+        for (int k = 0; k < 3; k++) st[k][i * 2] = 0.3f + 0.2f * k, st[k][i * 2 + 1] = 0.4f + 0.2f * k;
+    }
+    for (size_t i = 0; i < sizeof out / sizeof out[0]; i++) out[i] = i < (size_t)RT_FR * (size_t)och ? 0.f : 9.f;
+    const float *lane[RT_LANES] = {NULL, st[0], st[1], st[2]};
+    rt_scatter(r, mix, lane, RT_FR, out, och);
+    int ok = 1;
+    for (int i = 0; i < RT_FR; i++)
+        for (int c = 0; c < och; c++) ok &= fabsf(out[i * och + c] - want[c]) < 1e-6f;
+    for (size_t i = (size_t)RT_FR * (size_t)och; i < sizeof out / sizeof out[0]; i++) ok &= out[i] == 9.f; /* untouched */
+    return ok;
+}
+/* in_ch channels, channel c carrying (c + 1) / 10; what voice A and B hear (their first frame's left and right) */
+static unsigned rt_gather_case(const Route *r, int ich, float *al, float *ar, float *bl, float *br, int *same)
+{
+    static float in[RT_FR * 16], a[RT_FR * 2], b[RT_FR * 2];
+    for (int i = 0; i < RT_FR; i++)
+        for (int c = 0; c < ich; c++) in[i * ich + c] = (c + 1) / 10.0f;
+    memset(a, 0, sizeof a), memset(b, 0, sizeof b);
+    unsigned has = rt_gather(r, ich > 0 ? in : NULL, ich, RT_FR, a, b, same);
+    const float *bb = *same ? a : b;
+    *al = has & 1 ? a[2] : 0, *ar = has & 1 ? a[3] : 0, *bl = has & 2 ? bb[2] : 0, *br = has & 2 ? bb[3] : 0;
+    return has;
+}
+static int near(float x, float y) { return fabsf(x - y) < 1e-6f; }
+
+/* the whole sound path: the synth and both voices on INPUT, fed the same 8 channels each run (channel c a tone of its
+ * own), `blocks` callbacks of 256 frames. io NULL: the stereo path (make_sound with the 1-2 pair as before); else every
+ * channel through it. mix: the stereo mix of every block */
+static void rt_run(McIo *io, int blocks, float *mix, float *dev)
+{
+    static float in8[256 * 8], in2[256 * 2];
+    if (syn) synth_destroy(syn);
+    for (int o = 0; o < 2; o++) {
+        if (st[o]) stream_destroy(st[o]);
+        if (st_next[o]) stream_destroy(st_next[o]);
+        st[o] = stream_create(audio_rate), st_next[o] = stream_create(audio_rate);
+        stream_play(st[o], "input://");
+    }
+    srand(7);
+    syn = synth_create(audio_rate);
+    synth_set_param(syn, P_ECHO, 0.4f), synth_set_param(syn, P_RING, 0.5f), synth_set_param(syn, P_MORPH, 0.4f);
+    synth_set_param(syn, P_B_PAN, 0.5f);
+    synth_set_param(syn, P_A_GATE_ON, 0), synth_set_param(syn, P_B_GATE_ON, 0), synth_set_param(syn, P_X_GATE_ON, 0);
+    synth_set_param(syn, P_B_MODE, OSC_LIVE);
+    memset(lin, 0, sizeof lin);
+    live_apply();
+    raw_on = 0, raw_w = 0;
+    for (int b = 0; b < blocks; b++) {
+        for (int i = 0; i < 256; i++) {
+            for (int c = 0; c < 8; c++) in8[i * 8 + c] = 0.3f * sinf((float)(b * 256 + i) * 0.01f * (float)(c + 1));
+            in2[i * 2] = in8[i * 8], in2[i * 2 + 1] = in8[i * 8 + 1];
+        }
+        if (io) {
+            io->in = io->in_ch == 2 ? in2 : in8;
+            io->out = dev + (size_t)b * 256 * (size_t)io->out_ch;
+            io->lanes = rt_lanes_live(&io->r, io->out_ch);
+            make_sound(NULL, mix + b * 256 * 2, NULL, 256, io);
+        } else
+            make_sound(in2, mix + b * 256 * 2, NULL, 256, NULL);
+    }
+}
+
+static int route_test(void)
+{
+    audio_rate = 48000;
+    int ok = 1, ic[2] = {0, 0};
+    Route r;
+    /* the layouts: on, 1-2 mix, 3-4 A, 5-6 B, 7-8 morph; a lane past out_ch dropped */
+    rt_build(&r, 1, 0, 0, ic);
+    const float on8[8] = {0.1f, 0.2f, 0.3f, 0.4f, 0.5f, 0.6f, 0.7f, 0.8f};
+    const float on4[4] = {0.1f, 0.2f, 0.3f, 0.4f}, on2[2] = {0.1f, 0.2f}, on6[6] = {0.1f, 0.2f, 0.3f, 0.4f, 0.5f, 0.6f};
+    const float on3[3] = {0.1f, 0.2f, 0.3f}, mono[1] = {0.15f};
+    ok &= rt_check("layout on, 8 ch: mix, A, B, morph", rt_scatter_case(&r, 8, on8) && rt_lanes_live(&r, 8) == 15);
+    ok &= rt_check("layout on, 6 ch: the morph dropped", rt_scatter_case(&r, 6, on6) && rt_lanes_live(&r, 6) == 7);
+    ok &= rt_check("layout on, 4 ch: B and the morph dropped", rt_scatter_case(&r, 4, on4) && rt_lanes_live(&r, 4) == 3);
+    ok &= rt_check("layout on, 3 ch: A's left alone, nothing past ch 3", rt_scatter_case(&r, 3, on3));
+    ok &= rt_check("layout on, 2 ch (the speaker): the mix alone", rt_scatter_case(&r, 2, on2) && rt_lanes_live(&r, 2) == 1);
+    ok &= rt_check("layout on, 1 ch: the mix summed", rt_scatter_case(&r, 1, mono) && rt_lanes_live(&r, 1) == 1);
+    /* off: the mix on the Out Channels pair, the stems nowhere; a pair the interface hasn't falls back to 1-2 */
+    rt_build(&r, 0, 0, 1, ic);
+    const float off4[4] = {0, 0, 0.1f, 0.2f}, off8[8] = {0, 0, 0.1f, 0.2f, 0, 0, 0, 0};
+    ok &= rt_check("off, pair 3-4 on 4 and 8 ch", rt_scatter_case(&r, 4, off4) && rt_scatter_case(&r, 8, off8));
+    ok &= rt_check("off, pair 3-4 on 2 ch: on 1-2", rt_scatter_case(&r, 2, on2));
+    ok &= rt_check("off, mono interface: summed", rt_scatter_case(&r, 1, mono));
+    rt_build(&r, 0, 0, 0, ic);
+    const float off_8[8] = {0.1f, 0.2f, 0, 0, 0, 0, 0, 0};
+    ok &= rt_check("off on 8 ch: 1-2 only", rt_scatter_case(&r, 8, off_8));
+
+    /* the inputs: a pair to left and right, a mono channel to both sides, past in_ch silent */
+    float al, ar, bl, br;
+    int same;
+    ic[0] = rt_input_parse("3"), ic[1] = rt_input_parse("5-6");
+    rt_build(&r, 1, 0, 0, ic);
+    unsigned has = rt_gather_case(&r, 8, &al, &ar, &bl, &br, &same);
+    ok &= rt_check("input A mono 3, B pair 5-6 on 8 ch",
+                   has == 3 && !same && near(al, 0.3f) && near(ar, 0.3f) && near(bl, 0.5f) && near(br, 0.6f));
+    has = rt_gather_case(&r, 4, &al, &ar, &bl, &br, &same);
+    ok &= rt_check("on 4 ch: A hears 3, B (5-6) silent", has == 1 && near(al, 0.3f) && bl == 0 && br == 0);
+    has = rt_gather_case(&r, 2, &al, &ar, &bl, &br, &same);
+    ok &= rt_check("on 2 ch: both silent", has == 0 && al == 0 && bl == 0);
+    ic[0] = rt_input_parse("7-8"), ic[1] = rt_input_parse("7-8");
+    rt_build(&r, 1, 0, 0, ic);
+    has = rt_gather_case(&r, 8, &al, &ar, &bl, &br, &same);
+    ok &= rt_check("both on 7-8: one input, shared", has == 3 && same && near(al, 0.7f) && near(ar, 0.8f) && near(br, 0.8f));
+    has = rt_gather_case(&r, 7, &al, &ar, &bl, &br, &same);
+    ok &= rt_check("7-8 on 7 ch: channel 7 to both sides", has == 3 && near(al, 0.7f) && near(ar, 0.7f));
+    ic[0] = rt_input_parse("1-2"), ic[1] = rt_input_parse("2");
+    rt_build(&r, 1, 0, 0, ic);
+    has = rt_gather_case(&r, 1, &al, &ar, &bl, &br, &same);
+    ok &= rt_check("mono interface: 1-2 is channel 1 both sides, 2 silent", has == 1 && near(al, 0.1f) && near(ar, 0.1f));
+    has = rt_gather_case(&r, 0, &al, &ar, &bl, &br, &same);
+    ok &= rt_check("no input: nothing heard", has == 0);
+    rt_build(&r, 0, 2, 0, ic); /* off: the In Channels pair (5-6) for both; a pair the interface hasn't, 1-2 */
+    has = rt_gather_case(&r, 8, &al, &ar, &bl, &br, &same);
+    int off_in = has == 3 && same && near(al, 0.5f) && near(ar, 0.6f);
+    has = rt_gather_case(&r, 2, &al, &ar, &bl, &br, &same);
+    off_in &= has == 3 && near(al, 0.1f) && near(ar, 0.2f);
+    has = rt_gather_case(&r, 1, &al, &ar, &bl, &br, &same);
+    off_in &= has == 3 && near(al, 0.1f) && near(ar, 0.1f);
+    ok &= rt_check("off: the In Channels pair for both voices, brickio's fallbacks", off_in);
+    int names = 1;
+    for (int i = 0; i < RT_INPUTS; i++) {
+        char b[8];
+        names &= rt_input_parse(rt_input_name(i, b, sizeof b)) == i;
+    }
+    ok &= rt_check("the 12 input choices name and parse back", names && rt_input_parse("9") < 0);
+
+    /* the hand-over: a table is published only once the audio thread has taken the one before */
+    RouteBox box;
+    Route t, a0, a1;
+    rt_build(&a0, 0, 0, 0, ic), rt_build(&a1, 1, 0, 0, ic);
+    rt_box_init(&box, &a0);
+    int hand = rt_box_publish(&box, &a1);
+    hand &= !rt_box_publish(&box, &a0); /* not taken yet: refused, nothing written */
+    rt_box_take(&box, &t);
+    hand &= t.mc == 1 && rt_box_publish(&box, &a0);
+    rt_box_take(&box, &t);
+    hand &= t.mc == 0;
+    ok &= rt_check("the hand-over: published, refused until taken, taken", hand);
+
+    /* the stems leave the mix as it was, and carry the voices */
+    static float zin[480 * 2], ain[480 * 2], bin[480 * 2], m0[480 * 2], m1[480 * 2], sa[480 * 2], sb[480 * 2], sx[480 * 2];
+    (void)zin;
+    for (int i = 0; i < 480; i++) ain[i * 2] = ain[i * 2 + 1] = 0.3f * sinf(i * 0.05f), bin[i * 2] = bin[i * 2 + 1] = 0.3f * sinf(i * 0.031f);
+    int same_mix = 1;
+    float pa = 0, pb = 0, px = 0;
+    for (int run = 0; run < 2; run++) {
+        srand(3);
+        Synth *y = synth_create(audio_rate);
+        synth_set_param(y, P_RING, 0.6f);
+        synth_set_param(y, P_A_GATE_ON, 0), synth_set_param(y, P_B_GATE_ON, 0), synth_set_param(y, P_X_GATE_ON, 0);
+        synth_set_param(y, P_B_MODE, OSC_LIVE);
+        if (run) synth_set_stems(y, sa, sb, sx);
+        for (int b = 0; b < 40; b++) {
+            synth_process(y, ain, bin, run ? m1 : m0, 480);
+            if (run && b >= 20) {
+                for (int i = 0; i < 960; i++) pa = fmaxf(pa, fabsf(sa[i])), pb = fmaxf(pb, fabsf(sb[i])), px = fmaxf(px, fabsf(sx[i]));
+            }
+        }
+        synth_destroy(y);
+    }
+    same_mix = !memcmp(m0, m1, sizeof m0);
+    ok &= rt_check("stems: the mix the same to the bit, and voice A, B and the ring mod in them",
+                   same_mix && pa > 0.05f && pb > 0.05f && px > 0.001f);
+    printf("routetest stem peaks: A %.3f, B %.3f, morph %.3f\n", pa, pb, px);
+
+    /* the whole path: MULTICHANNEL off on a stereo interface, and on with both inputs on 1-2, give the old mix */
+    enum { NB = 60 };
+    static float ref[NB * 256 * 2], got[NB * 256 * 2], dev[NB * 256 * 8];
+    in_set.gain_db = 0, in_set.mode = IN_STEREO, in_set.lowcut = 1, in_set.hum = 0, in_set.gate = 0;
+    stream_set_live(live_read);
+    rt_run(NULL, NB, ref, NULL);
+    McIo io = {NULL, 2, NULL, 2};
+    int c2[2] = {0, 0};
+    rt_build(&io.r, 0, 0, 0, c2);
+    memset(dev, 0, sizeof dev);
+    rt_run(&io, NB, got, dev);
+    float pk = 0;
+    int off_same = !memcmp(ref, got, sizeof ref);
+    for (int i = 0; i < NB * 256 * 2; i++) off_same &= dev[i] == got[i], pk = fmaxf(pk, fabsf(ref[i]));
+    ok &= rt_check("off on 2 ch: the same samples as the stereo path, on 1-2", off_same && pk > 0.05f);
+    io.in_ch = 8, io.out_ch = 8;
+    rt_build(&io.r, 1, 0, 0, c2);
+    memset(dev, 0, sizeof dev);
+    rt_run(&io, NB, got, dev);
+    int on_same = !memcmp(ref, got, sizeof ref), mix12 = 1;
+    float lp[4] = {0, 0, 0, 0};
+    for (int i = 0; i < NB * 256; i++) {
+        mix12 &= dev[i * 8] == ref[i * 2] && dev[i * 8 + 1] == ref[i * 2 + 1];
+        for (int l = 1; l < 4; l++) lp[l] = fmaxf(lp[l], fmaxf(fabsf(dev[i * 8 + l * 2]), fabsf(dev[i * 8 + l * 2 + 1])));
+    }
+    ok &= rt_check("on, 8 ch, both inputs 1-2: the same mix on 1-2, the voices and morph on 3-8",
+                   on_same && mix12 && lp[1] > 0.01f && lp[2] > 0.01f && lp[3] > 0.0001f);
+    printf("routetest on 8 ch: peaks 3-4 %.3f, 5-6 %.3f, 7-8 %.4f\n", lp[1], lp[2], lp[3]);
+    /* each voice its own input: A on mono 3, B on 5-6, through their stages */
+    int c3[2] = {rt_input_parse("3"), rt_input_parse("5-6")};
+    rt_build(&io.r, 1, 0, 0, c3);
+    in_set.lowcut = 0;
+    rt_run(&io, 4, got, dev);
+    int own = live_in[0] == bufIn && live_in[1] == bufIn2, k = 255;
+    float ph = (float)(3 * 256 + k);
+    own &= near(bufIn[k * 2], 0.3f * sinf(ph * 0.03f)) && near(bufIn[k * 2 + 1], bufIn[k * 2]);
+    own &= near(bufIn2[k * 2], 0.3f * sinf(ph * 0.05f)) && near(bufIn2[k * 2 + 1], 0.3f * sinf(ph * 0.06f));
+    ok &= rt_check("each voice its own input: A mono 3 to both sides, B 5-6", own);
+    io.in_ch = 4;
+    rt_run(&io, 2, got, dev);
+    ok &= rt_check("B's 5-6 on a 4 ch input: B hears nothing", live_in[0] == bufIn && live_in[1] == NULL);
+
+    printf("routetest: %s\n", ok ? "all good" : "FAILED");
+    return !ok;
+}
+
 /* --jumptest: the click check finds a click in a clean tone, and nothing in a tone, a square wave or a
  * crushed sound */
 static int jump_test(void)
@@ -5055,6 +5438,7 @@ int main(int argc, char **argv)
 
     if (argc >= 2 && !strcmp(argv[1], "--jumptest")) return jump_test();
     if (argc >= 2 && !strcmp(argv[1], "--inputtest")) return input_test();
+    if (argc >= 2 && !strcmp(argv[1], "--routetest")) return route_test();
     if (argc >= 2 && !strcmp(argv[1], "--ledtest")) return led_test(argc > 2 ? argv[2] : ".");
 #ifndef RS_DEVICE
     if (argc >= 2 && !strcmp(argv[1], "--joytest")) return joy_test();
@@ -5190,7 +5574,8 @@ int main(int argc, char **argv)
              * feed), the system's default otherwise; it follows hot-plugging and keeps its choices in audio.txt */
             static char audio_txt[PATH_MAX + 16];
             bio_settings(audio_txt, sizeof audio_txt);
-            UaConfig ac = {.app = "RS", .process = bio_process, .log = perf_log, .settings = audio_txt,
+            route_update(); /* the routing table, before the first callback */
+            UaConfig ac = {.app = "RS", .process_mc = bio_process_mc, .log = perf_log, .settings = audio_txt,
                            .opened = bio_opened, .rate = audio_rate};
             ua_start(&ac);
             bio_tick();
@@ -5242,6 +5627,7 @@ int main(int argc, char **argv)
         if (!strcmp(shot_view, "kb")) open_keyboard(KB_ADD_URL, "http://ice1.somafm.com/");
         if (!strcmp(shot_view, "scan")) ui.overlay = OV_SCANMENU;
         if (!strcmp(shot_view, "audio")) uap_open(1);
+        if (!strcmp(shot_view, "audiolow")) ui.tab = TAB_AUDIO, ui.sel[TAB_AUDIO] = AR_COUNT - 1; /* scrolled to the end */
         if (!strcmp(shot_view, "update")) { /* the prompt, as if v9.9.9 were out */
             UpdateStatus *u = (UpdateStatus *)update_status();
             snprintf(u->latest, sizeof u->latest, "9.9.9");
