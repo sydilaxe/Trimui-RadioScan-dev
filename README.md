@@ -307,7 +307,10 @@ the audio cores): OFF at once, ON from the next start. **DRIVER**: brickio's new
 kernel's own (BUILT-IN), from the next start. **CLOCK** (only for an interface with more than one clock source,
 such as the MCHStreamer: its own, or its ADAT input's) chooses it, kept for that interface; "CLOCK ... NOT LOCKED"
 shows as a note when the chosen one isn't locked. Then the **LIVE INPUT** rows: **MULTICHANNEL**, **VOICE A IN** and
-**VOICE B IN** (the AUDIO page's, kept in `settings.cfg`), gain, channels used, hum filter, low cut and gate. The
+**VOICE B IN** (the AUDIO page's, kept in `settings.cfg`), gain, channels used, hum filter, low cut and gate.
+To keep the pop-up short, only MULTICHANNEL and IN GAIN show at first: A on MULTICHANNEL shows the two voices'
+inputs under it, A on IN GAIN the input's stage (channels used, hum filter, low cut, gate), and A again hides
+them. The
 other choices are kept in `audio.txt` for the next time; `RS_TUNE`, `RS_DRIVER` and `RS_BUFFER` in
 `launch.sh` still win. A tap of MENU is still the first half of quitting, now when it's let go.
 
