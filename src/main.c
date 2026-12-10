@@ -112,8 +112,8 @@ static char app_dir[PATH_MAX], stations_path[PATH_MAX + 16], settings_path[PATH_
 enum { SCR_PLAY, SCR_EDIT, SCR_RAW };
 enum { OV_NONE, OV_KEYBOARD, OV_SCANMENU, OV_SCANRESULTS, OV_UPDATE };
 enum { KB_ADD_URL, KB_ADD_NAME, KB_SEARCH };
-enum { TAB_RADIO, TAB_VOICES, TAB_RHYTHM, TAB_ENGINE, TAB_MOD, TAB_MIX, TAB_AUDIO, TAB_COUNT };
-static const char *const tab_names[TAB_COUNT] = {"RADIO", "VOICES", "RHYTHM", "ENGINE", "MOD", "MIX", "AUDIO"};
+enum { TAB_RADIO, TAB_VOICES, TAB_RHYTHM, TAB_CROSS, TAB_ENGINE, TAB_MOD, TAB_MIX, TAB_AUDIO, TAB_COUNT };
+static const char *const tab_names[TAB_COUNT] = {"RADIO", "VOICES", "RHYTHM", "CROSS", "ENGINE", "MOD", "MIX", "AUDIO"};
 
 #define ROW_HEADER (-3)
 #define CELL_EMPTY (-4) /* a gap in one column of a settings page */
@@ -842,8 +842,13 @@ static void write_settings(int background)
     if (n < cap) n += snprintf(save_buf + n, cap - n, "in_gain=%d\nin_mode=%d\nin_hum=%d\nin_lowcut=%d\nin_gate=%d\nlive_stations=%d\n",
                                in_set.gain_db, in_set.mode, in_set.hum, in_set.lowcut, in_set.gate, live_stations);
     char ia[8], ib[8];
-    if (n < cap) snprintf(save_buf + n, cap - n, "multichannel=%d\nin_a=%s\nin_b=%s\n", mc_on,
-                          rt_input_name(in_choice[0], ia, sizeof ia), rt_input_name(in_choice[1], ib, sizeof ib));
+    if (n < cap) n += snprintf(save_buf + n, cap - n, "multichannel=%d\nin_a=%s\nin_b=%s\n", mc_on,
+                               rt_input_name(in_choice[0], ia, sizeof ia), rt_input_name(in_choice[1], ib, sizeof ib));
+    /* where you were: PLAY or EDIT, the page (by name), the ring, and each page's row and column */
+    if (n < cap) n += snprintf(save_buf + n, cap - n, "screen=%s\ntab=%s\ncell=%d\n", ui.screen == SCR_EDIT ? "edit" : "play",
+                               tab_names[ui.tab], ui.cell);
+    for (int t = 0; t < TAB_COUNT && n < cap; t++)
+        n += snprintf(save_buf + n, cap - n, "pos_%s=%d,%d\n", tab_names[t], t == TAB_RADIO ? ui.radio_sel : ui.sel[t], ui.col[t]);
     ui.dirty_settings = 0;
     save_busy = 1;
     pthread_t t;
@@ -885,6 +890,22 @@ static int load_settings(void)
         if (!strcmp(line_, "in_gate")) { in_set.gate = atoi(v); continue; }
         if (!strcmp(line_, "live_stations")) { live_stations = atoi(v); continue; }
         if (!strcmp(line_, "multichannel")) { mc_on = atoi(v) != 0; continue; }
+        if (!strcmp(line_, "screen")) { if (!strcmp(v, "edit")) ui.screen = SCR_EDIT; continue; }
+        if (!strcmp(line_, "cell")) { int c = atoi(v); if (c >= 0 && c < SEQ_COUNT) ui.cell = c; continue; }
+        if (!strcmp(line_, "tab")) {
+            for (int t = 0; t < TAB_COUNT; t++) if (!strcmp(v, tab_names[t])) ui.tab = t;
+            continue;
+        }
+        if (!strncmp(line_, "pos_", 4)) { /* a row and a column; the pages keep them in range when drawn */
+            int r = 0, c = 0;
+            if (sscanf(v, "%d,%d", &r, &c) < 1 || r < 0) continue;
+            for (int t = 0; t < TAB_COUNT; t++)
+                if (!strcmp(line_ + 4, tab_names[t])) {
+                    if (t == TAB_RADIO) ui.radio_sel = r;
+                    else ui.sel[t] = r, ui.col[t] = c == 1;
+                }
+            continue;
+        }
         if (!strcmp(line_, "in_a") || !strcmp(line_, "in_b")) {
             int c = rt_input_parse(v);
             in_choice[line_[3] == 'b'] = c < 0 ? 0 : c;
@@ -1969,7 +1990,7 @@ static void draw_play(void)
                                                "^v steps  <> rate  Y X length  B mute  A new") :
                                        "dpad ring  X more  B fewer  A on/off  Y rotate  L2+A new";
     text_center(320, 344, hint, C_DIM, 0);
-    text(16, 455, "L1/R1 pitch  START play/stop  START+R1 edit  SELECT tap", C_PANEL2, 0);
+    text(16, 455, "L1/R1 pitch  START play/stop  START+A edit ring  SELECT tap", C_PANEL2, 0);
 }
 
 /* ================================================================== RAW screen */
@@ -2043,7 +2064,6 @@ static void draw_raw(void)
 
 /* ================================================================== EDIT screen */
 
-static int tab_page(int tab) { return tab - 1; } /* VOICES, RHYTHM, ENGINE, MOD, MIX -> PAGE_* */
 
 /* The settings pages (VOICES, RHYTHM, ENGINE, MOD) in two columns. On VOICES, RHYTHM and MOD voice A is on the left
  * and voice B on the right, the same setting on the same row, so Left / Right flips between the voices; ENGINE has the
@@ -2099,15 +2119,17 @@ static void build_grid(int tab, Grid *g)
         grid_put(g, 1, P_SYNC, NULL);
         grid_mirror(g, "RHYTHM A", "RHYTHM B", P_A_GATE_ON, P_A_STUT_ON - 1, PAGE_RHYTHM);
         grid_mirror(g, "STUTTER A", "STUTTER B", P_A_STUT_ON, P_A_STUT_CHANCE, PAGE_RHYTHM);
-        grid_section(g, 0, "RHYTHM CROSS", P_X_GATE_ON, P_X_STUT_ON - 1, PAGE_RHYTHM);
-        grid_section(g, 1, "STUTTER CROSS", P_X_STUT_ON, P_X_STUT_CHANCE, PAGE_RHYTHM);
+        break;
+    case TAB_CROSS: /* the cross effects, and the cross rhythm that brings them in and its stutter on the mix after them */
+        grid_section(g, 0, "CROSS", P_VOCODE, P_CONVERSE, PAGE_ENGINE);
+        grid_section(g, 0, "CROSS STUTTER", P_X_STUT_ON, P_X_STUT_CHANCE, PAGE_RHYTHM);
+        grid_section(g, 1, "CROSS RHYTHM", P_X_GATE_ON, P_X_STUT_ON - 1, PAGE_RHYTHM);
         grid_level(g);
         break;
-    case TAB_ENGINE:
-        grid_section(g, 0, "CROSS", P_VOCODE, P_CONVERSE, PAGE_ENGINE);
-        grid_section(g, 0, "KEY", P_ROOT, P_ROOT, PAGE_ENGINE);
-        grid_section(g, 1, "SHAPE", P_TONE, P_CRUSH, PAGE_ENGINE);
+    case TAB_ENGINE: /* the stages, in the order of PLAY's circles, and the key */
+        grid_section(g, 0, "SHAPE", P_TONE, P_CRUSH, PAGE_ENGINE);
         grid_section(g, 1, "SPACE", P_ECHO, P_WIDTH, PAGE_ENGINE);
+        grid_section(g, 1, "KEY", P_ROOT, P_ROOT, PAGE_ENGINE);
         grid_level(g);
         break;
     case TAB_MOD:
@@ -2142,8 +2164,7 @@ static const char *grid_label(int id, const float *p)
 
 static void draw_tabs(void)
 {
-    for (int i = 0; i < TAB_COUNT; i++) {
-        int x = 30 + i * 88;
+    for (int i = 0, x = 12; i < TAB_COUNT; x += 14 + (int)strlen(tab_names[i]) * FONT_W + 12, i++) {
         int sel = ui.tab == i;
         if (sel) disc(x, 16, 7, C_LEAF);
         else circle(x, 16, 7, C_DIM);
@@ -2260,9 +2281,15 @@ static void draw_param_page(void)
         }
     }
     fill(4 + GRID_COL_W - 2, 40, 1, GRID_VISIBLE * 22 - 4, C_PANEL); /* between the columns */
-    if (g.n > GRID_VISIBLE) { /* more rows above or below: a mark at the right edge */
-        if (*scroll > 0) fill(634, 40, 4, 12, C_PANEL2);
-        if (*scroll + GRID_VISIBLE < g.n) fill(634, 40 + (GRID_VISIBLE - 1) * 22, 4, 12, C_PANEL2);
+    if (g.n > GRID_VISIBLE) { /* the page at the right edge: what's on screen, a tick for each section, the one you're in lit */
+        int top = 40, h = GRID_VISIBLE * 22 - 4, cur = -1;
+        for (int r = 0; r <= *sel; r++)
+            if (g.id[r][*col] == ROW_HEADER) cur = r;
+        fill(636, top, 1, h, C_PANEL);
+        fill(635, top + *scroll * h / g.n, 3, GRID_VISIBLE * h / g.n, C_PANEL2);
+        for (int r = 0; r < g.n; r++)
+            if (g.id[r][0] == ROW_HEADER || g.id[r][1] == ROW_HEADER)
+                fill(632, top + r * h / g.n, 8, 2, r == cur ? C_LEAF : C_DIM);
     }
     /* the selected setting in full, as the columns cut long names and values short */
     int id = g.id[*sel][*col];
@@ -2665,7 +2692,7 @@ static int learn_target(void)
 static int selected_stage(void)
 {
     if (ui.tab == TAB_MIX) return mix_strips[ui.sel[TAB_MIX]].stage;
-    if (ui.tab != TAB_ENGINE) return -1;
+    if (ui.tab != TAB_ENGINE && ui.tab != TAB_CROSS) return -1;
     int id = selected_param();
     if (id >= P_VOCODE && id <= P_CONVERSE) return 0;
     if (id == P_TONE || id == P_RESO || id == P_LOW || id == P_HIGH) return 1;
@@ -3076,6 +3103,34 @@ static void page_step(int dir)
     if (i == 0) ui.screen = raw_on ? SCR_RAW : SCR_PLAY;
     else ui.screen = SCR_EDIT, ui.tab = i - 1;
     ui.confirm_delete = 0;
+    ui.dirty_settings = 1; /* the page is kept for the next start */
+}
+
+/* START + A. From PLAY: the selected ring's section (RHYTHM for a voice's ring or stutter, CROSS for the cross ones),
+ * on its first setting. From EDIT: back to PLAY (RAW when it is on), on the ring of a rhythm setting that was selected */
+static void play_edit_jump(void)
+{
+    if (ui.screen == SCR_EDIT) {
+        int id = selected_param();
+        for (int q = 0; q < SEQ_COUNT && id >= 0; q++) {
+            int first = SEQ_PARAM(q, 0), last = q >= SEQ_SA ? SEQ_PARAM(q, P_A_STUT_CHANCE - P_A_STUT_ON)
+                                                              : SEQ_PARAM(q, P_A_STUT_ON - P_A_GATE_ON - 1);
+            if (id >= first && id <= last) ui.cell = q;
+        }
+        ui.screen = raw_on ? SCR_RAW : SCR_PLAY;
+        learn_id = -1, ui.dirty_settings = 1;
+        return;
+    }
+    if (ui.screen != SCR_PLAY) return;
+    int q = ui.cell, tab = SEQ_VOICE(q) == SEQ_X ? TAB_CROSS : TAB_RHYTHM, want = SEQ_PARAM(q, 0);
+    Grid g;
+    build_grid(tab, &g);
+    for (int r = 0; r < g.n; r++)
+        for (int c = 0; c < 2; c++)
+            if (g.id[r][c] == want) ui.sel[tab] = r, ui.col[tab] = c;
+    ui.screen = SCR_EDIT, ui.tab = tab;
+    ui.scroll[tab] = ui.sel[tab] - 1; /* the section's heading at the top */
+    ui.confirm_delete = 0, ui.dirty_settings = 1;
 }
 
 static void on_press(int b)
@@ -3120,6 +3175,7 @@ static void on_press(int b)
     if (b == B_START) return; /* start / stop on release, if START was only tapped */
     if (ui.held[B_START]) { /* START + L1 / R1, from anywhere: previous / next page, PLAY (or RAW) first */
         if (b == B_L1 || b == B_R1) page_step(b == B_R1 ? 1 : -1);
+        if (b == B_A) play_edit_jump(); /* START + A: PLAY to the selected ring's settings, and back */
         return;
     }
     if (ui.screen == SCR_RAW) { raw_button(b); return; }
@@ -3134,8 +3190,11 @@ static void on_press(int b)
     }
 
     /* EDIT */
-    if (b == B_L1) { ui.tab = (ui.tab + TAB_COUNT - 1) % TAB_COUNT; ui.confirm_delete = 0; learn_id = -1; return; }
-    if (b == B_R1) { ui.tab = (ui.tab + 1) % TAB_COUNT; ui.confirm_delete = 0; learn_id = -1; return; }
+    if (b == B_L1 || b == B_R1) {
+        ui.tab = (ui.tab + (b == B_R1 ? 1 : TAB_COUNT - 1)) % TAB_COUNT;
+        ui.confirm_delete = 0, learn_id = -1, ui.dirty_settings = 1;
+        return;
+    }
     if (b == B_UP || b == B_DOWN || b == B_LEFT || b == B_RIGHT) { edit_nav(b); return; }
     if (ui.tab == TAB_AUDIO) {
         if (b == B_A) audio_press_a(ui.sel[TAB_AUDIO]);
@@ -5299,19 +5358,29 @@ static int ui_test(void)
     audio_rate = 48000;
     syn = synth_create(audio_rate);
     int ok = 1;
-    static const int tabs[4] = {TAB_VOICES, TAB_RHYTHM, TAB_ENGINE, TAB_MOD};
-    for (int t = 0; t < 4; t++) {
+    static const int tabs[5] = {TAB_VOICES, TAB_RHYTHM, TAB_CROSS, TAB_ENGINE, TAB_MOD};
+    { /* every setting of the VOICES, RHYTHM, ENGINE and MOD params on one settings page, once (clock out and MIDI
+       * clock on AUDIO, the MIX page's levels on MIX) */
+        int seen[P_COUNT] = {0}, good = 1;
+        for (int t = 0; t < 5; t++) {
+            Grid g;
+            build_grid(tabs[t], &g);
+            for (int r = 0; r < g.n; r++)
+                for (int c = 0; c < 2; c++)
+                    if (g.id[r][c] >= 0) seen[g.id[r][c]]++;
+        }
+        for (int i = 0; i < P_COUNT; i++) {
+            int pg = param_info[i].page;
+            int want = pg != PAGE_MIX && !(i >= P_OUTPUT && i <= P_MIDI_OUT_DIV);
+            if (seen[i] != want) good = 0, printf("uitest   %s seen %d times\n", param_info[i].key, seen[i]);
+        }
+        ok &= ui_check("every setting on one settings page, once", good);
+    }
+    for (int t = 0; t < 5; t++) {
         Grid g;
         build_grid(tabs[t], &g);
-        int seen[P_COUNT] = {0}, good = 1, mirror = 1;
-        for (int r = 0; r < g.n; r++)
-            for (int c = 0; c < 2; c++)
-                if (g.id[r][c] >= 0) seen[g.id[r][c]]++;
-        for (int i = 0; i < P_COUNT; i++) {
-            int want = param_info[i].page == tab_page(tabs[t]) && !(i >= P_OUTPUT && i <= P_MIDI_OUT_DIV);
-            if (seen[i] != want) good = 0, printf("uitest   %s: %s seen %d times\n", tab_names[tabs[t]], param_info[i].key, seen[i]);
-        }
-        if (tabs[t] != TAB_ENGINE)
+        int good = 1, mirror = 1;
+        if (tabs[t] != TAB_ENGINE && tabs[t] != TAB_CROSS)
             for (int r = 0; r < g.n; r++) {
                 int a = g.id[r][0], b = g.id[r][1];
                 if (a >= P_A_STATION && a < P_B_STATION && b != a + OSC_STRIDE) mirror = 0;
@@ -5328,8 +5397,8 @@ static int ui_test(void)
             if (k != n || g.id[ui.sel[ui.tab]][c] < 0) moved = 0;
         }
         char what[96];
-        snprintf(what, sizeof what, "%s: every setting once%s, the d-pad round each column", tab_names[tabs[t]],
-                 tabs[t] == TAB_ENGINE ? "" : ", B beside A");
+        snprintf(what, sizeof what, "%s: %sthe d-pad round each column", tab_names[tabs[t]],
+                 tabs[t] == TAB_ENGINE || tabs[t] == TAB_CROSS ? "" : "B beside A, ");
         ok &= ui_check(what, good && mirror && moved && g.n <= GRID_ROWS);
     }
     /* VOICES: right from A's Pitch is B's Pitch, left goes back; a gap in the other column lands on its nearest */
@@ -5344,7 +5413,7 @@ static int ui_test(void)
     edit_nav(B_RIGHT);
     ok &= ui_check("RHYTHM: right from Fade, beside a gap, lands on Wi-Fi Sync", selected_param() == P_SYNC);
     /* X / B: a step up and down; L2 held: a fine step, and letting L2 go then grabs nothing */
-    ui.tab = TAB_ENGINE, ui.col[TAB_ENGINE] = 1, ui.sel[TAB_ENGINE] = 4; /* SHAPE: Treble */
+    ui.tab = TAB_ENGINE, ui.col[TAB_ENGINE] = 0, ui.sel[TAB_ENGINE] = 4; /* SHAPE: Treble */
     int id = selected_param();
     float v0 = synth_get_param(syn, id);
     memset(ui.held, 0, sizeof ui.held);
@@ -5409,6 +5478,33 @@ static int ui_test(void)
     int off = (int)synth_get_param(syn, SEQ_PARAM(q, 0)) == 0;
     ok &= ui_check("PLAY: X a pulse more, Y rotates, B a pulse fewer, L2 + A a new pattern (on), A on / off",
                    pulses == 4 && rot == 1 && fewer == 3 && fresh && off);
+    /* START + A: from PLAY to the ring's section, and back to that ring */
+    memset(ui.held, 0, sizeof ui.held);
+    ui.screen = SCR_PLAY, ui.cell = SEQ_SB;
+    play_edit_jump();
+    int j1 = ui.screen == SCR_EDIT && ui.tab == TAB_RHYTHM && selected_param() == P_B_STUT_ON;
+    ui.screen = SCR_PLAY, ui.cell = SEQ_X;
+    play_edit_jump();
+    int j2 = ui.screen == SCR_EDIT && ui.tab == TAB_CROSS && selected_param() == P_X_GATE_ON;
+    edit_nav(B_DOWN), edit_nav(B_DOWN), edit_nav(B_DOWN), edit_nav(B_DOWN); /* the cross rhythm's Rate */
+    int rate = selected_param() == P_X_RATE;
+    ui.cell = SEQ_A;
+    play_edit_jump();
+    int j3 = ui.screen == SCR_PLAY && ui.cell == SEQ_X;
+    ok &= ui_check("START + A: B's stutter ring to STUTTER B, the cross ring to CROSS, back to the cross ring", j1 && j2 && rate && j3);
+    /* where you were, through settings.cfg: the page, the ring, each page's row and column */
+    char cfg[] = "/tmp/rs_uitest_XXXXXX";
+    int fd = mkstemp(cfg);
+    if (fd >= 0) close(fd);
+    snprintf(settings_path, sizeof settings_path, "%s", cfg);
+    ui.screen = SCR_EDIT, ui.tab = TAB_MOD, ui.cell = SEQ_SX, ui.sel[TAB_MOD] = 9, ui.col[TAB_MOD] = 1, ui.radio_sel = 4;
+    write_settings(0);
+    ui.screen = SCR_PLAY, ui.tab = TAB_VOICES, ui.cell = SEQ_A, ui.sel[TAB_MOD] = 0, ui.col[TAB_MOD] = 0, ui.radio_sel = 0;
+    load_settings();
+    unlink(cfg);
+    ok &= ui_check("settings.cfg keeps EDIT, MOD, row 9 in the right column, the cross stutter ring, station 5",
+                   ui.screen == SCR_EDIT && ui.tab == TAB_MOD && ui.sel[TAB_MOD] == 9 && ui.col[TAB_MOD] == 1 &&
+                   ui.cell == SEQ_SX && ui.radio_sel == 4);
     printf("uitest: %s\n", ok ? "all good" : "FAILED");
     synth_destroy(syn);
     syn = NULL;
@@ -5867,6 +5963,7 @@ int main(int argc, char **argv)
         if (!strcmp(shot_view, "midi")) ui.tab = TAB_AUDIO, ui.sel[TAB_AUDIO] = AR_MIDI; /* AUDIO at MIDI CLOCK */
         if (!strcmp(shot_view, "voices")) ui.tab = TAB_VOICES, ui.col[TAB_VOICES] = 1, ui.sel[TAB_VOICES] = 3;
         if (!strcmp(shot_view, "engine")) ui.tab = TAB_ENGINE;
+        if (!strcmp(shot_view, "cross")) ui.tab = TAB_CROSS;
         if (!strcmp(shot_view, "mod")) ui.tab = TAB_MOD;
         if (!strcmp(shot_view, "mix")) ui.tab = TAB_MIX;
         if (!strcmp(shot_view, "raw")) { /* RAW, partway from A to B */

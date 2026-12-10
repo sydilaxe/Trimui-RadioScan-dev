@@ -136,7 +136,7 @@ The PLAY page is for performing: the two rhythms and the sound, live.
   - Attacks send out ripples.
   - In the fold circle the petals bend through the folder itself.
 
-The EDIT pages (**RADIO, VOICES, RHYTHM, ENGINE, MOD, MIX**) hold every setting. A strip at the bottom shows the voices
+The EDIT pages (**RADIO, VOICES, RHYTHM, CROSS, ENGINE, MOD, MIX, AUDIO**) hold every setting. A strip at the bottom shows the voices
 and the five stages, with the stage you're editing ringed.
 
 | | |
@@ -144,7 +144,7 @@ and the five stages, with the stage you're editing ringed.
 | ![engine](docs/engine.png) | ![rhythm](docs/rhythm.png) |
 | ![radio](docs/radio.png) | ![sound gestures](docs/playmod.png) |
 | ![mix](docs/mix.png) | ![mod](docs/mod.png) |
-| ![raw](docs/raw.png) | |
+| ![raw](docs/raw.png) | ![cross](docs/cross.png) |
 
 ## Install
 
@@ -241,13 +241,14 @@ shows its pattern briefly, like `A  E(5,8) >2  1/8`.
 | L1 / R1 | pitch down / up an octave (LOOP, WAVE and GRAIN voices) |
 | SELECT | tap tempo |
 | START | start / stop (any screen; see below) |
+| START + A | the selected ring's settings: its section on RHYTHM (a voice's ring or stutter) or CROSS (the cross ones) |
 | START + L1 / R1 | previous / next page (any screen): R1 goes to EDIT's RADIO page, L1 to AUDIO |
 | hold MENU + START | clean slate (any screen): both voices plain LIVE feeds, no effects |
 | hold MENU + SELECT | RAW in / out (any screen): the two stations untouched, with a crossfader |
 | hold MENU | the audio pop-up (any screen; see below) |
 | MENU twice | quit (each tap counts as it's let go) |
 
-**EDIT** (RADIO, VOICES, RHYTHM, ENGINE, MOD, MIX, AUDIO)
+**EDIT** (RADIO, VOICES, RHYTHM, CROSS, ENGINE, MOD, MIX, AUDIO)
 
 | Button | Action |
 |---|---|
@@ -259,17 +260,20 @@ shows its pattern briefly, like `A  E(5,8) >2  1/8`.
 | F1 / F2 | new Euclidean patterns / dice on the sound, as on PLAY |
 | SELECT | tap tempo |
 | START | start / stop |
+| START + A | back to PLAY (on the ring of the rhythm setting that's selected) |
 | START + L1 / R1 | previous / next page, PLAY included (R1 on AUDIO or L1 on RADIO goes to PLAY) |
-| R2 | MIDI learn on the selected setting (VOICES, RHYTHM, ENGINE, MOD and MIX): move a knob and it's that setting's CC; R2 again cancels, X while learning leaves the setting with no CC |
+| R2 | MIDI learn on the selected setting (VOICES, RHYTHM, CROSS, ENGINE, MOD and MIX): move a knob and it's that setting's CC; R2 again cancels, X while learning leaves the setting with no CC |
 | hold MENU + START | clean slate (see below) |
 | hold MENU | the audio pop-up (see below) |
 
-**VOICES, RHYTHM, ENGINE and MOD** are in two columns. On VOICES, RHYTHM and MOD voice A is on the left and voice B
-on the right, the same setting on the same row, so Left / Right flips between the two voices on one setting. RHYTHM
-has the tempo, Start/Stop Fade and Wi-Fi Sync along the top, then each voice's rhythm and stutter, then the cross
-rhythm beside the cross stutter. ENGINE has the cross effects (vocode, FM, ring, morph, converse, the pitch root) on
-the left and the stages (filter to stereo width, in the order of PLAY's circles) on the right. A line under the
-columns gives the selected setting's whole name and value, where the columns cut them short.
+**VOICES, RHYTHM, CROSS, ENGINE and MOD** are in two columns. On VOICES, RHYTHM and MOD voice A is on the left and
+voice B on the right, the same setting on the same row, so Left / Right flips between the two voices on one setting.
+RHYTHM has the tempo, Start/Stop Fade and Wi-Fi Sync along the top, then each voice's rhythm and stutter. **CROSS**
+has everything between the voices: the cross effects (vocode, FM, ring, morph, converse) with the cross stutter under
+them on the left, and the cross rhythm, which brings the cross effects in on its pulses, on the right. ENGINE has the
+stages (filter to stereo width, in the order of PLAY's circles) and the pitch root. A line under the columns gives the
+selected setting's whole name and value, where the columns cut them short, and the right edge shows a long page: what's
+on screen, a tick for each section, and the section you're in lit.
 
 **MIX page:** faders in four groups: VOICE A and VOICE B (a level fader with a drive knob under it), EFFECTS
 (cross, shape, echo and space return levels) and MASTER: **limit** (how hard the mix is pushed into the limiter,
@@ -318,7 +322,7 @@ other choices are kept in `audio.txt` for the next time; `RS_TUNE`, `RS_DRIVER` 
 silent, then stop); start begins on the downbeat and fades back in. The fade time is **RHYTHM → CLOCK →
 Start/Stop Fade** (cut, 0.5 to 16 s; 2 s by default). START only starts or stops when it is let go without another
 button pressed, so START + L1 / R1 just changes page. The pages go round in a ring: PLAY (RAW while RAW is on), then
-EDIT's RADIO, VOICES, RHYTHM, ENGINE, MOD, MIX and AUDIO.
+EDIT's RADIO, VOICES, RHYTHM, CROSS, ENGINE, MOD, MIX and AUDIO.
 
 **Clean slate (hold MENU + START, from any screen):** both voices become plain LIVE feeds at unity level (no
 pitch, crush, oscillator or drive, unmuted), the gate, stutter and cross rhythms are switched off (their patterns
@@ -402,7 +406,7 @@ works from any page:
   oscillator and osc mix; 102-113 the same for voice B; 3 and 9 their rhythms on and off; 26-31, 85-90 and 114-119
   morph, filter, resonance, FM, ring, converse, vocode, drive, fold, crush, echo, space, width, volume, tempo,
   bass and treble.
-- **MIDI learn:** on any setting of VOICES, RHYTHM, ENGINE, MOD or MIX, press **R2** (the panel says *LEARN: move a
+- **MIDI learn:** on any setting of VOICES, RHYTHM, CROSS, ENGINE, MOD or MIX, press **R2** (the panel says *LEARN: move a
   CC*) and move a knob: that CC is the setting's now, and its only one. R2 again cancels; X while learning leaves
   the setting with no CC. The panel shows each setting's CC. The map is kept in `midimap.txt` in the app folder;
   **AUDIO → MIDI Map** (A) or deleting the file puts RadioScan's own back.
@@ -604,9 +608,10 @@ virtual joystick and checks what the app does with each, then does the same with
 `radioscan --ledtest [folder]` drives the Brick Pro's lights against a stand-in for the LED driver made in the folder,
 and checks the rings, the level bar, the beat and that the lights are given back.
 
-`radioscan --uitest` checks the two-column pages (every setting of a page once, voice B's beside voice A's, the
+`radioscan --uitest` checks the two-column pages (every setting on one page once, voice B's beside voice A's, the
 d-pad reaching every setting, X / B and L2's fine steps, the dice on one column's section, the clock rows on AUDIO)
-and PLAY's d-pad round the six rings, with X, B, Y, A and L2 + A on a ring.
+PLAY's d-pad round the six rings, with X, B, Y, A and L2 + A on a ring, START + A both ways, and that `settings.cfg`
+keeps the page, the ring and each page's row.
 
 `radioscan --routetest` checks Multichannel's routing: the layouts on 2, 4 and 8 channel interfaces (a lane past the
 interface's channels dropped, nothing written past them), mono and pair inputs, an input past the interface's
@@ -621,7 +626,8 @@ CI runs all of these on every push.
 
 ## Settings
 
-All parameters are saved to `settings.cfg` in the app folder. When a new
+All parameters are saved to `settings.cfg` in the app folder, and so is where you were: PLAY or EDIT, the page,
+the selected ring and each page's selected row, so RadioScan opens where you left it. When a new
 version changes the sound defaults, older settings keep their stations but start from the new sound.
 
 `launch.sh` keeps all four cores online with the performance CPU governor while RadioScan runs (and puts the

@@ -32,6 +32,10 @@ RadioScan checks for new releases when it starts and offers to update itself.
   the section.
 - **PLAY**: the d-pad moves round the rings as they sit (A, cross, B along the top, their stutters under them), **X /
   B** more / fewer pulses, **Y** rotates, **A** on / off, **L2 + A** a new random pattern.
+- A **CROSS** page: the cross effects, the cross rhythm and the cross stutter together. ENGINE keeps the stages.
+- **START + A** on PLAY opens the selected ring's settings (RHYTHM or CROSS); on EDIT it goes back to PLAY.
+- Long pages show a tick for each section at the right edge, the one you're in lit.
+- RadioScan opens where you left it: PLAY or EDIT, the page, the ring and each page's row.
 - The clock-out and MIDI-clock settings moved from RHYTHM to **AUDIO → CLOCK OUT AND MIDI CLOCK**.
 
 **New: the live input**
