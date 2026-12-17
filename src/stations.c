@@ -72,7 +72,7 @@ int stations_save(const StationList *l, const char *path)
     if (!f) return -1;
     fprintf(f, "# RadioScan stations: one per line as  Name|URL|category  (and |fav after it for a favourite)\n"
                "# category is voice (talk, news, spoken word), music, or sound (nature, drones, scanners).\n"
-               "# MP3 streams over http:// or https://; .pls and .m3u playlist links also work.\n"
+               "# MP3, AAC and Ogg (Vorbis or Opus) streams over http:// or https://; .pls and .m3u playlist links also work.\n"
                "# A .wav file plays (looped) like a station: file://wav/name.wav is in the app folder, file:///path is absolute.\n"
                "# .wav files put in the app's wav folder are added here by themselves.\n"
                "# Edit this file on the SD card, or add stations in the app (RADIO page: Y = type URL, R2 = scan).\n\n");
@@ -267,7 +267,9 @@ static int parse_stations(const char *json, StationList *out)
         const char *u = url[0] ? url : url2;
         trim(name);
         if (!u[0] || !name[0] || out->count >= MAX_STATIONS) continue;
-        if (codec[0] && strcasecmp(codec, "MP3")) continue;
+        if (codec[0] && strcasecmp(codec, "MP3") && strcasecmp(codec, "AAC") && strcasecmp(codec, "AAC+") &&
+            strcasecmp(codec, "OGG") && strcasecmp(codec, "OPUS") && strcasecmp(codec, "UNKNOWN"))
+            continue; /* FLAC, HLS and the rest: not played */
         if (strncasecmp(u, "http://", 7) && strncasecmp(u, "https://", 8)) continue;
         if (strstr(u, ".m3u8")) continue;
         Station *s = &out->items[out->count++];
@@ -286,7 +288,7 @@ int directory_search(int kind, const char *query, StationList *out, char *err, i
 {
     char q[256], path[512];
     url_encode(query ? query : "", q, sizeof q);
-    const char *common = "codec=MP3&hidebroken=true&limit=100";
+    const char *common = "hidebroken=true&limit=150"; /* every codec: the ones played are kept (parse_stations) */
     if (kind == 0)
         snprintf(path, sizeof path, "/json/stations/search?tag=%s&order=clickcount&reverse=true&%s", q, common);
     else if (kind == 1)

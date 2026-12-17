@@ -1630,3 +1630,61 @@ int feature_test(void)
     syn = NULL;
     return ok ? 0 : 1;
 }
+
+/* --decodetest FILE FORMAT RATE SECONDS [SKIP]...: each file through the stream decoder in chunks of random sizes
+ * (after SKIP bytes: joining a stream mid-frame), as the radio's bytes come: its format and rate, how long it is,
+ * and the pitch on each side (tools/mkcodectest.sh makes them: 1 kHz on the left, 1.5 kHz on the right). */
+typedef struct { long frames; int rate, ch, xings[2], last[2]; long counted; } DtSink;
+static int dt_emit(void *ctx, const int16_t *pcm, int frames, int channels, int rate)
+{
+    DtSink *k = ctx;
+    k->rate = rate, k->ch = channels;
+    for (int i = 0; i < frames; i++, k->frames++) {
+        if (k->frames < rate / 2) continue; /* the codec's start-up */
+        for (int c = 0; c < 2; c++) {
+            int v = pcm[i * channels + (channels > 1 ? c : 0)] >= 0;
+            if (k->counted && v && !k->last[c]) k->xings[c]++;
+            k->last[c] = v;
+        }
+        k->counted++;
+    }
+    return 0;
+}
+int decode_test(int argc, char **argv)
+{
+    int ok = 1;
+    srand(7);
+    for (int a = 2; a + 3 < argc;) {
+        const char *path = argv[a], *want = argv[a + 1];
+        int want_rate = atoi(argv[a + 2]);
+        double secs = atof(argv[a + 3]);
+        long skip = 0;
+        a += 4;
+        if (a < argc && argv[a][0] >= '0' && argv[a][0] <= '9') skip = atol(argv[a++]);
+        FILE *f = fopen(path, "rb");
+        if (!f) { printf("decodetest %s: can't open\n", path); ok = 0; continue; }
+        fseek(f, skip, SEEK_SET);
+        Decoder *d = decoder_create("");
+        DtSink k = {0};
+        unsigned char buf[6000];
+        size_t n;
+        char title[256] = "";
+        while ((n = fread(buf, 1, 1 + rand() % sizeof buf, f)) > 0) {
+            decoder_feed(d, buf, (int)n, dt_emit, &k);
+            decoder_title(d, title, sizeof title);
+        }
+        fclose(f);
+        double got = k.rate ? (double)k.frames / k.rate : 0, ct = k.counted ? (double)k.counted / k.rate : 1;
+        double fl = k.xings[0] / ct, fr = k.xings[1] / ct;
+        int good = !strcmp(decoder_name(d), want) && k.rate == want_rate && k.ch == 2 && fabs(got - secs) < 0.15 &&
+                   fabs(fl - 1000) < 15 && fabs(fr - 1500) < 20;
+        int ogg = decoder_format(d) == FMT_OGG;
+        good &= !ogg || !strcmp(title, "RS - Tone"); /* an Ogg song's title, from its comments */
+        printf("decodetest %s: %s %d Hz %d ch, %.2f s (want %s %d Hz, %.2f s), left %.0f Hz, right %.0f Hz%s%s: %d\n",
+               path, decoder_name(d), k.rate, k.ch, got, want, want_rate, secs, fl, fr, ogg ? ", title " : "", title, good);
+        ok &= good;
+        decoder_destroy(d);
+    }
+    printf("decodetest: %s\n", ok ? "all good" : "FAILED");
+    return !ok;
+}

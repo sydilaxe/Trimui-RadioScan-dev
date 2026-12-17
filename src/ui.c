@@ -258,7 +258,7 @@ void draw_scan_results(void)
         return;
     }
     int n = ui.scan_results.count, rows = 15;
-    if (n == 0) { text_center(320, 220, scan_rc < 0 ? scan_err : "no MP3 stations found", C_DIM, 56); return; }
+    if (n == 0) { text_center(320, 220, scan_rc < 0 ? scan_err : "no stations found", C_DIM, 56); return; }
     if (ui.scan_sel < ui.scan_scroll) ui.scan_scroll = ui.scan_sel;
     if (ui.scan_sel >= ui.scan_scroll + rows) ui.scan_scroll = ui.scan_sel - rows + 1;
     for (int r = 0; r < rows && ui.scan_scroll + r < n; r++) {

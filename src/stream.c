@@ -4,9 +4,7 @@
 #include "stream.h"
 #include "interp.h"
 #include "net.h"
-
-#define MINIMP3_IMPLEMENTATION
-#include "minimp3.h"
+#include "decode.h"
 
 #include <pthread.h>
 #include <stdarg.h>
@@ -41,10 +39,9 @@ struct Stream {
     volatile int src_rate, bitrate;
     int out_rate;
 
-    /* decoder (worker thread only) */
-    mp3dec_t dec;
-    unsigned char in[32768];
-    int16_t pcm[MINIMP3_MAX_SAMPLES_PER_FRAME];
+    /* the decoder's (worker thread only) */
+    int push_gen;
+    char codec[16];
 
     /* resampler (audio thread only) */
     double rs_pos;
@@ -133,6 +130,15 @@ static int ring_push(Stream *s, const int16_t *pcm, int frames, int channels, in
     return 0;
 }
 
+static void set_title(Stream *s, const char *p, int n)
+{
+    pthread_mutex_lock(&s->mtx);
+    if (n >= (int)sizeof s->title) n = sizeof s->title - 1;
+    for (int i = 0; i < n; i++) s->title[i] = (p[i] >= 32 && p[i] < 127) ? p[i] : '?';
+    s->title[n] = 0;
+    pthread_mutex_unlock(&s->mtx);
+}
+
 static void parse_icy_meta(Stream *s, const char *m)
 {
     const char *p = strstr(m, "StreamTitle='");
@@ -140,12 +146,7 @@ static void parse_icy_meta(Stream *s, const char *m)
     p += 13;
     const char *e = strstr(p, "';");
     if (!e) e = p + strlen(p);
-    int n = (int)(e - p);
-    pthread_mutex_lock(&s->mtx);
-    if (n >= (int)sizeof s->title) n = sizeof s->title - 1;
-    for (int i = 0; i < n; i++) s->title[i] = (p[i] >= 32 && p[i] < 127) ? p[i] : '?';
-    s->title[n] = 0;
-    pthread_mutex_unlock(&s->mtx);
+    set_title(s, p, (int)(e - p));
 }
 
 /* Find the first stream URL in a .pls / .m3u body. */
@@ -183,6 +184,14 @@ static int is_playlist(const char *url, const char *ctype)
     return 0;
 }
 
+/* the decoder's PCM into the ring, at its own rate */
+static int push_pcm(void *ctx, const int16_t *pcm, int frames, int channels, int rate)
+{
+    Stream *s = ctx;
+    if (rate && rate != s->src_rate) s->src_rate = rate;
+    return ring_push(s, pcm, frames, channels, s->push_gen);
+}
+
 static void play_url(Stream *s, const char *start_url, int gen)
 {
     char url[1024], err[160];
@@ -218,9 +227,9 @@ static void play_url(Stream *s, const char *start_url, int gen)
         snprintf(url, sizeof url, "%s", next);
     }
 
-    if (strcasestr(c.content_type, "aac") || strcasestr(c.content_type, "ogg") ||
-        strcasestr(c.content_type, "flac") || strcasestr(c.content_type, "opus")) {
-        set_status(s, ST_ERROR, "Unsupported format %s (MP3 only)", c.content_type);
+    const char *bad = decoder_unsupported(c.content_type);
+    if (bad) {
+        set_status(s, ST_ERROR, "Unsupported format %s (MP3, AAC, Ogg Vorbis or Opus)", bad);
         http_close(&c);
         return;
     }
@@ -228,16 +237,21 @@ static void play_url(Stream *s, const char *start_url, int gen)
     s->title[0] = 0;
     pthread_mutex_unlock(&s->mtx);
     s->bitrate = c.icy_br;
+    s->codec[0] = 0;
 
     /* drop audio from the previous station */
     s->flush_req = 1;
     for (int i = 0; i < 50 && s->flush_req; i++) msleep(5);
     set_status(s, ST_BUFFERING, "Buffering...");
 
-    mp3dec_init(&s->dec);
-    int in_len = 0;
+    Decoder *dec = decoder_create(c.content_type);
+    if (!dec) {
+        set_status(s, ST_ERROR, "Out of memory");
+        http_close(&c);
+        return;
+    }
+    s->push_gen = gen;
     int metaint = c.icy_metaint, until_meta = metaint;
-    int frames_ok = 0, bad_bytes = 0;
     unsigned char tmp[4096];
 
     while (gen == s->generation && !s->quit) {
@@ -265,32 +279,13 @@ static void play_url(Stream *s, const char *start_url, int gen)
                 until_meta = metaint;
             }
         }
-        if (r > (int)sizeof tmp) r = sizeof tmp;
-        if (in_len + r > (int)sizeof s->in) in_len = 0; /* resync on garbage */
-        memcpy(s->in + in_len, tmp, r);
-        in_len += r;
-
-        /* decode whole frames, keeping a tail for a partial frame */
-        int pos = 0;
-        while (in_len - pos > 2048) {
-            mp3dec_frame_info_t info;
-            int samples = mp3dec_decode_frame(&s->dec, s->in + pos, in_len - pos, s->pcm, &info);
-            if (info.frame_bytes == 0) { pos = in_len; break; }
-            pos += info.frame_bytes;
-            if (samples > 0) {
-                frames_ok++;
-                bad_bytes = 0;
-                if (info.hz && info.hz != s->src_rate) s->src_rate = info.hz;
-                if (!s->bitrate) s->bitrate = info.bitrate_kbps;
-                if (ring_push(s, s->pcm, samples, info.channels, gen)) { http_close(&c); return; }
-            } else {
-                bad_bytes += info.frame_bytes;
-            }
-        }
-        memmove(s->in, s->in + pos, in_len - pos);
-        in_len -= pos;
-        if (frames_ok == 0 && bad_bytes > 200000) {
-            set_status(s, ST_ERROR, "No MP3 audio found in stream");
+        if (decoder_feed(dec, tmp, r, push_pcm, s)) break; /* aborted: another station, or quitting */
+        if (!s->codec[0] && decoder_frames_ok(dec)) snprintf(s->codec, sizeof s->codec, "%s", decoder_name(dec));
+        if (!s->bitrate) s->bitrate = decoder_bitrate(dec);
+        char t[256];
+        if (decoder_title(dec, t, sizeof t)) set_title(s, t, (int)strlen(t)); /* an Ogg song's, from its comments */
+        if (decoder_frames_ok(dec) == 0 && decoder_bad_bytes(dec) > 200000) {
+            set_status(s, ST_ERROR, "No MP3, AAC or Ogg audio found in stream");
             break;
         }
         if (s->underrun) {
@@ -298,8 +293,9 @@ static void play_url(Stream *s, const char *start_url, int gen)
             if (s->state == ST_PLAYING) set_status(s, ST_BUFFERING, "Buffering...");
         }
         if (s->state == ST_BUFFERING && ring_avail(s) > (unsigned)(s->src_rate * PREBUFFER_SEC))
-            set_status(s, ST_PLAYING, "Playing");
+            set_status(s, ST_PLAYING, "Playing %s", s->codec);
     }
+    decoder_destroy(dec);
     http_close(&c);
 }
 

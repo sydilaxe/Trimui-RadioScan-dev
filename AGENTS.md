@@ -57,7 +57,11 @@ driver (`kdrv`, `snd-usb-audio-bk.ko` from `lib/brickio/kmod`, shipped in the pa
 needs Wi-Fi the whole time: it sets `RS_WIFI=1` before `ua_pin` and never calls `ua_wifi(0)`. `ua_stop` must run
 however `main` ends (it is also registered with `atexit`): the driver's safety net counts a run that never gets
 there as a crash and turns the driver off (`driver-off.txt`). Everything else (the synth in `src/dsp.c`, streams, stations, Wi-Fi sync, the updater) is shared with
-the Miyoo version: keep it the same so changes can be carried across in either direction. The updater differs in
+the Miyoo version: keep it the same so changes can be carried across in either direction. The stream decoders (`src/decode.c`: minimp3,
+faad2 for AAC, stb_vorbis and libopus for Ogg, with its own ADTS and Ogg page readers) came after the split from the
+Miyoo version, with the GPL-3.0-or-later license faad2 brings (`LICENSE`); the decoder libraries are in
+`third_party/` (faad2's `libfaad`, the decoder sources of Opus listed in `third_party/opus/SOURCES`, `stb_vorbis.c`),
+built into `libcodecs.a`. `radioscan --decodetest` checks them on `tools/mkcodectest.sh`'s files. The updater differs in
 one place: it fetches the release file `RadioScan-mustardos.muxapp`.
 
 `src/midi.c` is USB MIDI on brickio: notes, bend and CCs queued for the main thread (the CC map and MIDI learn,

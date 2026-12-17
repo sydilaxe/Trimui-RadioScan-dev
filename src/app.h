@@ -35,6 +35,7 @@
 #include "ringleds.h"
 #include "stations.h"
 #include "stream.h"
+#include "decode.h"
 #include "sync.h"
 #include "midi.h"
 #include "link.h"
@@ -418,6 +419,7 @@ int midi_test(void);
 int input_test(void);
 int ui_test(void);
 int feature_test(void);
+int decode_test(int argc, char **argv);
 int route_test(void);
 int jump_test(void);
 int led_test(const char *out);

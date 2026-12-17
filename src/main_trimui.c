@@ -487,6 +487,7 @@ int main(int argc, char **argv)
     if (argc >= 2 && !strcmp(argv[1], "--routetest")) return route_test();
     if (argc >= 2 && !strcmp(argv[1], "--uitest")) return ui_test();
     if (argc >= 2 && !strcmp(argv[1], "--featuretest")) return feature_test();
+    if (argc >= 2 && !strcmp(argv[1], "--decodetest")) return decode_test(argc, argv);
     if (argc >= 2 && !strcmp(argv[1], "--ledtest")) return led_test(argc > 2 ? argv[2] : ".");
 #ifndef RS_DEVICE
     if (argc >= 2 && !strcmp(argv[1], "--joytest")) return joy_test();

@@ -40,7 +40,7 @@ static void scenes_nav(int b)
         if (b == B_LEFT) at = (at + SETTINGS_N - 1) % SETTINGS_N;
         if (b == B_RIGHT) at = (at + 1) % SETTINGS_N;
         if (b == B_UP) zone = SZ_STEPS, at = 8 + at * 2;
-        if (b == B_DOWN) zone = SZ_SCENES, at = at;
+        if (b == B_DOWN) zone = SZ_SCENES; /* the scene above the setting: the same column */
     }
 }
 

@@ -34,7 +34,7 @@ typedef struct { const char *tag; int cat; } ScanGenre;
 extern const ScanGenre scan_genres[];
 extern const int scan_genre_count;
 
-/* Blocking directory query. kind: 0 = by tag, 1 = by name, 2 = random. Fills `out` with MP3 stations. */
+/* Blocking directory query. kind: 0 = by tag, 1 = by name, 2 = random. Fills `out` with the stations RadioScan plays: MP3, AAC, Ogg Vorbis and Opus. */
 int directory_search(int kind, const char *query, StationList *out, char *err, int errlen);
 
 #endif

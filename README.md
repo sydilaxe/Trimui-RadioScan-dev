@@ -335,6 +335,9 @@ other choices are kept in `audio.txt` for the next time; `RS_TUNE`, `RS_DRIVER` 
 (press twice), L2 sets the station's kind (voice / music / sound), R2 scans the directory, and SELECT makes it a
 favourite or not (an amber `*` beside it; kept in `stations.txt` as `Name|URL|category|fav`). **MOD → RADIO SCAN → Scan Among**
 FAVOURITES keeps radio scan and the station hops (R2 + SELECT) to the favourites; ALL STATIONS uses them all.
+Stations can be MP3, AAC (HE-AAC included) or Ogg Vorbis / Opus: the format is told from the stream itself, and
+the status under a voice says which (`Playing AAC`) until a song title comes in (ICY titles, or an Ogg song's
+ARTIST and TITLE). The directory scan lists stations in all of them.
 
 **Station Hop (RHYTHM, under Wi-Fi Sync):** AT ONCE, NEXT BEAT, NEXT BAR or NEXT 2 BARS. Set to a line, a station
 chosen by hand (the RADIO page, a hop, a scene) connects in the background while the old one plays on, then crossfades
@@ -670,7 +673,10 @@ compares with newer release tags, so there's no need to bump the source first. T
 ### Testing without the internet
 
 `tools/fake_icecast.py` generates a speech-like and a music-like MP3 stream and serves them the way Icecast
-does: ICY metadata, a redirect, a `.pls` playlist, a fake directory, and optional HTTPS with a throwaway CA.
+does: ICY metadata, a redirect, a `.pls` playlist, a fake directory, and optional HTTPS with a throwaway CA. With
+ffmpeg on the path it also serves the music as AAC, Ogg Vorbis and Ogg Opus (`/music.aac`, `/music.ogg`,
+`/music.opus`). `tools/mkcodectest.sh DIR` makes two-tone test files in each format, and
+`radioscan --decodetest FILE FORMAT RATE SECONDS [SKIP] ...` checks the decoder on them (CI runs both).
 `tools/gen_wav.py` writes test `.wav` files in each supported encoding.
 `radioscan --render <seconds> <out.wav> [param=value ...]` runs both streams through the synth offline.
 It reports level, the voice/music verdict for each stream, and DSP cost.
@@ -813,8 +819,8 @@ itself never touches the SD card on a button press.
 
 ## Limitations
 
-- MP3 streams only (plus local `.wav` files). AAC, Ogg/Opus and HLS (`.m3u8`) stations are skipped or reported as unsupported. The
-  directory scan only lists MP3 stations.
+- MP3, AAC (in ADTS: LC and HE-AAC v1 and v2) and Ogg (Vorbis or stereo Opus) streams, plus local `.wav` files.
+  FLAC, HLS (`.m3u8`), AAC in MP4 or LATM, and surround Opus stations are skipped or reported as unsupported.
 - Station URLs change over time. If a preset stops working, remove it (X twice on the RADIO page) or scan for
   a replacement.
 - The voice detector uses simple speech features (pauses between syllables, fricative bursts). It works well on
@@ -825,6 +831,9 @@ itself never touches the SD card on a button press.
 ## Credits
 
 - [minimp3](https://github.com/lieff/minimp3) (CC0) for MP3 decoding.
+- [faad2](https://github.com/knik0/faad2) 2.11.2 (GPL-2.0-or-later) for AAC, `third_party/faad2`.
+- [Opus](https://github.com/xiph/opus) 1.5.2 (BSD-3-Clause), the decoder, `third_party/opus`.
+- [stb_vorbis](https://github.com/nothings/stb) (public domain / MIT) for Ogg Vorbis, `third_party/stb_vorbis`.
 - [Mbed TLS](https://github.com/Mbed-TLS/mbedtls) (Apache-2.0) for HTTPS.
 - CA certificates from Mozilla via [certifi](https://github.com/certifi/python-certifi) (MPL-2.0).
 - Font rendered from DejaVu Sans Mono (Bitstream Vera license).
