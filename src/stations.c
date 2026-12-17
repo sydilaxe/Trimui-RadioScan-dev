@@ -47,8 +47,9 @@ int stations_load(StationList *l, const char *path)
         char *name = line, *url, *cat = NULL;
         if (bar) { *bar = 0; url = bar + 1; }
         else { url = line; name = NULL; } /* bare URL line */
-        char *bar2 = strchr(url, '|');
-        if (bar2) { *bar2 = 0; cat = bar2 + 1; }
+        char *bar2 = strchr(url, '|'), *bar3 = NULL;
+        if (bar2) { *bar2 = 0; cat = bar2 + 1; bar3 = strchr(cat, '|'); }
+        if (bar3) *bar3 = 0; /* the fourth field: fav */
         trim(url);
         if (strncasecmp(url, "http://", 7) && strncasecmp(url, "https://", 8) && strncasecmp(url, "file://", 7)) continue;
         Station *s = &l->items[l->count++];
@@ -57,6 +58,7 @@ int stations_load(StationList *l, const char *path)
         if (!s->name[0]) station_default_name(url, s->name, sizeof s->name);
         snprintf(s->url, sizeof s->url, "%s", url);
         s->cat = cat ? category_from_text(cat) : CAT_ANY;
+        if (bar3) { trim(bar3 + 1); s->fav = !strcasecmp(bar3 + 1, "fav"); }
     }
     fclose(f);
     return l->count;
@@ -68,7 +70,7 @@ int stations_save(const StationList *l, const char *path)
     snprintf(tmp, sizeof tmp, "%s.tmp", path);
     FILE *f = fopen(tmp, "w");
     if (!f) return -1;
-    fprintf(f, "# RadioScan stations: one per line as  Name|URL|category\n"
+    fprintf(f, "# RadioScan stations: one per line as  Name|URL|category  (and |fav after it for a favourite)\n"
                "# category is voice (talk, news, spoken word), music, or sound (nature, drones, scanners).\n"
                "# MP3 streams over http:// or https://; .pls and .m3u playlist links also work.\n"
                "# A .wav file plays (looped) like a station: file://wav/name.wav is in the app folder, file:///path is absolute.\n"
@@ -76,7 +78,8 @@ int stations_save(const StationList *l, const char *path)
                "# Edit this file on the SD card, or add stations in the app (RADIO page: Y = type URL, R2 = scan).\n\n");
     static const char *const cn[] = {"", "voice", "music", "sound"};
     for (int i = 0; i < l->count; i++)
-        fprintf(f, "%s|%s%s%s\n", l->items[i].name, l->items[i].url, l->items[i].cat ? "|" : "", cn[l->items[i].cat & 3]);
+        fprintf(f, "%s|%s%s%s%s\n", l->items[i].name, l->items[i].url, l->items[i].cat || l->items[i].fav ? "|" : "",
+                cn[l->items[i].cat & 3], l->items[i].fav ? "|fav" : "");
     fclose(f);
     return rename(tmp, path);
 }

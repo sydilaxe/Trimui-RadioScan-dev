@@ -1,4 +1,4 @@
-/* Station list (stations.txt: "Name|URL" per line; a URL can also be a local file:// .wav) and the online directory scanner
+/* Station list (stations.txt: "Name|URL|category|fav" per line, the last two optional; a URL can also be a local file:// .wav) and the online directory scanner
  * (radio-browser.info, a free community database of internet radio stations). */
 #ifndef STATIONS_H
 #define STATIONS_H
@@ -10,6 +10,7 @@ typedef struct {
     char url[512];
     char info[64]; /* genre / bitrate / country, shown in scan results */
     int cat;       /* CAT_ANY / CAT_VOICE / CAT_MUSIC / CAT_SOUND (see dsp.h) */
+    int fav;       /* a favourite: "Name|URL|category|fav" (radio scan can keep to them) */
 } Station;
 
 typedef struct {

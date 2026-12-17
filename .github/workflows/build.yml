@@ -203,6 +203,10 @@ jobs:
         run: |
           ./build/desktop/radioscan --uitest | tee ui.txt
           grep -q "uitest: all good" ui.txt
+      - name: Undo, scenes on the bar, the sequence, freeze, hops, favourites, recording, PLAY's pop-ups, help, quit
+        run: |
+          ./build/desktop/radioscan --featuretest | tee feature.txt
+          grep -q "featuretest: all good" feature.txt
       - name: The click check (JUMP) finds a click and nothing in a tone, a square wave or a crushed sound
         run: ./build/desktop/radioscan --jumptest
       - name: The Brick Pro's lights (rings, level bar, beat) against a stand-in LED driver

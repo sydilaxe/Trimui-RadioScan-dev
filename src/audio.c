@@ -159,17 +159,28 @@ void live_read(int kind, float *out, int frames)
     else memset(out, 0, sizeof(float) * 2 * (size_t)frames);
 }
 
-/* a voice's radio: its stream, or during a radio-scan switch an equal-power crossfade into the next station */
+/* a voice's radio: its stream, or during a radio-scan switch an equal-power crossfade into the next station. A hop in
+ * time (xf_state 4, see hop_request) waits for the 16th xf_at and begins its crossfade on that very frame. */
 static void read_voice(int o, float *buf, int n)
 {
     live_voice = o; /* (an INPUT station hears this voice's input) */
     stream_read(st[o], buf, n);
-    int x = xf_state[o];
+    int x = xf_state[o], from = 0;
+    if (x == 4) {
+        double spf = synth_steps_per_frame(syn), ahead = xf_at[o] - synth_position(syn);
+        if (spf > 0 && ahead > 0) {
+            double k = ceil(ahead / spf);
+            if (k >= n) return;
+            from = (int)k;
+        }
+        xf_state[o] = x = 2;
+    }
     if (x < 2) return;
-    stream_read(st_next[o], bufN, n);
+    if (from) memset(bufN, 0, sizeof(float) * 2 * (size_t)from);
+    stream_read(st_next[o], bufN + 2 * from, n - from);
     if (x == 3) { memcpy(buf, bufN, sizeof(float) * n * 2); return; }
     float g = xf_pos[o], step = xf_step[o];
-    for (int i = 0; i < n; i++) {
+    for (int i = from; i < n; i++) {
         float a = cosf(g * (float)M_PI * 0.5f), b = sinf(g * (float)M_PI * 0.5f);
         buf[i * 2] = buf[i * 2] * a + bufN[i * 2] * b;
         buf[i * 2 + 1] = buf[i * 2 + 1] * a + bufN[i * 2 + 1] * b;
@@ -274,12 +285,16 @@ void make_sound(const float *in, float *outf, int16_t *outs, int frames, const M
                 if (mc->r.mc && (mc->lanes & 1u << (RT_A + k))) stem[k] = bufSt[k];
         } else
             live_prepare(in ? in + done * 2 : NULL, n);
+        if (rec_wants_stems()) /* recording the stems: the synth makes them even where no output takes them */
+            for (int k = 0; k < 3; k++)
+                if (!stem[k]) stem[k] = bufSt[k];
         link_prepare(n);
         read_voice(0, bufA, n);
         read_voice(1, bufB, n);
         synth_set_stems(syn, stem[0], stem[1], stem[2]);
         synth_process(syn, bufA, bufB, bufO, n);
         int pure = (raw_on || raw_w > 0) && raw_mix(n, stem);
+        rec_feed(bufO, stem[0], stem[1], stem[2], n); /* (nothing unless recording) */
         if (outf) {
             float *o = outf + done * 2;
             for (int i = 0; i < n * 2; i++) { /* full scale at most: the converter's, not a wrap */

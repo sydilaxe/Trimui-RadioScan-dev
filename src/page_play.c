@@ -331,7 +331,7 @@ static void draw_stut_ring(int o, int cx, int cy, int r) /* o: voice 0, 1 or SEQ
     int pulses = (int)p[SEQ_PARAM(q, 2)], rot = (int)p[SEQ_PARAM(q, 3)];
     float fl = on ? synth_seq_flash(syn, q) : 0;
     disc(cx, cy, r + 6, C_PANEL);
-    if (ui.cell == q) { circle(cx, cy, r + 10, col); circle(cx, cy, r + 11, col); }
+    if (ui.cell == q && ui.stage < 0) { circle(cx, cy, r + 10, col); circle(cx, cy, r + 11, col); }
     int px_[16], py_[16], k = 0;
     for (int i = 0; i < steps; i++)
         if (euclid_hit(steps, pulses, rot, i)) polar(cx, cy, r, (float)i / steps, &px_[k], &py_[k]), k++;
@@ -359,7 +359,7 @@ static void draw_stut_ring(int o, int cx, int cy, int r) /* o: voice 0, 1 or SEQ
 /* a gate rhythm, hi5 style, as a ring of steps (outlined when selected) */
 static void draw_seq_ring(int q, int cx, int cy, float r)
 {
-    if (ui.cell == q) { circle(cx, cy, (int)r + 9, seq_col(q)); circle(cx, cy, (int)r + 10, seq_col(q)); }
+    if (ui.cell == q && ui.stage < 0) { circle(cx, cy, (int)r + 9, seq_col(q)); circle(cx, cy, (int)r + 10, seq_col(q)); }
     draw_steps(q, cx, cy, r, 1);
 }
 
@@ -584,16 +584,20 @@ void draw_play(void)
         if (ui.held[B_X] || ui.held[B_B]) hl = 2;
         if (ui.held[B_Y] || ui.held[B_A]) hl = 4;
         if (ui.held[B_LEFT] || ui.held[B_RIGHT]) hl = 0;
-    }
+    } else if (ui.stage >= 0) hl = ui.stage;
     draw_stages(72, 394, 124, 14, 28, hl, 1);
 
     int stut = ui.cell >= SEQ_SA;
     const char *hint = ui.held[B_R2] ? "dpad: filter / morph   X B: fold   Y A: space" :
-                       ui.held[B_L2] ? (stut ? "^v steps  <> rate  Y X ratchets  B mode  A new" :
-                                               "^v steps  <> rate  Y X length  B mute  A new") :
+                       ui.held[B_L2] ? (stut ? "^v steps  <> rate  Y X ratchets  B mode  L1/R1 freeze" :
+                                               "^v steps  <> rate  Y X length  B mute  L1/R1 freeze") :
+                       ui.stage >= 0 ? "<> stage  ^ rings  X/B more / less  Y dice  START+A all of it" :
                                        "dpad ring  X more  B fewer  A on/off  Y rotate  L2+A new";
     text_center(320, 344, hint, C_DIM, 0);
-    text(16, 455, "L1/R1 pitch  START play/stop  START+A edit ring  SELECT tap", C_PANEL2, 0);
+    for (int o = 0; o < 2; o++) /* a frozen voice says so */
+        if ((int)synth_get_param(syn, P_A_FREEZE + o * OSC_STRIDE)) text_halo(o ? VOICE_BX : VOICE_AX, VOICE_Y - 64, "FROZEN", C_WATER);
+    text(16, 455, "L1/R1 pitch  START+A settings  MENU+Y keys  SELECT tap", C_PANEL2, 0);
+    if (play_popup_open()) draw_play_popup();
 }
 
 /* ================================================================== RAW screen */

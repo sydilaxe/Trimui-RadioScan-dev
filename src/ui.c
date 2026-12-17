@@ -11,6 +11,8 @@ Stream *st[2];
 Stream *st_next[2];
 volatile int xf_state[2];
 volatile float xf_pos[2], xf_step[2];
+volatile double xf_at[2]; /* xf_state 4: a hop in time waiting for this 16th (read_voice begins its fade there) */
+int hop_to[2] = {-1, -1}; /* a hop asked for (hop_request), until its station comes in */
 /* RAW: the two streams just as they arrive, through one crossfader, with nothing else in the way: no engine, no
  * effects, no leveller, limiter or dither. The engine keeps running underneath, unheard, so the clock, Wi-Fi sync and
  * everything as it was carry on for when RAW is left. raw_xf: 0 all A .. 1 all B, set by the main thread;
@@ -27,10 +29,10 @@ int audio_rate = 48000;
 StationList stations;
 char app_dir[PATH_MAX], stations_path[PATH_MAX + 16], settings_path[PATH_MAX + 16];
 
-const char *const tab_names[TAB_COUNT] = {"RADIO", "VOICES", "RHYTHM", "CROSS", "ENGINE", "MOD", "MIX", "AUDIO"};
+const char *const tab_names[TAB_COUNT] = {"RADIO", "VOICES", "RHYTHM", "CROSS", "ENGINE", "MOD", "MIX", "SCENES", "AUDIO"};
 
 
-UiState ui;
+UiState ui = {.stage = -1};
 
 /* MIDI LEARN and the MIDI map (the MIDI section, below): each CC's setting, or -1 */
 short midi_map[128];
@@ -81,6 +83,11 @@ static void kb_done(void)
         save_stations();
         ui.radio_sel = idx;
         toast("added %s  (L2 sets voice/music/sound)", stations.items[idx].name);
+        return;
+    }
+    if (ui.kb_purpose == KB_SCENE_NAME) {
+        ui.overlay = OV_NONE;
+        scene_rename(ui.kb_text);
         return;
     }
     ui.overlay = OV_SCANRESULTS;
@@ -364,7 +371,56 @@ static int play_voice(void) { return SEQ_VOICE(ui.cell) == SEQ_X ? -1 : SEQ_VOIC
 static void hop(int o)
 {
     int next = pool_next(o, 1);
-    if (next >= 0) tune_now(o, next);
+    if (next >= 0) hop_request(o, next);
+}
+
+/* freeze a voice or let it go (L2 + L1 / R1 on PLAY): it holds the radio it has */
+static void toggle_freeze(int o)
+{
+    int id = P_A_FREEZE + o * OSC_STRIDE, on = !(int)synth_get_param(syn, id);
+    synth_set_param(syn, id, (float)on);
+    toast(on ? "voice %c frozen: it holds what it heard" : "voice %c back to the radio", 'A' + o);
+    ui.dirty_settings = 1;
+}
+
+/* PLAY's stage row: the main setting of each of the five stages, for X / B */
+static const int stage_main[5] = {P_CROSS_LEVEL, P_TONE, P_FOLD, P_ECHO, P_SPACE};
+
+static void cell_say(int q);
+static void stage_button(int b)
+{
+    int s = ui.stage;
+    switch (b) {
+    case B_LEFT: ui.stage = (s + 4) % 5; break;
+    case B_RIGHT: ui.stage = (s + 1) % 5; break;
+    case B_UP: { /* back to the stutter ring above */
+        static const int ring[5] = {SEQ_SA, SEQ_SA, SEQ_SX, SEQ_SB, SEQ_SB};
+        ui.cell = ring[s], ui.stage = -1;
+        cell_say(ui.cell);
+        return;
+    }
+    case B_DOWN: return;
+    case B_X: case B_B: adjust_param(stage_main[s], b == B_X ? 1 : -1); break;
+    case B_A: toast("START + A: this stage's settings"); return;
+    case B_Y: {
+        static const int ids[5][6] = {{P_VOCODE, P_VOCODE_AMT, P_FM, P_RING, P_MORPH, P_CONVERSE},
+                                      {P_TONE, P_RESO, P_LOW, P_HIGH, -1},
+                                      {P_DRIVE, P_FOLD, P_CRUSH, -1},
+                                      {P_ECHO, -1},
+                                      {P_SPACE, P_WIDTH, -1}};
+        int n = 0;
+        while (n < 6 && ids[s][n] >= 0) n++;
+        undo_push("the dice");
+        synth_randomize(syn, ids[s], n, 1.0f);
+        toast("rolled the dice on the %s", (const char *[]){"cross stage", "filter", "shape", "echo", "space"}[s]);
+        ui.dirty_settings = 1;
+        return;
+    }
+    default: return;
+    }
+    char v[32];
+    param_format_ctx(stage_main[ui.stage], synth_params(syn), v, sizeof v);
+    toast("%s %s", param_label(stage_main[ui.stage], synth_params(syn)), v);
 }
 
 void adjust_param(int id, int dir)
@@ -538,6 +594,7 @@ void cell_button(int b)
             synth_set_param(syn, r, (float)next);
         }
         if (b == B_A) { /* a new random Euclidean pattern */
+            undo_push("a new pattern");
             seq_shuffle(q);
             synth_set_param(syn, on, 1);
             cell_say(q);
@@ -577,7 +634,10 @@ void cell_button(int b)
         case B_LEFT: ui.cell = grid[gr][(gc + 2) % 3]; break;
         case B_RIGHT: ui.cell = grid[gr][(gc + 1) % 3]; break;
         case B_UP: ui.cell = grid[0][gc]; break;
-        case B_DOWN: ui.cell = grid[1][gc]; break;
+        case B_DOWN: /* the stutter ring below, then the stage circles along the bottom */
+            if (gr == 1) { static const int st[3] = {0, 2, 4}; ui.stage = st[gc]; stage_button(B_NONE); return; }
+            ui.cell = grid[1][gc];
+            break;
         case B_X: synth_set_param(syn, pulses, synth_get_param(syn, pulses) + 1); synth_set_param(syn, on, 1); break;
         case B_A: synth_set_param(syn, on, !(int)synth_get_param(syn, on)); break;
         case B_B: { /* fewer pulses, wrapping back to all of them (as on hi5) */
@@ -607,6 +667,7 @@ void dice_section(void)
     int ids[64], k = 0;
     for (int i = start; i <= end && k < 64; i++)
         if (g.id[i][c] >= 0) ids[k++] = g.id[i][c];
+    undo_push("the dice");
     synth_randomize(syn, ids, k, 1.0f);
     const char *name = start > 0 && g.hdr[start - 1][c] && g.hdr[start - 1][c][0] ? g.hdr[start - 1][c] : "section";
     toast("rolled the dice on %s", name);
@@ -682,11 +743,16 @@ static void log_press(int b)
     char where[96], mods[32] = "";
     if (ui.overlay == OV_KEYBOARD) snprintf(where, sizeof where, "keyboard");
     else if (ui.overlay == OV_SCANMENU || ui.overlay == OV_SCANRESULTS) snprintf(where, sizeof where, "scan");
+    else if (ui.overlay == OV_HELP) snprintf(where, sizeof where, "controls");
+    else if (ui.overlay == OV_QUIT) snprintf(where, sizeof where, "leave?");
+    else if (ui.screen == SCR_PLAY && play_popup_open()) snprintf(where, sizeof where, "PLAY pop-up, %s", ui.stage >= 0 ? "a stage" : seq_name(ui.cell));
+    else if (ui.screen == SCR_PLAY && ui.stage >= 0) snprintf(where, sizeof where, "PLAY, stage %d", ui.stage + 1);
     else if (ui.screen == SCR_PLAY) snprintf(where, sizeof where, "PLAY, %s ring", seq_name(ui.cell));
     else if (ui.screen == SCR_RAW) snprintf(where, sizeof where, "RAW, fader %.2f", raw_xf);
     else if (ui.tab == TAB_MIX) snprintf(where, sizeof where, "MIX, %s", param_info[mix_strips[ui.sel[TAB_MIX]].id].key);
     else if (ui.tab == TAB_RADIO) snprintf(where, sizeof where, "RADIO, station %d", ui.radio_sel + 1);
     else if (ui.tab == TAB_AUDIO) snprintf(where, sizeof where, "AUDIO, %s", ar_name(ui.sel[TAB_AUDIO]));
+    else if (ui.tab == TAB_SCENES) snprintf(where, sizeof where, "SCENES");
     else {
         int id = selected_param();
         snprintf(where, sizeof where, "%s, %s", tab_names[ui.tab], id >= 0 ? param_info[id].key : "-");
@@ -700,6 +766,7 @@ static void log_press(int b)
 static void page_step(int dir)
 {
     int n = TAB_COUNT + 1, i = ui.screen == SCR_EDIT ? ui.tab + 1 : 0;
+    play_popup_close();
     i = (i + dir + n) % n;
     if (i == 0) ui.screen = raw_on ? SCR_RAW : SCR_PLAY;
     else ui.screen = SCR_EDIT, ui.tab = i - 1;
@@ -723,6 +790,12 @@ void play_edit_jump(void)
         return;
     }
     if (ui.screen != SCR_PLAY) return;
+    play_popup_toggle(); /* the selected ring's or stage's settings, in a pop-up over PLAY */
+}
+
+/* the selected ring's section on EDIT (RHYTHM for a voice's ring or stutter, CROSS for the cross ones) */
+void play_edit_page(void)
+{
     int q = ui.cell, tab = SEQ_VOICE(q) == SEQ_X ? TAB_CROSS : TAB_RHYTHM, want = SEQ_PARAM(q, 0);
     Grid g;
     build_grid(tab, &g);
@@ -742,6 +815,7 @@ void on_press(int b)
     if (b == B_START && (ui.held[B_MENU] || ui.overlay != OV_NONE)) pn_use(&ui.nav, PN_START); /* a lone tap starts / stops */
     else if (ui.held[B_START] && b >= PN_COUNT) pn_use(&ui.nav, PN_START); /* MENU, F1, F2: not padnav's buttons */
     if (b == B_START && ui.held[B_MENU]) { /* MENU + START, from anywhere: a clean slate */
+        undo_push("the clean slate");
         synth_clean(syn);
         ui.menu_armed = 0;
         ui.dirty_settings = 1;
@@ -749,42 +823,68 @@ void on_press(int b)
         return;
     }
     if (b == B_SELECT && ui.held[B_MENU]) { raw_toggle(); return; } /* MENU + SELECT, from anywhere: RAW in / out */
+    if (ui.held[B_MENU] && !uap_is_open()) { /* MENU + L1 / R1 undo / redo, + A record, + Y the controls */
+        if (b == B_L1) { undo_do(); return; }
+        if (b == B_R1) { redo_do(); return; }
+        if (b == B_A) { rec_toggle(); return; }
+        if (b == B_Y) { if (ui.overlay == OV_NONE) help_open(); return; }
+    }
     if (pop_button(b)) return;
     if (ui.overlay == OV_KEYBOARD) { kb_input(b); return; }
     if (ui.overlay == OV_SCANMENU) { scan_menu_input(b); return; }
     if (ui.overlay == OV_SCANRESULTS) { scan_results_input(b); return; }
     if (ui.overlay == OV_UPDATE) { update_input(b); return; }
+    if (ui.overlay == OV_HELP) { help_input(b); return; }
+    if (ui.overlay == OV_QUIT) { quit_input(b); return; }
 
     /* F1 and F2, from any screen: new Euclidean patterns for every rhythm (each stays on or off as it was), and the
      * dice on every voice and engine setting (as R2 + R1) */
     if (b == B_F1 || b == B_F2) leds_pressed[b == B_F2] = SDL_GetTicks();
     if (b == B_F1) {
+        undo_push("new patterns");
         for (int q = 0; q < SEQ_COUNT; q++) seq_shuffle(q);
         toast("new patterns");
         ui.dirty_settings = 1;
         return;
     }
-    if (b == B_F2) { synth_dice(syn, DICE_SOUND); toast("new sound"); ui.dirty_settings = 1; return; }
+    if (b == B_F2) { undo_push("new sound"); synth_dice(syn, DICE_SOUND); toast("new sound"); ui.dirty_settings = 1; return; }
 
-    if (ui.screen == SCR_PLAY && ui.held[B_R2] && b != B_R2) { /* sound gestures and dice */
-        if (b == B_L1) { synth_dice(syn, DICE_RHYTHM); toast("new rhythms"); ui.dirty_settings = 1; }
-        if (b == B_R1) { synth_dice(syn, DICE_SOUND); toast("new sound"); ui.dirty_settings = 1; }
-        if (b == B_SELECT) { hop(0); hop(1); toast("hopping stations"); }
+    if (ui.screen == SCR_PLAY && ui.held[B_R2] && b != B_R2 && !play_popup_open()) { /* sound gestures and dice */
+        if (b == B_L1) { undo_push("new rhythms"); synth_dice(syn, DICE_RHYTHM); toast("new rhythms"); ui.dirty_settings = 1; }
+        if (b == B_R1) { undo_push("new sound"); synth_dice(syn, DICE_SOUND); toast("new sound"); ui.dirty_settings = 1; }
+        if (b == B_SELECT) {
+            undo_push("the stations");
+            hop(0), hop(1);
+            toast(hop_steps() && synth_running(syn) ? "hopping stations on the %s" : "hopping stations",
+                  hop_steps() == 4 ? "next beat" : "next bar line");
+        }
         return; /* d-pad and face buttons act continuously while held */
+    }
+    if (b == B_SELECT && ui.screen == SCR_EDIT && ui.tab == TAB_RADIO && stations.count) { /* a favourite, or not */
+        Station *s = &stations.items[ui.radio_sel < stations.count ? ui.radio_sel : 0];
+        s->fav = !s->fav;
+        save_stations();
+        toast(s->fav ? "%s is a favourite" : "%s is no longer a favourite", s->name);
+        return;
     }
     if (b == B_SELECT) { tap_tempo(); return; }
     if (b == B_START) return; /* start / stop on release, if START was only tapped */
     if (ui.held[B_START]) { /* START + L1 / R1, from anywhere: previous / next page, PLAY (or RAW) first */
         if (b == B_L1 || b == B_R1) page_step(b == B_R1 ? 1 : -1);
-        if (b == B_A) play_edit_jump(); /* START + A: PLAY to the selected ring's settings, and back */
+        if (b == B_A) play_edit_jump(); /* START + A: PLAY's pop-up of the selected ring's settings; EDIT back to PLAY */
+        if (b == B_B && ui.screen == SCR_PLAY && ui.stage < 0) { play_popup_close(); play_edit_page(); } /* START + B: its EDIT page */
         return;
     }
     if (ui.screen == SCR_RAW) { raw_button(b); return; }
 
     if (ui.screen == SCR_PLAY) {
         if (b == B_L2 || b == B_R2) return;
+        if ((b == B_L1 || b == B_R1) && ui.held[B_L2]) { pn_use(&ui.nav, PN_L2); toggle_freeze(b == B_R1); return; }
         if (b == B_L1 && ui.octave > -3) { ui.octave--; set_pitch(); ui.dirty_settings = 1; return; }
         if (b == B_R1 && ui.octave < 3) { ui.octave++; set_pitch(); ui.dirty_settings = 1; return; }
+        if (play_popup_open()) { play_popup_button(b); return; }
+        if (ui.stage >= 0 && !ui.held[B_L2]) { stage_button(b); return; }
+        if (ui.stage >= 0) return; /* (L2 + a button acts on the rings) */
         cell_button(b);
         return;
     }
@@ -795,13 +895,14 @@ void on_press(int b)
         ui.confirm_delete = 0, learn_id = -1, ui.dirty_settings = 1;
         return;
     }
+    if (ui.tab == TAB_SCENES) { scenes_button(b); return; }
     if (b == B_UP || b == B_DOWN || b == B_LEFT || b == B_RIGHT) { edit_nav(b); return; }
     if (ui.tab == TAB_AUDIO) {
         if (b == B_A) audio_press_a(ui.sel[TAB_AUDIO]);
         if (b == B_X || b == B_B) audio_adjust(ui.sel[TAB_AUDIO], b == B_X ? 1 : -1); /* as Right / Left */
         return;
     }
-    if (ui.tab != TAB_RADIO) { /* MIDI LEARN: R2 on a setting, X while learning gives it no CC */
+    if (ui.tab != TAB_RADIO && ui.tab != TAB_SCENES) { /* MIDI LEARN: R2 on a setting, X while learning gives it no CC */
         if (b == B_R2) { learn_toggle(learn_target()); return; }
         if (b == B_X && learn_id >= 0) { learn_forget(); return; }
     }
@@ -809,8 +910,12 @@ void on_press(int b)
     if (ui.tab == TAB_RADIO) {
         int n = stations.count;
         Station *s = n ? &stations.items[ui.radio_sel] : NULL;
-        if (b == B_A && s) { tune_now(0, ui.radio_sel); toast("voice A hears %s", s->name); }
-        if (b == B_B && s) { tune_now(1, ui.radio_sel); toast("voice B hears %s", s->name); }
+        if ((b == B_A || b == B_B) && s) {
+            int o = b == B_B, later = hop_steps() && synth_running(syn) && station_param(o) >= 0;
+            hop_request(o, ui.radio_sel);
+            if (later) toast("voice %c: %s on the %s", 'A' + o, s->name, hop_steps() == 4 ? "next beat" : "next bar line");
+            else toast("voice %c hears %s", 'A' + o, s->name);
+        }
         if (b == B_Y) open_keyboard(KB_ADD_URL, "http://");
         if (b == B_R2) ui.overlay = OV_SCANMENU;
         if (b == B_L2 && s) {
@@ -854,16 +959,18 @@ void on_release(int b, int tap)
 {
     if (b == B_MENU && uap_menu_release(SDL_GetTicks()) == UAP_MENU_QUIT) { /* a tap of MENU: twice leaves */
         Uint32 now = SDL_GetTicks();
-        if (ui.overlay == OV_NONE && ui.menu_armed && now - ui.menu_armed < 1500) { ui.running = 0; return; }
+        (void)now;
         if (ui.overlay != OV_NONE) { /* an overlay's own MENU (cancel, back) */
             if (ui.overlay == OV_KEYBOARD) kb_input(b);
             else if (ui.overlay == OV_SCANMENU) scan_menu_input(b);
             else if (ui.overlay == OV_SCANRESULTS) scan_results_input(b);
             else if (ui.overlay == OV_UPDATE) update_input(b);
+            else if (ui.overlay == OV_HELP) help_input(b);
+            else if (ui.overlay == OV_QUIT) quit_input(b);
             return;
         }
-        ui.menu_armed = now;
-        toast("MENU again: leave  hold MENU: audio  + START: clean");
+        if (play_popup_open()) { play_popup_close(); return; } /* MENU closes PLAY's pop-up first */
+        quit_ask(); /* a tap of MENU: leave? A leaves, B stays */
         return;
     }
     if (b == B_START && tap && ui.overlay == OV_NONE) transport_toggle(); /* a tap of START */
@@ -880,7 +987,8 @@ static int is_face(int b) { return b == B_A || b == B_B || b == B_X || b == B_Y;
 
 void held_keys_update(Uint32 now)
 {
-    int gesture = ui.screen == SCR_PLAY && ui.overlay == OV_NONE && ui.held[B_R2] && !uap_is_open() && !ui.held[B_START];
+    int gesture = ui.screen == SCR_PLAY && ui.overlay == OV_NONE && ui.held[B_R2] && !uap_is_open() && !ui.held[B_START] &&
+                  !play_popup_open();
     if (gesture) {
         static const int keys[8] = {B_UP, B_DOWN, B_LEFT, B_RIGHT, B_X, B_B, B_Y, B_A};
         for (int i = 0; i < 8; i++) {
@@ -906,7 +1014,8 @@ void held_keys_update(Uint32 now)
     /* the repeats, paced by brickio's padnav: the D-pad steady, X / B faster the longer they're held (on EDIT);
      * on PLAY every face button repeats, all at one steady pace */
     PadNav *p = &ui.nav;
-    int play = ui.screen == SCR_PLAY && ui.overlay == OV_NONE;
+    int popup = ui.screen == SCR_PLAY && ui.overlay == OV_NONE && play_popup_open();
+    int play = ui.screen == SCR_PLAY && ui.overlay == OV_NONE && !popup;
     p->repeats = PN_BIT(PN_UP) | PN_BIT(PN_DOWN) | PN_BIT(PN_LEFT) | PN_BIT(PN_RIGHT) | PN_BIT(PN_X) | PN_BIT(PN_B) |
                  (play ? PN_BIT(PN_A) | PN_BIT(PN_Y) : 0);
     p->move_every = play ? 140 : 110;
@@ -920,8 +1029,9 @@ void held_keys_update(Uint32 now)
         if (uap_is_open()) { /* the pop-up: the d-pad repeats, the face buttons don't */
             if (is_face(b)) continue;
         } else if (play) { /* face buttons repeat on PLAY */
+        } else if (popup && (b == B_X || b == B_B)) { /* and X / B in its pop-up */
         } else if (ui.screen == SCR_EDIT && ui.overlay == OV_NONE && (b == B_X || b == B_B) && ui.tab != TAB_RADIO &&
-                   ui.tab != TAB_MIX && learn_id < 0) { /* and X / B where they change a setting */
+                   ui.tab != TAB_MIX && ui.tab != TAB_SCENES && learn_id < 0) { /* and X / B where they change a setting */
         } else if (is_face(b)) {
             continue;
         }

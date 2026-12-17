@@ -63,11 +63,11 @@ enum { B_UP, B_DOWN, B_LEFT, B_RIGHT, B_A, B_B, B_X, B_Y, B_L1, B_R1, B_L2, B_R2
 
 enum { SCR_PLAY, SCR_EDIT, SCR_RAW };
 
-enum { OV_NONE, OV_KEYBOARD, OV_SCANMENU, OV_SCANRESULTS, OV_UPDATE };
+enum { OV_NONE, OV_KEYBOARD, OV_SCANMENU, OV_SCANRESULTS, OV_UPDATE, OV_HELP, OV_QUIT };
 
-enum { KB_ADD_URL, KB_ADD_NAME, KB_SEARCH };
+enum { KB_ADD_URL, KB_ADD_NAME, KB_SEARCH, KB_SCENE_NAME };
 
-enum { TAB_RADIO, TAB_VOICES, TAB_RHYTHM, TAB_CROSS, TAB_ENGINE, TAB_MOD, TAB_MIX, TAB_AUDIO, TAB_COUNT };
+enum { TAB_RADIO, TAB_VOICES, TAB_RHYTHM, TAB_CROSS, TAB_ENGINE, TAB_MOD, TAB_MIX, TAB_SCENES, TAB_AUDIO, TAB_COUNT };
 
 #define ROW_HEADER (-3)
 
@@ -106,6 +106,7 @@ typedef struct {
     int running;
     int raw_fade;             /* RAW: index into raw_fade_s, how long L1 / R1 / A take to fade across */
     float raw_to;             /* RAW: where a fade is heading (0 A .. 1 B), or -1 when the fader is still */
+    int stage;                /* PLAY: the selected stage circle (0-4: cross .. space), or -1: a ring (cell) */
     int update_asked, update_tries; /* the update prompt has been shown this session; checks made */
     Uint32 update_next_check, relaunch_at;
 } UiState;
@@ -178,7 +179,8 @@ enum { MG_A, MG_B, MG_FX, MG_MASTER, MG_COUNT };
  * filter, low cut, gate) with its meter; the MIDI map and the log. A line of what the hardware runs under them. */
 enum { AR_H_DEV, AR_OUT, AR_IN, AR_OUTPAIR, AR_INPAIR, AR_MC, AR_BUFFER, AR_LATENCY, AR_H_LIVE, AR_IN_A, AR_IN_B,
        AR_GAIN, AR_INMODE, AR_HUM, AR_LOWCUT, AR_GATE, AR_H_CLOCK, AR_OUTPUT, AR_CLK_SIDE, AR_CLK_PPQN, AR_CLK_PULSE,
-       AR_MIDI, AR_MIDI_START, AR_MIDI_START_OUT, AR_MIDI_IN_DIV, AR_MIDI_OUT_DIV, AR_H_MORE, AR_MIDIMAP, AR_LOG, AR_COUNT };
+       AR_MIDI, AR_MIDI_START, AR_MIDI_START_OUT, AR_MIDI_IN_DIV, AR_MIDI_OUT_DIV, AR_H_REC, AR_REC, AR_REC_STEMS,
+       AR_REC_STATION, AR_H_MORE, AR_MIDIMAP, AR_LOG, AR_COUNT };
 
 /* ================================================================== input
  * The buttons, as SDL sees them: MustardOS's "muOS-Keys" controller, numbered as in MustardOS's own controller maps
@@ -240,6 +242,7 @@ void cell_button(int b);
 void dice_section(void);
 void edit_nav(int b);
 void play_edit_jump(void);
+void play_edit_page(void);
 void on_press(int b);
 void on_release(int b, int tap);
 void held_keys_update(Uint32 now);
@@ -264,6 +267,11 @@ extern const char *const mix_group_names[MG_COUNT];
 extern const MixStrip mix_strips[13];
 
 void build_grid(int tab, Grid *g);
+void grid_put(Grid *g, int c, int id, const char *hdr);
+void grid_level(Grid *g);
+void grid_section(Grid *g, int c, const char *hdr, int from, int to, int page);
+void draw_grid(const Grid *gp, int *sel, int *col, int *scroll, int gx, int gy, int colw, int rows);
+void draw_param_full(int id, int x, int y, int chars);
 void grid_fix_sel(const Grid *g, int *row, int *col);
 int ar_param(int r);
 const char *ar_name(int r);
@@ -409,8 +417,100 @@ int joy_test(void);
 int midi_test(void);
 int input_test(void);
 int ui_test(void);
+int feature_test(void);
 int route_test(void);
 int jump_test(void);
 int led_test(const char *out);
+
+/* ------------------------------------------------------------------ src/scenes.c: snapshots, undo, scenes, the sequence */
+
+#define SCENES 8
+#define SEQ_STEPS 16
+enum { SCENE_CHANGES = 5, SCENE_GLIDES = 5, SEQ_BARS = 5 };
+typedef struct {
+    int used;
+    char name[24];
+    float p[P_COUNT];  /* every setting (snap_keeps says which a scene or undo puts back) */
+    char url[2][512];  /* each voice's station, by URL ("" none) */
+    int octave;
+} Snap;
+typedef struct { int change, glide, loop; } SceneSettings; /* scene_change_names, scene_glide_names; loop 0 / 1 */
+typedef struct { int scene, bars; } SeqStep;               /* scene -1: the end; bars: an index into seq_bar_choices */
+
+extern Snap scenes[SCENES];
+extern int scene_cur, scene_pending;
+extern SceneSettings scn;
+extern SeqStep seq[SEQ_STEPS];
+extern int seq_on, seq_idx;
+extern const char *const scene_change_names[SCENE_CHANGES];
+extern const char *const scene_glide_names[SCENE_GLIDES];
+extern const int seq_bar_choices[SEQ_BARS];
+
+void snap_take(Snap *s);
+void snap_apply(const Snap *s);
+void undo_push(const char *what);
+void undo_do(void);
+void redo_do(void);
+int undo_count(void);
+int redo_count(void);
+void scene_recall(int k);
+void scene_save(int k);
+void scene_clear(int k);
+int seq_length(void);
+void seq_start(int from);
+void seq_stop(void);
+float seq_progress(void);
+void scenes_update(void);
+void scenes_save(void);
+void scenes_load(const char *dir);
+
+/* ------------------------------------------------------------------ src/page_scenes.c: the SCENES page */
+
+void draw_scenes_page(void);
+void scenes_button(int b);
+void scene_rename(const char *name);
+int scenes_selected(void);
+
+/* ------------------------------------------------------------------ src/page_popup.c: PLAY's settings pop-up */
+
+int play_popup_open(void);
+int play_popup_param(void); /* the setting selected in it, -1 none */
+void play_popup_toggle(void);
+void play_popup_close(void);
+void play_popup_button(int b);
+void draw_play_popup(void);
+
+/* ------------------------------------------------------------------ src/help.c: the controls overlay, quitting */
+
+void help_open(void);
+void help_input(int b);
+void draw_help(void);
+void quit_ask(void);
+void quit_input(int b);
+void draw_quit(void);
+
+/* ------------------------------------------------------------------ src/rec.c: recording the output */
+
+extern int rec_stems, rec_station;
+int rec_active(void);
+int rec_wants_stems(void);
+float rec_seconds(void);
+void rec_feed(const float *mix, const float *a, const float *b, const float *x, int n);
+int rec_start(void);
+void rec_stop(void);
+void rec_toggle(void);
+void rec_poll(void);
+void rec_shutdown(void);
+const char *rec_last_name(void);
+
+/* ------------------------------------------------------------------ hops and the station pool (settings.c) */
+
+extern volatile double xf_at[2];
+extern int hop_to[2];
+int hop_steps(void);
+void hop_request(int o, int idx);
+int pool_size(void);
+int pool_station(int k);
+int pool_pos(int idx);
 
 #endif

@@ -39,7 +39,7 @@ void write_settings(int background)
         int idx = (int)synth_get_param(syn, P_A_STATION + o * OSC_STRIDE);
         if (idx >= 0 && idx < stations.count) n += snprintf(save_buf + n, cap - n, "%c_url=%s\n", 'a' + o, stations.items[idx].url);
     }
-    if (n < cap) n += snprintf(save_buf + n, cap - n, "octave=%d\n", ui.octave);
+    if (n < cap) n += snprintf(save_buf + n, cap - n, "octave=%d\nrec_stems=%d\nrec_station=%d\n", ui.octave, rec_stems, rec_station);
     if (n < cap) n += snprintf(save_buf + n, cap - n, "raw=%d\nraw_xf=%g\nraw_fade=%d\n", raw_on, raw_xf, ui.raw_fade);
     if (n < cap) n += snprintf(save_buf + n, cap - n, "in_gain=%d\nin_mode=%d\nin_hum=%d\nin_lowcut=%d\nin_gate=%d\nlive_stations=%d\n",
                                in_set.gain_db, in_set.mode, in_set.hum, in_set.lowcut, in_set.gate, live_stations);
@@ -82,6 +82,8 @@ int load_settings(void)
         char *v = eq + 1;
         v[strcspn(v, "\r\n")] = 0;
         if (!strcmp(line_, "octave")) { ui.octave = atoi(v); continue; }
+        if (!strcmp(line_, "rec_stems")) { rec_stems = atoi(v) != 0; continue; }
+        if (!strcmp(line_, "rec_station")) { rec_station = atoi(v) != 0; continue; }
         if (!strcmp(line_, "raw")) { raw_on = atoi(v) != 0; continue; }
         if (!strcmp(line_, "raw_xf")) { float x = (float)atof(v); raw_xf = x < 0 ? 0 : x > 1 ? 1 : x; continue; }
         if (!strcmp(line_, "raw_fade")) { ui.raw_fade = atoi(v); continue; }
@@ -153,6 +155,7 @@ void scan_cancel(int o)
 void tune_now(int o, int idx)
 {
     scan_cancel(o);
+    hop_to[o] = -1;
     synth_set_param(syn, P_A_STATION + o * OSC_STRIDE, (float)idx);
     ui.pending_station[o] = -2;
     ui.tuned[o] = idx;
@@ -168,17 +171,78 @@ void tune_later(int o, int idx)
     ui.pending_at[o] = SDL_GetTicks() + 700; /* debounce while scrolling */
 }
 
-/* another station for a voice: random, or the next one in the list */
+/* The pool radio scan, the left stick and a hop move among: every station, or (MOD's Scan Among) the favourites,
+ * when there are any. pool_size stations, the k-th of them pool_station(k); pool_pos: where a station sits in the
+ * pool (a station outside it: the pool's next one after it) */
+static int pool_favs(void)
+{
+    if ((int)synth_get_param(syn, P_SCAN_POOL) != POOL_FAVS) return 0;
+    for (int i = 0; i < stations.count; i++)
+        if (stations.items[i].fav) return 1;
+    return 0;
+}
+int pool_size(void)
+{
+    if (!pool_favs()) return stations.count;
+    int m = 0;
+    for (int i = 0; i < stations.count; i++) m += stations.items[i].fav;
+    return m;
+}
+int pool_station(int k)
+{
+    if (!pool_favs()) return k;
+    for (int i = 0; i < stations.count; i++)
+        if (stations.items[i].fav && k-- == 0) return i;
+    return -1;
+}
+int pool_pos(int idx)
+{
+    if (!pool_favs()) return idx;
+    int k = 0;
+    for (int i = 0; i < stations.count; i++) {
+        if (i >= idx && stations.items[i].fav) return k;
+        k += stations.items[i].fav;
+    }
+    return 0;
+}
+
+/* another station for a voice from the pool: random, or the next one */
 int pool_next(int o, int random)
 {
-    int n = stations.count, cur = station_param(o);
-    if (n == 0) return -1;
-    if (random && n > 1) {
+    int m = pool_size(), cur = station_param(o);
+    if (m == 0) return -1;
+    if (random && m > 1) {
         int i;
-        do { i = rand() % n; } while (i == cur);
+        do { i = pool_station(rand() % m); } while (i == cur);
         return i;
     }
-    return (cur + 1) % n;
+    int k = pool_pos(cur);
+    return pool_station(cur >= 0 && pool_station(k) == cur ? (k + 1) % m : k % m);
+}
+
+/* a station by hand (the RADIO page, a hop, a scene): at once, or with Station Hop set and the rhythm running, crossfaded
+ * in on the next beat or bar line once it plays (radio_scan and read_voice) */
+int hop_steps(void)
+{
+    static const int q[HOPS] = {0, 4, 16, 32};
+    int h = (int)synth_get_param(syn, P_HOP);
+    return h > 0 && h < HOPS ? q[h] : 0;
+}
+void hop_request(int o, int idx)
+{
+    if (idx < 0 || idx >= stations.count || !hop_steps() || !synth_running(syn) || raw_on || station_param(o) < 0 ||
+        stations.count < 2) {
+        tune_now(o, idx);
+        return;
+    }
+    if (idx == ui.tuned[o] && !xf_state[o]) { /* already there */
+        hop_to[o] = -1;
+        synth_set_param(syn, P_A_STATION + o * OSC_STRIDE, (float)idx);
+        return;
+    }
+    if (hop_to[o] != idx) scan_cancel(o);
+    hop_to[o] = idx;
+    ui.pending_station[o] = -2;
 }
 
 int first_of_kind(int cat, int fallback)

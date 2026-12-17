@@ -21,7 +21,7 @@
 
 #define VOICE_FIELDS(X)                                                                                       \
     P_##X##_STATION, P_##X##_MODE, P_##X##_TUNE, P_##X##_SIZE, P_##X##_TEXTURE, P_##X##_DIR, P_##X##_FOCUS,     \
-    P_##X##_LEVEL, P_##X##_MUTE, P_##X##_PAN, P_##X##_DRIVE, P_##X##_OSC, P_##X##_OSC_MIX,                     \
+    P_##X##_LEVEL, P_##X##_MUTE, P_##X##_FREEZE, P_##X##_PAN, P_##X##_DRIVE, P_##X##_OSC, P_##X##_OSC_MIX,                     \
     P_##X##_LFO1_WAVE, P_##X##_LFO1_RATE, P_##X##_LFO1_SYNC, P_##X##_LFO1_DEPTH, P_##X##_LFO1_DEST,            \
     P_##X##_LFO2_WAVE, P_##X##_LFO2_RATE, P_##X##_LFO2_SYNC, P_##X##_LFO2_DEPTH, P_##X##_LFO2_DEST,                                    \
     RHYTHM_FIELDS(X)
@@ -30,10 +30,12 @@ enum {
     VOICE_FIELDS(A), /* VOICE B id = VOICE A id + OSC_STRIDE */
     VOICE_FIELDS(B),
     P_BPM, P_SYNC, P_FADE, /* P_FADE: how long start / stop fades the sound in / out */
+    P_HOP,                 /* when a station chosen by hand (or a scene) comes in: at once, or on the next beat or bar */
     P_OUTPUT, P_CLK_SIDE, P_CLK_PPQN, P_CLK_PULSE, /* stereo, or mono sound + clock pulses for other gear */
     P_MIDI, P_MIDI_START, /* the MIDI clock over USB: which way (midi.h's MIDI_*), and START / STOP followed or not */
     P_MIDI_START_OUT, P_MIDI_IN_DIV, P_MIDI_OUT_DIV, /* START / STOP sent with it; a clock in and out at a ratio */
     P_VOCODE, P_VOCODE_AMT, P_BANDS, P_FM, P_FM_DIR, P_RING, P_MORPH, P_CONVERSE,
+    P_SCAN_POOL,           /* the stations radio scan, the left stick and a hop move among: all, or the favourites */
     P_ROOT,
     P_TONE, P_RESO, P_LOW, P_HIGH, P_DRIVE, P_FOLD, P_CRUSH,
     P_ECHO, P_SPACE, P_WIDTH, P_VOLUME,
@@ -61,6 +63,9 @@ enum { SEQ_A, SEQ_B, SEQ_X, SEQ_SA, SEQ_SB, SEQ_SX, SEQ_COUNT };
 enum { STUT_REPEAT, STUT_REVERSE, STUT_RANDOM, STUT_PITCH, STUT_DROPOUT, STUT_SCATTER };
 
 enum { OSC_LIVE, OSC_LOOP, OSC_WAVE, OSC_GRAIN };
+/* P_HOP: a station change at once, or on the next beat, bar or second bar line (16ths: hop_steps) */
+enum { HOP_NOW, HOP_BEAT, HOP_BAR, HOP_2BARS, HOPS };
+enum { POOL_ALL, POOL_FAVS };
 enum { FOCUS_ALL, FOCUS_VOICE, FOCUS_MUSIC };
 enum { DIR_FORWARD, DIR_REVERSE, DIR_BOTH }; /* BOTH: loops ping-pong, grains go either way */
 enum { CAT_ANY, CAT_VOICE, CAT_MUSIC, CAT_SOUND };
@@ -113,6 +118,13 @@ void synth_destroy(Synth *s);
 void synth_set_param(Synth *s, int id, float v);
 float synth_get_param(const Synth *s, int id);
 const float *synth_params(const Synth *s);
+/* a scene: the values where mask[id] is set, from the 16th `at` (synth_position's count; at once if the clock is
+ * stopped or `at` has passed), gliding over `glide` 16ths (0: at once; choices and whole numbers switch where it
+ * begins). Main thread, holding the audio lock; one scheduled replaces another. synth_scheduled: 0 none, 1 waiting,
+ * 2 gliding */
+void synth_schedule(Synth *s, double at, const float *to, const unsigned char *mask, double glide);
+void synth_schedule_cancel(Synth *s);
+int synth_scheduled(const Synth *s);
 
 /* pitch for LOOP / WAVE / GRAIN voices (LIVE plays the radio as is); note 60 plays slices at their own speed */
 void synth_note_on(Synth *s, int midi_note);

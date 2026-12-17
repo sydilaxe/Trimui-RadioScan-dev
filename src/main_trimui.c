@@ -390,10 +390,20 @@ static void render(void)
     if (ui.screen == SCR_PLAY) draw_play();
     else if (ui.screen == SCR_RAW) draw_raw();
     else draw_edit();
+    if (rec_active()) { /* recording: a red dot and the time, on every screen */
+        char t[24];
+        float sec = rec_seconds();
+        snprintf(t, sizeof t, "REC %d:%02d", (int)sec / 60, (int)sec % 60);
+        fill(536, 450, 100, 26, C_BG);
+        if ((SDL_GetTicks() / 500) & 1 || sec < 1) disc(548, 463, 6, RGB(220, 40, 40));
+        text(560, 455, t, C_TEXT, 0);
+    }
     if (ui.overlay == OV_KEYBOARD) draw_keyboard();
     else if (ui.overlay == OV_SCANMENU) draw_scan_menu();
     else if (ui.overlay == OV_SCANRESULTS) draw_scan_results();
     else if (ui.overlay == OV_UPDATE) draw_update();
+    else if (ui.overlay == OV_HELP) draw_help();
+    else if (ui.overlay == OV_QUIT) draw_quit();
     if (uap_is_open()) pop_draw();
     draw_toast();
 }
@@ -438,6 +448,7 @@ void init_common(void)
         synth_set_param(syn, P_B_STATION, (float)first_of_kind(CAT_VOICE, 1));
     }
     midimap_load();
+    scenes_load(app_dir);
     if (settings_were_reset) toast("new version: sound settings reset, stations kept");
     /* the live feeds, as stations: the USB interface's input, and a leading Brick's sound over the link. Once, at the
      * end of the list; taken out (X on RADIO), they stay out */
@@ -475,6 +486,7 @@ int main(int argc, char **argv)
     if (argc >= 2 && !strcmp(argv[1], "--inputtest")) return input_test();
     if (argc >= 2 && !strcmp(argv[1], "--routetest")) return route_test();
     if (argc >= 2 && !strcmp(argv[1], "--uitest")) return ui_test();
+    if (argc >= 2 && !strcmp(argv[1], "--featuretest")) return feature_test();
     if (argc >= 2 && !strcmp(argv[1], "--ledtest")) return led_test(argc > 2 ? argv[2] : ".");
 #ifndef RS_DEVICE
     if (argc >= 2 && !strcmp(argv[1], "--joytest")) return joy_test();
@@ -526,7 +538,7 @@ int main(int argc, char **argv)
         return 0;
     }
 
-    /* --shot file.bmp <play|edit|radio|motion|kb|scan|update|audio> [tab] : render one frame (for docs/tests) */
+    /* --shot file.bmp <play|edit|radio|kb|scan|update|audio|scenes|popup|stage|help|quit ...> [tab] : render one frame (for docs/tests) */
     const char *shot = NULL, *shot_view = "play";
     int shot_tab = TAB_VOICES;
     if (argc >= 3 && !strcmp(argv[1], "--shot")) {
@@ -650,6 +662,25 @@ int main(int argc, char **argv)
             raw_peak[0] = 0.5f;
             raw_peak[1] = 0.2f;
         }
+        if (!strcmp(shot_view, "scenes") || !strcmp(shot_view, "scenesq")) { /* SCENES with three scenes and a sequence */
+            ui.tab = TAB_SCENES;
+            for (int k = 0; k < 3; k++) {
+                synth_set_param(syn, P_A_MODE, (float)k), synth_set_param(syn, P_B_MODE, (float)(3 - k));
+                scene_save(k);
+            }
+            static const int sc[] = {0, 1, 0, 2}, bars[] = {2, 1, 2, 3};
+            for (int i = 0; i < 4; i++) seq[i].scene = sc[i], seq[i].bars = bars[i];
+            scene_cur = 1;
+            seq_on = 1, seq_idx = 1;
+            if (!strcmp(shot_view, "scenesq")) for (int k = 0; k < 6; k++) scenes_button(B_DOWN);
+        }
+        if (!strcmp(shot_view, "popup")) { ui.screen = SCR_PLAY; ui.cell = SEQ_A; play_popup_toggle(); }
+        if (!strcmp(shot_view, "popupx")) { ui.screen = SCR_PLAY; ui.cell = SEQ_X; play_popup_toggle(); }
+        if (!strcmp(shot_view, "stage")) { ui.screen = SCR_PLAY; ui.stage = 1; }
+        if (!strcmp(shot_view, "popupstage")) { ui.screen = SCR_PLAY; ui.stage = 2; play_popup_toggle(); }
+        if (!strcmp(shot_view, "help")) { ui.screen = SCR_PLAY; help_open(); }
+        if (!strcmp(shot_view, "quit")) { ui.screen = SCR_PLAY; quit_ask(); }
+        if (!strcmp(shot_view, "frozen")) { ui.screen = SCR_PLAY; synth_set_param(syn, P_B_FREEZE, 1); }
         if (!strcmp(shot_view, "kb")) open_keyboard(KB_ADD_URL, "http://ice1.somafm.com/");
         if (!strcmp(shot_view, "scan")) ui.overlay = OV_SCANMENU;
         if (!strcmp(shot_view, "audio")) uap_open(1);
@@ -729,6 +760,7 @@ int main(int argc, char **argv)
     }
 
     ev("quit");
+    rec_shutdown(); /* a recording's files finished */
     midi_io_stop(); /* the clock, the readers, the link's sound, and the bottom port given back */
     sync_close();
     save_settings();

@@ -1,0 +1,355 @@
+/* scenes.c: snapshots of the sound, and what's built on them: undo / redo (MENU + L1 / R1), the eight scenes and the
+ * scene sequence (the SCENES page), kept in scenes.txt.
+ *
+ * A snapshot is every setting that makes the sound (the voices, rhythms, cross, engine, LFOs and MIX levels), each
+ * voice's station by URL, and the pitch. It leaves out what belongs to the set-up or the performance rather than the
+ * sound: the tempo, Wi-Fi sync, the clock out and MIDI clock, Start/Stop Fade, Station Hop, Scan Among, the volume and
+ * the two Freeze switches. */
+#include "app.h"
+
+static int snap_keeps(int id)
+{
+    int f = id >= P_A_STATION && id <= P_B_STUT_CHANCE ? (id - P_A_STATION) % OSC_STRIDE + P_A_STATION : id;
+    if (f == P_A_STATION || f == P_A_FREEZE) return 0;
+    if (id == P_BPM || id == P_SYNC || id == P_FADE || id == P_HOP || id == P_VOLUME || id == P_SCAN_POOL) return 0;
+    if (id >= P_OUTPUT && id <= P_MIDI_OUT_DIV) return 0;
+    return 1;
+}
+
+void snap_take(Snap *s)
+{
+    memset(s, 0, sizeof *s);
+    s->used = 1;
+    for (int i = 0; i < P_COUNT; i++) s->p[i] = synth_get_param(syn, i);
+    for (int o = 0; o < 2; o++) {
+        int idx = hop_to[o] >= 0 ? hop_to[o] : station_param(o);
+        if (idx >= 0 && idx < stations.count) snprintf(s->url[o], sizeof s->url[o], "%s", stations.items[idx].url);
+    }
+    s->octave = ui.octave;
+}
+
+/* the stations a snapshot asks for: by hand (a hop, in time if Station Hop says so), or at once (undo) */
+static void snap_stations(const Snap *s, int now)
+{
+    for (int o = 0; o < 2; o++) {
+        if (!s->url[o][0]) continue;
+        int idx = stations_find_url(&stations, s->url[o]);
+        int cur = hop_to[o] >= 0 ? hop_to[o] : station_param(o);
+        if (idx < 0 || idx == cur) continue;
+        if (now) tune_now(o, idx);
+        else hop_request(o, idx);
+    }
+}
+
+static void snap_pitch(const Snap *s)
+{
+    if (s->octave != ui.octave && s->octave >= -3 && s->octave <= 3) { ui.octave = s->octave; set_pitch(); }
+}
+
+/* at once, as it was */
+void snap_apply(const Snap *s)
+{
+    audio_lock();
+    synth_schedule_cancel(syn);
+    audio_unlock();
+    for (int i = 0; i < P_COUNT; i++)
+        if (snap_keeps(i)) synth_set_param(syn, i, s->p[i]);
+    snap_stations(s, 1);
+    snap_pitch(s);
+    set_pitch();
+    ui.dirty_settings = 1;
+}
+
+/* ------------------------------------------------------------------ undo / redo */
+
+#define UNDO_N 16
+static Snap undo_st[UNDO_N], redo_st[UNDO_N];
+static char undo_what[UNDO_N][32], redo_what[UNDO_N][32];
+static int undo_n, redo_n;
+
+static void stack_push(Snap *st, char (*what)[32], int *n, const Snap *s, const char *w)
+{
+    if (*n == UNDO_N) { /* full: the oldest goes */
+        memmove(st, st + 1, sizeof *st * (UNDO_N - 1));
+        memmove(what, what + 1, sizeof *what * (UNDO_N - 1));
+        (*n)--;
+    }
+    st[*n] = *s;
+    snprintf(what[*n], 32, "%s", w);
+    (*n)++;
+}
+
+/* before something changes a lot at once (the dice, a clean slate, a scene): how it was, to go back to */
+void undo_push(const char *what)
+{
+    Snap s;
+    snap_take(&s);
+    stack_push(undo_st, undo_what, &undo_n, &s, what);
+    redo_n = 0;
+}
+
+int undo_count(void) { return undo_n; }
+int redo_count(void) { return redo_n; }
+
+void undo_do(void)
+{
+    if (!undo_n) { toast("nothing to undo"); return; }
+    Snap now;
+    snap_take(&now);
+    undo_n--;
+    stack_push(redo_st, redo_what, &redo_n, &now, undo_what[undo_n]);
+    snap_apply(&undo_st[undo_n]);
+    toast("undone: %s", undo_what[undo_n]);
+}
+
+void redo_do(void)
+{
+    if (!redo_n) { toast("nothing to redo"); return; }
+    Snap now;
+    snap_take(&now);
+    redo_n--;
+    stack_push(undo_st, undo_what, &undo_n, &now, redo_what[redo_n]);
+    snap_apply(&redo_st[redo_n]);
+    toast("redone: %s", redo_what[redo_n]);
+}
+
+/* ------------------------------------------------------------------ scenes */
+
+Snap scenes[SCENES];
+int scene_cur = -1;        /* the scene last recalled or saved */
+int scene_pending = -1;    /* a scene waiting for its bar line */
+SceneSettings scn = {2, 0, 1};
+SeqStep seq[SEQ_STEPS];
+int seq_on, seq_idx = -1;  /* the sequence playing, and the step it's on */
+static double seq_next_at; /* the 16th the next step begins */
+static double scene_at;    /* the 16th the pending scene begins */
+static char scenes_path[PATH_MAX + 16];
+
+static const int change_steps[SCENE_CHANGES] = {0, 4, 16, 32, 64};
+const char *const scene_change_names[SCENE_CHANGES] = {"AT ONCE", "NEXT BEAT", "NEXT BAR", "NEXT 2 BARS", "NEXT 4 BARS"};
+static const int glide_steps[SCENE_GLIDES] = {0, 4, 16, 32, 64};
+const char *const scene_glide_names[SCENE_GLIDES] = {"NONE", "1 BEAT", "1 BAR", "2 BARS", "4 BARS"};
+const int seq_bar_choices[SEQ_BARS] = {1, 2, 4, 8, 16};
+
+/* the next line of a change: a beat, bar or bars from now (a change already on its line waits for the next one) */
+static double next_line(int q)
+{
+    double pos = synth_position(syn);
+    return q > 0 ? (floor(pos / q) + 1) * q : pos;
+}
+
+/* a scene into the synth from the 16th `at`, gliding as SCENES says; its stations come in as Station Hop says */
+static void scene_send(int k, double at)
+{
+    Snap *s = &scenes[k];
+    float to[P_COUNT];
+    unsigned char mask[P_COUNT];
+    for (int i = 0; i < P_COUNT; i++) to[i] = s->p[i], mask[i] = (unsigned char)snap_keeps(i);
+    audio_lock();
+    synth_schedule(syn, at, to, mask, glide_steps[scn.glide]);
+    audio_unlock();
+    snap_stations(s, 0);
+    snap_pitch(s);
+    ui.dirty_settings = 1;
+}
+
+/* A on a scene: it comes in at the next CHANGE line (at once while stopped) */
+void scene_recall(int k)
+{
+    if (k < 0 || k >= SCENES || !scenes[k].used) { toast("scene %d is empty: X saves the sound into it", k + 1); return; }
+    undo_push("a scene");
+    int q = change_steps[scn.change];
+    if (!synth_running(syn) || q == 0) {
+        scene_send(k, synth_position(syn));
+        scene_cur = k, scene_pending = -1;
+        toast("scene %d: %s", k + 1, scenes[k].name);
+        return;
+    }
+    scene_at = next_line(q);
+    scene_send(k, scene_at);
+    scene_pending = k;
+    toast("scene %d on the %s", k + 1, scn.change == 1 ? "next beat" : "next bar line");
+}
+
+void scene_save(int k)
+{
+    if (k < 0 || k >= SCENES) return;
+    char name[sizeof scenes[k].name];
+    snprintf(name, sizeof name, "%s", scenes[k].name);
+    snap_take(&scenes[k]);
+    if (name[0]) snprintf(scenes[k].name, sizeof scenes[k].name, "%s", name);
+    else snprintf(scenes[k].name, sizeof scenes[k].name, "SCENE %d", k + 1);
+    scene_cur = k;
+    scenes_save();
+    toast("saved the sound as scene %d", k + 1);
+}
+
+void scene_clear(int k)
+{
+    if (k < 0 || k >= SCENES) return;
+    memset(&scenes[k], 0, sizeof scenes[k]);
+    if (scene_cur == k) scene_cur = -1;
+    if (scene_pending == k) scene_pending = -1;
+    scenes_save();
+    toast("scene %d cleared", k + 1);
+}
+
+/* ------------------------------------------------------------------ the sequence */
+
+/* the steps in use: up to the first empty one */
+int seq_length(void)
+{
+    int n = 0;
+    while (n < SEQ_STEPS && seq[n].scene >= 0) n++;
+    return n;
+}
+
+static int step_len(int i) { return 16 * seq_bar_choices[seq[i].bars]; }
+
+/* start the sequence on step `from`, its scene on the next bar line (at once while stopped) */
+void seq_start(int from)
+{
+    int n = seq_length();
+    if (!n) { toast("the sequence is empty: pick a scene for step 1"); return; }
+    if (from < 0 || from >= n) from = 0;
+    for (int i = 0; i < n; i++)
+        if (!scenes[seq[i].scene].used) { toast("step %d's scene %d is empty", i + 1, seq[i].scene + 1); return; }
+    undo_push("the sequence");
+    double at = synth_running(syn) ? next_line(16) : synth_position(syn);
+    seq_on = 1, seq_idx = from;
+    scene_send(seq[from].scene, at);
+    scene_cur = seq[from].scene, scene_pending = synth_running(syn) ? seq[from].scene : -1, scene_at = at;
+    seq_next_at = at + step_len(from);
+    toast("sequence from step %d", from + 1);
+}
+
+void seq_stop(void)
+{
+    if (!seq_on) return;
+    seq_on = 0, seq_idx = -1;
+    toast("sequence stopped (the sound stays as it is)");
+}
+
+/* once a frame: a pending scene arriving, and the sequence's next step sent a beat before its bar line, so the synth
+ * begins it on the line itself */
+void scenes_update(void)
+{
+    double pos = synth_position(syn);
+    static double last_pos;
+    int back = pos < last_pos - 0.5; /* the clock started again from the downbeat (or Wi-Fi sync moved it back) */
+    last_pos = pos;
+    if (scene_pending >= 0 && (!synth_scheduled(syn) || back)) {
+        scene_cur = scene_pending, scene_pending = -1;
+        if (!seq_on) toast("scene %d: %s", scene_cur + 1, scenes[scene_cur].name);
+    }
+    if (!seq_on) return;
+    int n = seq_length();
+    if (!n) { seq_stop(); return; }
+    if (back) { /* started again: the sequence too, from its first step on the downbeat */
+        seq_idx = 0;
+        scene_send(seq[0].scene, pos);
+        scene_cur = seq[0].scene;
+        seq_next_at = pos + step_len(0);
+        return;
+    }
+    if (pos < seq_next_at - 4) return;
+    int next = seq_idx + 1;
+    if (next >= n) {
+        if (!scn.loop) {
+            if (pos >= seq_next_at) { seq_on = 0, seq_idx = -1; toast("sequence done"); }
+            return;
+        }
+        next = 0;
+    }
+    if (!scenes[seq[next].scene].used) { seq_stop(); return; }
+    scene_send(seq[next].scene, seq_next_at);
+    scene_pending = seq[next].scene, scene_at = seq_next_at;
+    seq_idx = next;
+    seq_next_at += step_len(next);
+}
+
+/* where the sequence is, for the page: 0..1 through the step playing */
+float seq_progress(void)
+{
+    if (!seq_on || seq_idx < 0) return 0;
+    double len = step_len(seq_idx), t = 1.0 - (seq_next_at - synth_position(syn)) / len;
+    return t < 0 ? 0 : t > 1 ? 1 : (float)t;
+}
+
+/* ------------------------------------------------------------------ scenes.txt */
+
+void scenes_save(void)
+{
+    char tmp[PATH_MAX + 32];
+    snprintf(tmp, sizeof tmp, "%s.tmp", scenes_path);
+    FILE *f = fopen(tmp, "w");
+    if (!f) { toast("could not save scenes.txt"); return; }
+    fprintf(f, "# RadioScan's scenes and sequence (the SCENES page)\n");
+    fprintf(f, "change=%d\nglide=%d\nloop=%d\n", scn.change, scn.glide, scn.loop);
+    for (int i = 0; i < SEQ_STEPS; i++)
+        if (seq[i].scene >= 0) fprintf(f, "step=%d,%d,%d\n", i + 1, seq[i].scene + 1, seq_bar_choices[seq[i].bars]);
+    for (int k = 0; k < SCENES; k++) {
+        const Snap *s = &scenes[k];
+        if (!s->used) continue;
+        fprintf(f, "\n[scene %d]\nname=%s\noctave=%d\n", k + 1, s->name, s->octave);
+        for (int o = 0; o < 2; o++)
+            if (s->url[o][0]) fprintf(f, "%c_url=%s\n", 'a' + o, s->url[o]);
+        for (int i = 0; i < P_COUNT; i++)
+            if (snap_keeps(i)) fprintf(f, "%s=%g\n", param_info[i].key, s->p[i]);
+    }
+    fclose(f);
+    rename(tmp, scenes_path);
+}
+
+void scenes_load(const char *dir)
+{
+    snprintf(scenes_path, sizeof scenes_path, "%s/scenes.txt", dir);
+    for (int i = 0; i < SEQ_STEPS; i++) seq[i].scene = -1, seq[i].bars = 2;
+    FILE *f = fopen(scenes_path, "r");
+    if (!f) return;
+    char l[1024];
+    Snap *s = NULL;
+    while (fgets(l, sizeof l, f)) {
+        l[strcspn(l, "\r\n")] = 0;
+        int k;
+        if (sscanf(l, "[scene %d]", &k) == 1) {
+            s = k >= 1 && k <= SCENES ? &scenes[k - 1] : NULL;
+            if (s) { /* what isn't in the file is the default */
+                memset(s, 0, sizeof *s);
+                s->used = 1;
+                for (int i = 0; i < P_COUNT; i++) s->p[i] = param_info[i].def;
+            }
+            continue;
+        }
+        char *eq = strchr(l, '=');
+        if (!eq || l[0] == '#') continue;
+        *eq = 0;
+        const char *v = eq + 1;
+        if (!s) {
+            if (!strcmp(l, "change")) scn.change = atoi(v);
+            else if (!strcmp(l, "glide")) scn.glide = atoi(v);
+            else if (!strcmp(l, "loop")) scn.loop = atoi(v) != 0;
+            else if (!strcmp(l, "step")) {
+                int i, sc, bars;
+                if (sscanf(v, "%d,%d,%d", &i, &sc, &bars) == 3 && i >= 1 && i <= SEQ_STEPS && sc >= 1 && sc <= SCENES) {
+                    seq[i - 1].scene = sc - 1;
+                    for (int b = 0; b < SEQ_BARS; b++)
+                        if (seq_bar_choices[b] == bars) seq[i - 1].bars = b;
+                }
+            }
+            continue;
+        }
+        if (!strcmp(l, "name")) snprintf(s->name, sizeof s->name, "%s", v);
+        else if (!strcmp(l, "octave")) s->octave = atoi(v);
+        else if ((l[0] == 'a' || l[0] == 'b') && !strcmp(l + 1, "_url")) snprintf(s->url[l[0] - 'a'], sizeof s->url[0], "%s", v);
+        else
+            for (int i = 0; i < P_COUNT; i++)
+                if (!strcmp(param_info[i].key, l)) s->p[i] = (float)atof(v);
+    }
+    fclose(f);
+    if (scn.change < 0 || scn.change >= SCENE_CHANGES) scn.change = 2;
+    if (scn.glide < 0 || scn.glide >= SCENE_GLIDES) scn.glide = 0;
+    /* the steps after a gap are dropped: the sequence is the steps up to the first empty one */
+    int n = seq_length();
+    for (int i = n; i < SEQ_STEPS; i++) seq[i].scene = -1;
+}

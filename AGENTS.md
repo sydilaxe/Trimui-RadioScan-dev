@@ -31,8 +31,12 @@ cross files, grouped by file): `src/main_trimui.c` (the platform layer: the scre
 `src/ui.c` (the `ui` state, the overlays and what every button does), `src/page_play.c` (PLAY and RAW),
 `src/page_edit.c` (the EDIT pages and the audio pop-up), `src/gfx.c` (drawing), `src/audio.c` (the live input,
 `make_sound`, the callbacks and the sound devices), `src/settings.c` (settings.cfg, the stations, the scan),
-`src/logic.c` (tempo, Wi-Fi sync, radio scan, the sticks and lights), `src/midimap.c` (the CC map and learn) and
-`src/main_test.c` (`--render` and the test modes). A function or variable stays `static` unless another file uses it.
+`src/logic.c` (tempo, Wi-Fi sync, radio scan, the sticks and lights), `src/midimap.c` (the CC map and learn),
+`src/scenes.c` (snapshots, undo / redo, the eight scenes and their sequence, `scenes.txt`), `src/page_scenes.c` (the
+SCENES page), `src/page_popup.c` (PLAY's settings pop-up, START + A), `src/help.c` (the controls overlay, MENU + Y,
+and the question before quitting), `src/rec.c` (recording to WAV: the callback only copies into a lock-free ring,
+a writer thread writes the files) and `src/main_test.c` (`--render` and the test modes; `--featuretest` covers undo,
+scenes on the bar, the sequence, freeze, hops, favourites, recording, the pop-ups, help and quit). A function or variable stays `static` unless another file uses it.
 The 640x480
 pages are drawn into a software surface as on the Miyoo and scaled to the screen with an SDL2 renderer; the TrimUI's
 buttons come in as MustardOS's "muOS-Keys" joystick (any other controller is ignored), with the Brick or
