@@ -582,6 +582,24 @@ on its Brick Pro one (the numbers MustardOS calls L3 and R3, so on the Brick Pro
 on the Brick Pro also 0 and 1, its lit function buttons; if they turn out different, the log names the button
 pressed and `RS_JOYMAP=F1=..,F2=..` moves them.
 
+### Layout
+
+| Path | Contents |
+| --- | --- |
+| `src/main_trimui.c` | The platform layer: the screen (scaled from 640x480), SDL's input (MustardOS's controller, the Brick Pro's sticks), setup and `main` |
+| `src/ui.c` | The pages' state, the on-screen keyboard, the scan lists, the update prompt, and what every button does |
+| `src/page_play.c`, `src/page_edit.c` | Drawing PLAY and RAW; the EDIT pages, MIX, AUDIO and the audio pop-up |
+| `src/gfx.c`, `src/font.h` | Drawing into the page, and the font |
+| `src/audio.c` | The live input stage, the voices' reads, the callbacks (brickio's and SDL's) and the sound devices |
+| `src/settings.c` | `settings.cfg`, the stations and the directory scan |
+| `src/logic.c` | Tempo, Wi-Fi sync, radio scan, the Brick Pro's sticks and lights, run once a frame |
+| `src/midimap.c`, `src/midi.c` | The CC map and MIDI learn; USB MIDI on brickio |
+| `src/app.h` | What the files above share |
+| `src/dsp.c`, `src/stream.c`, `src/stations.c`, `src/net.c`, `src/update.c` | The synth, the streams, the station list, HTTP(S) and the updater, shared with the Miyoo version |
+| `src/route.c`, `src/ringleds.c` | The multichannel routing; the Brick Pro's lights |
+| `src/main_test.c` | `--render` and the test modes CI runs |
+| `lib/brickio/` | The TrimUI apps' shared USB audio, MIDI, clock, link and log (a copy; see above) |
+
 ### Releasing
 
 Any of these builds, tests and publishes a GitHub Release with

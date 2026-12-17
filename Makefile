@@ -23,7 +23,7 @@ BIO_SRC  := $(BIO)/aclock.c $(BIO)/perflog.c $(BIO)/link.c $(BIO)/linkpos.c $(BI
             $(BIO)/midi.c $(BIO)/sync.c $(BIO)/usbaudio.c $(BIO)/duplex.c $(BIO)/aring.c $(BIO)/blinkauto.c \
             $(BIO)/blinkio.c $(BIO)/blink.c $(BIO)/tune.c $(BIO)/kdrv.c $(BIO)/uapanel.c $(BIO)/padnav.c
 BIO_AUDIO := $(BIO)/usbaudio.c $(BIO)/duplex.c $(BIO)/aring.c $(BIO)/tune.c $(BIO)/kdrv.c
-APP_SRC  := src/main.c src/midi.c src/ringleds.c src/dsp.c src/route.c src/stream.c src/net.c src/stations.c src/update.c
+APP_SRC  := src/main_trimui.c src/main_test.c src/ui.c src/page_play.c src/page_edit.c src/gfx.c src/audio.c src/settings.c src/logic.c src/midimap.c src/midi.c src/ringleds.c src/dsp.c src/route.c src/stream.c src/net.c src/stations.c src/update.c
 SRC      := $(APP_SRC) $(BIO_SRC)
 HDR      := $(wildcard src/*.h) $(wildcard $(BIO)/*.h)
 BIO_VER  := $(shell cat $(BIO)/BRICKIO_VERSION)
@@ -60,9 +60,9 @@ build/trimui/mbedtls/%.o: $(MBED_DIR)/library/%.c | build/trimui/mbedtls
 	$(DEV_CC) $(MBED_CFLAGS) -c -o $@ $<
 
 # a stand-in for the device's libSDL2-2.0.so.0, to link against (the device has the real one)
-build/sdl2/libSDL2-2.0.so.0: tools/mksdlstub.py src/main.c $(BIO_AUDIO)
+build/sdl2/libSDL2-2.0.so.0: tools/mksdlstub.py $(APP_SRC) $(BIO_AUDIO)
 	@mkdir -p build/sdl2
-	python3 tools/mksdlstub.py build/sdl2/sdl2_stub.c src/main.c $(BIO_AUDIO)
+	python3 tools/mksdlstub.py build/sdl2/sdl2_stub.c $(APP_SRC) $(BIO_AUDIO)
 	$(ZIG) cc -target $(ZTARGET) -shared -Wl,-soname,libSDL2-2.0.so.0 -o $@ build/sdl2/sdl2_stub.c
 
 # --- a desktop build, for trying it and for the tests

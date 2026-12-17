@@ -26,7 +26,14 @@ copy with its `tools/brickio-sync.sh <ref> lib/brickio`, so Columbia Street, Jaf
 the same. The app's own MIDI (`src/midi.c`: notes, bend, CCs, the AUDIO page's clock settings) is named apart
 from brickio's (`midi_io_start`, `midi_set_host`).
 
-The platform layer lives in `src/main.c` (the screen, input and sound device sections and `main`): the 640x480
+The app's own code is split as Columbia Street's is, sharing `src/app.h` (the types, the state and the functions that
+cross files, grouped by file): `src/main_trimui.c` (the platform layer: the screen, SDL's input, setup and `main`),
+`src/ui.c` (the `ui` state, the overlays and what every button does), `src/page_play.c` (PLAY and RAW),
+`src/page_edit.c` (the EDIT pages and the audio pop-up), `src/gfx.c` (drawing), `src/audio.c` (the live input,
+`make_sound`, the callbacks and the sound devices), `src/settings.c` (settings.cfg, the stations, the scan),
+`src/logic.c` (tempo, Wi-Fi sync, radio scan, the sticks and lights), `src/midimap.c` (the CC map and learn) and
+`src/main_test.c` (`--render` and the test modes). A function or variable stays `static` unless another file uses it.
+The 640x480
 pages are drawn into a software surface as on the Miyoo and scaled to the screen with an SDL2 renderer; the TrimUI's
 buttons come in as MustardOS's "muOS-Keys" joystick (any other controller is ignored), with the Brick or
 Brick Pro numbering told apart by the controller's product id, else MustardOS's board name (`RS_JOYMAP` remaps
@@ -50,7 +57,7 @@ the Miyoo version: keep it the same so changes can be carried across in either d
 one place: it fetches the release file `RadioScan-mustardos.muxapp`.
 
 `src/midi.c` is USB MIDI on brickio: notes, bend and CCs queued for the main thread (the CC map and MIDI learn,
-`midimap.txt`, are in `main.c`), and the AUDIO page's clock settings applied to brickio's `mclock`, which follows
+`midimap.txt`, are in `midimap.c`), and the AUDIO page's clock settings applied to brickio's `mclock`, which follows
 and sends the clock through the main program's clock (`MidiClock`, the same calls Wi-Fi sync makes). The clock link
 between Bricks is brickio's `link.c` (started as "RS"), so the apps link to each other. `radioscan --miditest`
 checks the notes, bend, learn, the clock and the link; `radioscan --inputtest` the live input's stage and feed.
@@ -60,7 +67,7 @@ checks the notes, bend, learn, the clock and the link; `radioscan --inputtest` t
 Pro's lights. The audio callback only calls
 `perf_audio_begin` / `perf_audio_end`; the event log is written out with each STAT line.
 
-When you change a control or a screen, update the README's Controls section and the footer hints in `src/main.c`.
+When you change a control or a screen, update the README's Controls section and the footer hints in `src/page_play.c` and `src/page_edit.c`.
 When you change the input code, keep `radioscan --joytest` passing (it covers MustardOS's numbering too). When you change the updater or the package
 layout, run the self-update test from the workflow (it serves the .muxapp with `tools/fake_github.py`).
 

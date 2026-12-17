@@ -1,0 +1,237 @@
+/* settings.c: settings.cfg, stations.txt, tuning the voices and the directory scan's thread. */
+#include "app.h"
+
+/* ================================================================== settings & stations */
+
+/* Settings from an older version only keep their stations: the sound defaults changed. */
+#define SETTINGS_VERSION 3
+int settings_were_reset;
+int live_stations; /* the live feeds have been put in the station list once (a player may take them out) */
+
+/* The settings text is built on the main thread and written by a short-lived background thread, so a slow SD card
+ * never holds up the screen, the buttons or (through them) the audio. */
+static char save_buf[64 * 1024];
+static volatile int save_busy;
+
+static void *save_thread(void *arg)
+{
+    (void)arg;
+    char tmp[PATH_MAX + 32];
+    snprintf(tmp, sizeof tmp, "%s.tmp", settings_path);
+    FILE *f = fopen(tmp, "w");
+    if (f) {
+        fputs(save_buf, f);
+        fclose(f);
+        rename(tmp, settings_path);
+    }
+    save_busy = 0;
+    return NULL;
+}
+
+/* background: write from a short-lived thread; otherwise write now (on quit) */
+void write_settings(int background)
+{
+    if (save_busy) return; /* the previous save is still writing: try again later */
+    int n = 0, cap = (int)sizeof save_buf;
+    n += snprintf(save_buf + n, cap - n, "version=%d\n", SETTINGS_VERSION);
+    for (int i = 0; i < P_COUNT && n < cap; i++) n += snprintf(save_buf + n, cap - n, "%s=%g\n", param_info[i].key, synth_get_param(syn, i));
+    for (int o = 0; o < 2 && n < cap; o++) {
+        int idx = (int)synth_get_param(syn, P_A_STATION + o * OSC_STRIDE);
+        if (idx >= 0 && idx < stations.count) n += snprintf(save_buf + n, cap - n, "%c_url=%s\n", 'a' + o, stations.items[idx].url);
+    }
+    if (n < cap) n += snprintf(save_buf + n, cap - n, "octave=%d\n", ui.octave);
+    if (n < cap) n += snprintf(save_buf + n, cap - n, "raw=%d\nraw_xf=%g\nraw_fade=%d\n", raw_on, raw_xf, ui.raw_fade);
+    if (n < cap) n += snprintf(save_buf + n, cap - n, "in_gain=%d\nin_mode=%d\nin_hum=%d\nin_lowcut=%d\nin_gate=%d\nlive_stations=%d\n",
+                               in_set.gain_db, in_set.mode, in_set.hum, in_set.lowcut, in_set.gate, live_stations);
+    char ia[8], ib[8];
+    if (n < cap) n += snprintf(save_buf + n, cap - n, "multichannel=%d\nin_a=%s\nin_b=%s\n", mc_on,
+                               rt_input_name(in_choice[0], ia, sizeof ia), rt_input_name(in_choice[1], ib, sizeof ib));
+    /* where you were: PLAY or EDIT, the page (by name), the ring, and each page's row and column */
+    if (n < cap) n += snprintf(save_buf + n, cap - n, "screen=%s\ntab=%s\ncell=%d\n", ui.screen == SCR_EDIT ? "edit" : "play",
+                               tab_names[ui.tab], ui.cell);
+    for (int t = 0; t < TAB_COUNT && n < cap; t++)
+        n += snprintf(save_buf + n, cap - n, "pos_%s=%d,%d\n", tab_names[t], t == TAB_RADIO ? ui.radio_sel : ui.sel[t], ui.col[t]);
+    ui.dirty_settings = 0;
+    save_busy = 1;
+    pthread_t t;
+    if (background && pthread_create(&t, NULL, save_thread, NULL) == 0) pthread_detach(t);
+    else save_thread(NULL);
+}
+
+void save_settings(void) /* now, on this thread (on quit): after any save still writing */
+{
+    while (save_busy) SDL_Delay(5);
+    write_settings(0);
+}
+
+
+int load_settings(void)
+{
+    FILE *f = fopen(settings_path, "r");
+    if (!f) return -1;
+    char line_[1024];
+    int version = 0;
+    while (fgets(line_, sizeof line_, f))
+        if (!strncmp(line_, "version=", 8)) version = atoi(line_ + 8);
+    rewind(f);
+    settings_were_reset = version < SETTINGS_VERSION;
+    while (fgets(line_, sizeof line_, f)) {
+        char *eq = strchr(line_, '=');
+        if (!eq) continue;
+        *eq = 0;
+        char *v = eq + 1;
+        v[strcspn(v, "\r\n")] = 0;
+        if (!strcmp(line_, "octave")) { ui.octave = atoi(v); continue; }
+        if (!strcmp(line_, "raw")) { raw_on = atoi(v) != 0; continue; }
+        if (!strcmp(line_, "raw_xf")) { float x = (float)atof(v); raw_xf = x < 0 ? 0 : x > 1 ? 1 : x; continue; }
+        if (!strcmp(line_, "raw_fade")) { ui.raw_fade = atoi(v); continue; }
+        if (!strcmp(line_, "in_gain")) { in_set.gain_db = atoi(v); continue; }
+        if (!strcmp(line_, "in_mode")) { in_set.mode = atoi(v); continue; }
+        if (!strcmp(line_, "in_hum")) { in_set.hum = atoi(v); continue; }
+        if (!strcmp(line_, "in_lowcut")) { in_set.lowcut = atoi(v); continue; }
+        if (!strcmp(line_, "in_gate")) { in_set.gate = atoi(v); continue; }
+        if (!strcmp(line_, "live_stations")) { live_stations = atoi(v); continue; }
+        if (!strcmp(line_, "multichannel")) { mc_on = atoi(v) != 0; continue; }
+        if (!strcmp(line_, "screen")) { if (!strcmp(v, "edit")) ui.screen = SCR_EDIT; continue; }
+        if (!strcmp(line_, "cell")) { int c = atoi(v); if (c >= 0 && c < SEQ_COUNT) ui.cell = c; continue; }
+        if (!strcmp(line_, "tab")) {
+            for (int t = 0; t < TAB_COUNT; t++) if (!strcmp(v, tab_names[t])) ui.tab = t;
+            continue;
+        }
+        if (!strncmp(line_, "pos_", 4)) { /* a row and a column; the pages keep them in range when drawn */
+            int r = 0, c = 0;
+            if (sscanf(v, "%d,%d", &r, &c) < 1 || r < 0) continue;
+            for (int t = 0; t < TAB_COUNT; t++)
+                if (!strcmp(line_ + 4, tab_names[t])) {
+                    if (t == TAB_RADIO) ui.radio_sel = r;
+                    else ui.sel[t] = r, ui.col[t] = c == 1;
+                }
+            continue;
+        }
+        if (!strcmp(line_, "in_a") || !strcmp(line_, "in_b")) {
+            int c = rt_input_parse(v);
+            in_choice[line_[3] == 'b'] = c < 0 ? 0 : c;
+            continue;
+        }
+        if ((line_[0] == 'a' || line_[0] == 'b') && !strcmp(line_ + 1, "_url")) {
+            int idx = stations_find_url(&stations, v); /* URL wins over a stale index */
+            synth_set_param(syn, P_A_STATION + (line_[0] - 'a') * OSC_STRIDE, (float)idx);
+            continue;
+        }
+        if (settings_were_reset) continue;
+        for (int i = 0; i < P_COUNT; i++)
+            if (!strcmp(param_info[i].key, line_)) synth_set_param(syn, i, (float)atof(v));
+    }
+    fclose(f);
+    if (ui.octave < -3 || ui.octave > 3) ui.octave = 0;
+    if (ui.raw_fade < 0 || ui.raw_fade >= RAW_FADES) ui.raw_fade = 3;
+    in_set.gain_db = in_set.gain_db < -24 ? -24 : in_set.gain_db > 24 ? 24 : in_set.gain_db;
+    if (in_set.mode < 0 || in_set.mode >= IN_MODES) in_set.mode = IN_STEREO;
+    if (in_set.hum < 0 || in_set.hum > 2) in_set.hum = 0;
+    if (in_set.lowcut < 0 || in_set.lowcut >= IN_LOWCUTS) in_set.lowcut = 1;
+    if (in_set.gate < 0 || in_set.gate >= IN_GATES) in_set.gate = 0;
+    return 0;
+}
+
+void save_stations(void)
+{
+    if (stations_save(&stations, stations_path)) toast("Could not save stations.txt");
+}
+
+int station_param(int o) { return (int)synth_get_param(syn, P_A_STATION + o * OSC_STRIDE); }
+
+/* stop a radio-scan switch in progress (a station chosen by hand wins) */
+void scan_cancel(int o)
+{
+    if (!xf_state[o]) return;
+    audio_lock();
+    xf_state[o] = 0;
+    audio_unlock();
+    stream_stop(st_next[o]);
+}
+
+void tune_now(int o, int idx)
+{
+    scan_cancel(o);
+    synth_set_param(syn, P_A_STATION + o * OSC_STRIDE, (float)idx);
+    ui.pending_station[o] = -2;
+    ui.tuned[o] = idx;
+    if (idx >= 0 && idx < stations.count) stream_play(st[o], stations.items[idx].url);
+    else stream_stop(st[o]);
+    ui.dirty_settings = 1;
+}
+
+void tune_later(int o, int idx)
+{
+    synth_set_param(syn, P_A_STATION + o * OSC_STRIDE, (float)idx);
+    ui.pending_station[o] = idx;
+    ui.pending_at[o] = SDL_GetTicks() + 700; /* debounce while scrolling */
+}
+
+/* another station for a voice: random, or the next one in the list */
+int pool_next(int o, int random)
+{
+    int n = stations.count, cur = station_param(o);
+    if (n == 0) return -1;
+    if (random && n > 1) {
+        int i;
+        do { i = rand() % n; } while (i == cur);
+        return i;
+    }
+    return (cur + 1) % n;
+}
+
+int first_of_kind(int cat, int fallback)
+{
+    for (int i = 0; i < stations.count; i++)
+        if (stations.items[i].cat == cat) return i;
+    return fallback < stations.count ? fallback : -1;
+}
+
+void delete_station(int idx)
+{
+    scan_cancel(0);
+    scan_cancel(1);
+    stations_remove(&stations, idx);
+    for (int o = 0; o < 2; o++) {
+        int cur = station_param(o);
+        if (cur == idx) tune_now(o, -1);
+        else if (cur > idx) { synth_set_param(syn, P_A_STATION + o * OSC_STRIDE, (float)(cur - 1)); ui.tuned[o] = cur - 1; }
+        if (ui.tuned[o] != station_param(o)) tune_now(o, station_param(o)); /* was scanning elsewhere: home */
+    }
+    save_stations();
+    ui.dirty_settings = 1;
+}
+
+/* ================================================================== directory scan thread */
+
+static int scan_kind;
+static char scan_query[256];
+StationList scan_tmp;
+char scan_err[200];
+volatile int scan_done, scan_rc;
+
+static void *scan_thread(void *arg)
+{
+    (void)arg;
+    scan_rc = directory_search(scan_kind, scan_query, &scan_tmp, scan_err, sizeof scan_err);
+    scan_done = 1;
+    return NULL;
+}
+
+void start_scan(int kind, const char *query, int cat)
+{
+    if (ui.scan_busy) return;
+    scan_kind = kind;
+    ui.scan_cat = cat;
+    snprintf(scan_query, sizeof scan_query, "%s", query ? query : "");
+    if (kind == 2) snprintf(ui.scan_title, sizeof ui.scan_title, "random stations");
+    else snprintf(ui.scan_title, sizeof ui.scan_title, "%s: %s", kind == 0 ? "genre" : "search", scan_query);
+    scan_done = 0;
+    ui.scan_busy = 1;
+    ui.scan_results.count = 0;
+    pthread_t t;
+    if (pthread_create(&t, NULL, scan_thread, NULL) == 0) pthread_detach(t);
+    else ui.scan_busy = 0;
+}
+

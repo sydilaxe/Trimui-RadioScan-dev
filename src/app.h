@@ -1,0 +1,416 @@
+/* app.h: what RadioScan's source files share: the types, the state and the functions that cross files, grouped by
+ * the file that has them. */
+#ifndef RS_APP_H
+#define RS_APP_H
+
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE
+#endif
+#include <SDL2/SDL.h>
+
+#include <limits.h>
+#include <math.h>
+#include <pthread.h>
+#include <sched.h>
+#include <sys/mman.h>
+#include <sys/stat.h>
+#include <sys/wait.h>
+#include <signal.h>
+#include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <strings.h>
+#include <ctype.h>
+#include <time.h>
+#include <unistd.h>
+
+#include "aclock.h"
+#include "blinkauto.h"
+#include "dsp.h"
+#include "route.h"
+#include "font.h"
+#include "net.h"
+#include "perflog.h"
+#include "ringleds.h"
+#include "stations.h"
+#include "stream.h"
+#include "sync.h"
+#include "midi.h"
+#include "link.h"
+#include "update.h"
+#include "usbaudio.h"
+#include "kdrv.h"
+#include "uapanel.h"
+#include "padnav.h"
+
+#ifndef M_PI
+#define M_PI 3.14159265358979323846
+#endif
+
+#define SCREEN_W 640
+#define SCREEN_H 480
+
+
+/* ------------------------------------------------------------------ shared types */
+
+/* The TrimUI's buttons come in as a joystick (see the input section near main); a keyboard works too, for trying it
+ * on a computer, with the Miyoo's key layout. */
+enum { B_UP, B_DOWN, B_LEFT, B_RIGHT, B_A, B_B, B_X, B_Y, B_L1, B_R1, B_L2, B_R2, B_SELECT, B_START, B_MENU, B_F1, B_F2, B_COUNT,
+       B_NONE = -1 };
+
+#define RAW_FADES ((int)(sizeof raw_fade_s / sizeof raw_fade_s[0]))
+
+enum { SCR_PLAY, SCR_EDIT, SCR_RAW };
+
+enum { OV_NONE, OV_KEYBOARD, OV_SCANMENU, OV_SCANRESULTS, OV_UPDATE };
+
+enum { KB_ADD_URL, KB_ADD_NAME, KB_SEARCH };
+
+enum { TAB_RADIO, TAB_VOICES, TAB_RHYTHM, TAB_CROSS, TAB_ENGINE, TAB_MOD, TAB_MIX, TAB_AUDIO, TAB_COUNT };
+
+#define ROW_HEADER (-3)
+
+#define CELL_EMPTY (-4) /* a gap in one column of a settings page */
+
+typedef struct {
+    int screen, overlay;
+    int tab;
+    int sel[TAB_COUNT], scroll[TAB_COUNT], col[TAB_COUNT]; /* col: the settings pages' column (0 left, 1 right) */
+    int radio_sel, radio_scroll;
+    int confirm_delete;
+    int octave;
+    int held[B_COUNT];
+    Uint32 held_since[B_COUNT], last_repeat[B_COUNT];
+    PadNav nav;               /* brickio's shared controls: the repeats, L2 fine, and the lone taps of L2 (grab) and START
+                               * (start / stop): a button pressed while either is held makes it a modifier, not a tap */
+    int cell;                 /* PLAY: selected rhythm, SEQ_A, SEQ_B or SEQ_X (the cross rhythm in the middle) */
+    char toast[128];
+    Uint32 toast_until;
+    Uint32 grab_flash, menu_armed;
+    int grab_osc;             /* voice of the last grab: 0, 1 or -1 for both */
+    Uint32 taps[8];
+    int ntaps;
+    int pending_station[2];
+    Uint32 pending_at[2];
+    int tuned[2];
+    int kb_purpose, kb_row, kb_col, kb_shift;
+    char kb_text[512], kb_url[512];
+    int kb_cat;
+    int scan_sel, scan_scroll, scan_menu_sel, scan_menu_scroll, scan_cat;
+    StationList scan_results;
+    volatile int scan_busy;
+    char scan_title[96];
+    int dirty_settings;
+    int repeating;
+    int running;
+    int raw_fade;             /* RAW: index into raw_fade_s, how long L1 / R1 / A take to fade across */
+    float raw_to;             /* RAW: where a fade is heading (0 A .. 1 B), or -1 when the fader is still */
+    int update_asked, update_tries; /* the update prompt has been shown this session; checks made */
+    Uint32 update_next_check, relaunch_at;
+} UiState;
+
+/* ------------------------------------------------------------------ the live input
+ * What comes in on the USB interface's input, made ready for the voices that tune to INPUT (input://, a station
+ * like any other): its channels (both, the left or the right one to both sides, or the two summed), its gain, and
+ * three things against what a Brick's charge port can bring with it: the ground loop's mains hum (notches at 50 or
+ * 60 Hz and its next three harmonics), rumble and DC (a low cut) and what hum is left between phrases (a gate). Set
+ * on the AUDIO page, kept in settings.cfg; the main thread changes the filters under audio_lock. */
+enum { IN_STEREO, IN_LEFT, IN_RIGHT, IN_MONO, IN_MODES };
+
+#define IN_LOWCUTS ((int)(sizeof in_lowcut_hz / sizeof in_lowcut_hz[0]))
+
+#define IN_GATES ((int)(sizeof in_gate_db / sizeof in_gate_db[0]))
+
+typedef struct {
+    int gain_db, mode, hum, lowcut, gate; /* the settings (main thread) */
+} InSet;
+
+/* in double: a narrow notch this close to DC needs it to be deep (float leaves -30 dB of 50 Hz) */
+typedef struct { double b0, b1, b2, a1, a2, z1[2], z2[2]; } Biquad;
+
+#define HUM_NOTCHES 4
+
+typedef struct {               /* the audio thread's side: one stage for each voice (MULTICHANNEL, two inputs) */
+    float gain, gate_th;      /* linear; gate_th 0: no gate */
+    int mode, nq;             /* nq: filters in use */
+    Biquad q[HUM_NOTCHES + 1];
+    float env, gate_g;        /* the gate's follower and gain */
+    int hold;                 /* frames the gate stays open after the input falls */
+} LiveStage;
+
+/* brickio's every-channel path: the interface's input and output as they are, and the routing for this callback */
+typedef struct {
+    const float *in;  /* in_ch interleaved, or NULL: no input */
+    int in_ch;
+    float *out;       /* out_ch interleaved, zeroed */
+    int out_ch;
+    Route r;
+    unsigned lanes;   /* the lanes with a channel on this interface (route.h's rt_lanes_live) */
+} McIo;
+
+#define RGB(r, g, b) ((Uint32)(((r) << 16) | ((g) << 8) | (b)))
+
+/* The settings pages (VOICES, RHYTHM, ENGINE, MOD) in two columns. On VOICES, RHYTHM and MOD voice A is on the left
+ * and voice B on the right, the same setting on the same row, so Left / Right flips between the voices; ENGINE has the
+ * cross effects on the left and the five stages' settings on the right. Each column is a list of cells: a setting
+ * (id >= 0), a heading (ROW_HEADER, with its name) or a gap (CELL_EMPTY). Clock out and MIDI clock are on AUDIO. */
+#define GRID_ROWS 48
+
+typedef struct {
+    int n;                       /* rows: the longer column */
+    int len[2];
+    int id[GRID_ROWS][2];
+    const char *hdr[GRID_ROWS][2];
+} Grid;
+
+/* one control on the MIX page: a fader, or a knob under its strip's fader (a voice's drive, the limiter's release,
+ * the output ceiling) */
+typedef struct { int id, meter, group, strip, knob, stage; const char *name; } MixStrip; /* stage: of the five, or -1 */
+
+enum { MG_A, MG_B, MG_FX, MG_MASTER, MG_COUNT };
+
+#define MIX_N ((int)(sizeof mix_strips / sizeof mix_strips[0]))
+
+/* ------------------------------------------------------------------ AUDIO page: the devices and the live input
+ * As TrimFX's SETUP: the output and input (AUTO, USB first, or a device), the channel pair of a multichannel
+ * interface each way, the buffer and a measured round trip (brickio's); the live input's stage (gain, channels, hum
+ * filter, low cut, gate) with its meter; the MIDI map and the log. A line of what the hardware runs under them. */
+enum { AR_H_DEV, AR_OUT, AR_IN, AR_OUTPAIR, AR_INPAIR, AR_MC, AR_BUFFER, AR_LATENCY, AR_H_LIVE, AR_IN_A, AR_IN_B,
+       AR_GAIN, AR_INMODE, AR_HUM, AR_LOWCUT, AR_GATE, AR_H_CLOCK, AR_OUTPUT, AR_CLK_SIDE, AR_CLK_PPQN, AR_CLK_PULSE,
+       AR_MIDI, AR_MIDI_START, AR_MIDI_START_OUT, AR_MIDI_IN_DIV, AR_MIDI_OUT_DIV, AR_H_MORE, AR_MIDIMAP, AR_LOG, AR_COUNT };
+
+/* ================================================================== input
+ * The buttons, as SDL sees them: MustardOS's "muOS-Keys" controller, numbered as in MustardOS's own controller maps
+ * (device/tui-brick*), which differ between the Brick and the Brick Pro. The d-pad is hat 0, L2 and R2 are buttons,
+ * the Brick Pro's sticks are axes 0, 1 and 2, 3. One build serves both devices, so which one it is comes from the
+ * controller (product 2: Brick, 3: Brick Pro), else from the board MustardOS names. Any other controller (the
+ * TrimUI's own one underneath it) is not read, so a press can't arrive twice.
+ * The Brick Pro's left stick sweeps the stations (see radio_scan), its right stick plays morph and the filter (see
+ * rstick_apply), and its clicks are the buttons after MENU, read as F1 and F2. RS_JOYMAP=A=1,B=0,... sets another firmware's button numbers
+ * (for every controller); a button that isn't mapped is noted in log.txt when pressed. As in Columbia Street, HI5
+ * and Jaffedrone. */
+enum { PAD_MUOS_BRICK, PAD_MUOS_BRICKPRO, PAD_KINDS };
+
+/* ------------------------------------------------------------------ src/main_trimui.c: the platform layer: the screen, SDL's input, setup and main */
+
+extern SDL_Window *win;
+extern int joy_map[PAD_KINDS][32];
+
+void joy_map_init(void);
+void button(int b, int down, Uint32 now);
+void on_event(const SDL_Event *e, Uint32 now);
+void init_common(void);
+
+/* ------------------------------------------------------------------ src/ui.c: the state of the pages, the overlays (keyboard, scan, update) and the buttons */
+
+extern Synth *syn;
+extern Stream *st[2];
+extern Stream *st_next[2];
+extern volatile int xf_state[2];
+extern volatile float xf_pos[2], xf_step[2];
+extern volatile int raw_on;
+extern Uint32 leds_pressed[2];
+extern volatile float raw_xf;
+extern volatile float raw_hand;
+extern volatile float raw_peak[2];
+extern const float raw_fade_s[7];
+extern int audio_rate;
+extern StationList stations;
+extern char app_dir[PATH_MAX], stations_path[PATH_MAX + 16], settings_path[PATH_MAX + 16];
+extern const char *const tab_names[TAB_COUNT];
+extern UiState ui;
+extern short midi_map[128];
+extern char midimap_path[PATH_MAX + 16];
+extern int update_auto;
+extern const char *const button_names[B_COUNT];
+
+static inline float toward(float x, float h, float lo, float hi) { return x + h * (h > 0 ? hi - x : x - lo); }
+void open_keyboard(int purpose, const char *initial);
+void draw_keyboard(void);
+Uint32 cat_col(int cat);
+void draw_scan_menu(void);
+void draw_scan_results(void);
+void update_watch(Uint32 now);
+void draw_update(void);
+void set_pitch(void);
+void adjust_param(int id, int dir);
+void raw_update(Uint32 now);
+void cell_button(int b);
+void dice_section(void);
+void edit_nav(int b);
+void play_edit_jump(void);
+void on_press(int b);
+void on_release(int b, int tap);
+void held_keys_update(Uint32 now);
+
+/* ------------------------------------------------------------------ src/page_play.c: the PLAY and RAW screens */
+
+Uint32 osc_col(int o);
+int voice_muted(int o);
+Uint32 state_col(int o);
+void draw_toast(void);
+void draw_beat(int x, int y);
+void update_blooms(void);
+void draw_bloom(int cx, int cy, float rin, float rout, float rmax, int tap, Uint32 col, float fold);
+const char *seq_name(int q);
+void draw_stages(int x0, int y, int spacing, float rmin, float rmax, int highlight, int labels);
+void draw_play(void);
+void draw_raw(void);
+
+/* ------------------------------------------------------------------ src/page_edit.c: the EDIT pages (MIX, AUDIO, the audio pop-up) */
+
+extern const char *const mix_group_names[MG_COUNT];
+extern const MixStrip mix_strips[13];
+
+void build_grid(int tab, Grid *g);
+void grid_fix_sel(const Grid *g, int *row, int *col);
+int ar_param(int r);
+const char *ar_name(int r);
+int ar_header(int r);
+void audio_adjust(int r, int dir);
+void audio_press_a(int r);
+void pop_draw(void);
+int pop_button(int b);
+int selected_param(void);
+int learn_target(void);
+void draw_edit(void);
+
+/* ------------------------------------------------------------------ src/gfx.c: drawing into the 640x480 page */
+
+extern SDL_Surface *screen;
+extern Uint32 *px;
+extern int pitch_px;
+extern const Uint32 C_BG, C_PANEL, C_PANEL2, C_SEL, C_TEXT, C_DIM, C_LEAF, C_AMBER, C_RUST, C_WATER, C_BARK;
+extern const Uint32 ring_cols[5];
+
+Uint32 map_col(Uint32 c);
+void fill(int x, int y, int w, int h, Uint32 c);
+static inline void pset(int x, int y, Uint32 m)
+{
+    if ((unsigned)x < SCREEN_W && (unsigned)y < SCREEN_H) px[y * pitch_px + x] = m;
+}
+Uint32 mix_col(Uint32 a, Uint32 b, float t);
+void line(int x0, int y0, int x1, int y1, Uint32 c);
+void disc(int cx, int cy, int r, Uint32 c);
+void circle(int cx, int cy, int r, Uint32 c);
+void arc(int cx, int cy, int r, int thick, float a0, float a1, Uint32 c);
+void polar(int cx, int cy, float r, float frac, int *x, int *y);
+int text(int x, int y, const char *s, Uint32 col, int max_chars);
+void text_right(int xr, int y, const char *s, Uint32 col, int max_chars);
+void text_center(int xc, int y, const char *s, Uint32 col, int max_chars);
+void knob(int cx, int cy, int r, float frac, int bipolar, Uint32 col);
+void toast(const char *fmt, ...);
+
+/* ------------------------------------------------------------------ src/audio.c: the sound: the live input, the callbacks, the devices, the event log */
+
+extern int use_bio;
+extern SDL_AudioDeviceID adev;
+extern int audio_open_ok, audio_buffer, audio_latency;
+extern char adev_name[128];
+extern pthread_mutex_t dev_mx;
+extern float bufA[4096], bufB[4096], bufO[4096], bufN[4096], bufIn[4096], bufIn2[4096];
+extern int mc_on, in_choice[2];
+extern const char *const in_mode_names[IN_MODES];
+extern const char *const in_hum_names[3];
+extern const float in_lowcut_hz[5];
+extern const float in_gate_db[6];
+extern InSet in_set;
+extern LiveStage lin[2];
+extern volatile float in_peak;
+extern const float *live_in[2];
+extern int link_audio;
+extern float raw_w;
+extern volatile unsigned aud_late, aud_calls;
+extern int aud_rt_wanted;
+extern volatile float aud_recent_gap_ms;
+extern uint64_t ev_t0;
+
+void audio_lock(void);
+void audio_unlock(void);
+void live_apply(void);
+void live_prepare(const float *in, int n);
+void live_read(int kind, float *out, int frames);
+uint64_t now_us(void);
+double mono_ms(void);
+void make_sound(const float *in, float *outf, int16_t *outs, int frames, const McIo *mc);
+void audio_cb(void *ud, Uint8 *stream, int len);
+void bio_process_mc(const float *in, int in_ch, float *out, int out_ch, int frames, int have_input, void *ud);
+void route_update(void);
+void ev_flush(void);
+void ev(const char *fmt, ...);
+void audio_report(Uint32 now);
+const char *pick_output(void);
+int audio_open(const char *name);
+void audio_hotplug(void);
+void audio_watch(Uint32 now);
+void bio_opened(int frames, const char *device);
+void bio_latency(void);
+void bio_tick(void);
+void bio_settings(char *path, size_t n);
+
+/* ------------------------------------------------------------------ src/settings.c: settings.cfg, the stations and the directory scan */
+
+extern int settings_were_reset;
+extern int live_stations;
+extern StationList scan_tmp;
+extern char scan_err[200];
+extern volatile int scan_done, scan_rc;
+
+void write_settings(int background);
+void save_settings(void);
+int load_settings(void);
+void save_stations(void);
+int station_param(int o);
+void scan_cancel(int o);
+void tune_now(int o, int idx);
+void tune_later(int o, int idx);
+int pool_next(int o, int random);
+int first_of_kind(int cat, int fallback);
+void delete_station(int idx);
+void start_scan(int kind, const char *query, int cat);
+
+/* ------------------------------------------------------------------ src/logic.c: tempo, Wi-Fi sync, radio scan, the sticks and lights, the log */
+
+extern const SyncClock sync_clock;
+extern const MidiClock midi_clock;
+extern float sweep[2];
+extern float rstick[2];
+
+int sc_mode(void);
+void clock_latency(float seconds);
+void tap_tempo(void);
+void rstick_apply(void);
+void leds_try(int brickpro, const char *why);
+void leds_update(void);
+int sweep_offset(float x, int n, int off);
+void logic_update(Uint32 now);
+
+/* ------------------------------------------------------------------ src/midimap.c: USB MIDI: the CC map, MIDI learn, notes */
+
+extern int learn_id;
+
+int midimap_default_count(void);
+void midimap_default(void);
+void midimap_load(void);
+int midimap_cc_of(int id);
+void learn_toggle(int id);
+void learn_forget(void);
+void midimap_reset(void);
+int midimap_count(void);
+void midi_drain(void);
+int midi_chart(void);
+
+/* ------------------------------------------------------------------ src/main_test.c: the test modes (--uitest, --miditest ...) and --render */
+
+int offline_render(int argc, char **argv);
+int sync_sim(void);
+int joy_test(void);
+int midi_test(void);
+int input_test(void);
+int ui_test(void);
+int route_test(void);
+int jump_test(void);
+int led_test(const char *out);
+
+#endif
