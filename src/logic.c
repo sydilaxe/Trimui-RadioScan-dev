@@ -215,44 +215,65 @@ static void radio_scan(Uint32 now)
                 float d = synth_get_param(syn, LFO_PARAM(o, k, DEPTH));
                 if (d > depth) { depth = d; v = synth_lfo_value(syn, o, k); rate = synth_lfo_hz(syn, o, k); }
             }
-        int base = station_param(o), scanning = depth > 0.01f, hand = sweep[o] != 0.0f;
+        int base = station_param(o), scanning = depth > 0.01f, hand = sweep[o] != 0.0f, hop = hop_to[o];
+        if (hop >= n) hop = hop_to[o] = -1;
         if (base < 0 || base >= n || n < 2 || ui.pending_station[o] >= -1) continue;
-        int off = hand ? sweep_offset(sweep[o], n, hand_off[o]) : 0;
+        /* the stick and the scan move through the pool (all stations, or the favourites), from the voice's own */
+        int m = pool_size(), bp = pool_pos(base);
+        if (m < 1) m = 1;
+        int off = hand ? sweep_offset(sweep[o], m, hand_off[o]) : 0;
         if (off != hand_off[o]) {
             hand_off[o] = off;
             hand_moved[o] = now;
-            if (hand) toast("voice %c: %s", 'A' + o, stations.items[((base + off) % n + n) % n].name);
+            if (hand && hop < 0) toast("voice %c: %s", 'A' + o, stations.items[pool_station(((bp + off) % m + m) % m)].name);
         }
         if (hand) by_hand[o] = 1;
         else if (by_hand[o] && ((xf_state[o] == 0 && ui.tuned[o] == base) || scanning))
             by_hand[o] = 0; /* home again, or the LFO's scan takes over */
         if (raw_on && !by_hand[o]) continue; /* in RAW only the stick moves a voice */
         int target = base;
-        if (hand)
-            target = ((base + off) % n + n) % n;
+        if (hop >= 0)
+            target = hop; /* a hop in time wins until it is in */
+        else if (hand)
+            target = pool_station(((bp + off) % m + m) % m);
         else if (scanning) {
-            int span = (int)lroundf(depth * (n - 1) * 0.5f);
+            int span = (int)lroundf(depth * (m - 1) * 0.5f);
             if (span < 1) span = 1;
-            target = ((base + (int)lroundf(v * span)) % n + n) % n;
+            target = pool_station(((bp + (int)lroundf(v * span)) % m + m) % m);
         }
+        if (target < 0) target = base;
         switch (xf_state[o]) {
         case 0:
+            if (hop >= 0 && target == ui.tuned[o]) { /* the hop's station is already the one playing */
+                synth_set_param(syn, P_A_STATION + o * OSC_STRIDE, (float)hop);
+                hop_to[o] = -1;
+                break;
+            }
+            if (hop >= 0 && target == bad[o] && now < bad_until[o]) { toast("voice %c: that station won't play", 'A' + o); hop_to[o] = -1; break; }
             if (target == ui.tuned[o] || now < next_try[o] || (target == bad[o] && now < bad_until[o])) break;
             if (hand && now - hand_moved[o] < 200) break; /* sweeping past: wait until the stick rests on one */
             stream_play(st_next[o], stations.items[target].url);
             target_of[o] = target;
             started[o] = now;
             xf_state[o] = 1;
-            ev("  voice %c %s %s", 'A' + o, hand ? "sweeps to" : scanning ? "scans to" : "returns to",
+            ev("  voice %c %s %s", 'A' + o, hop >= 0 ? "hops to" : hand ? "sweeps to" : scanning ? "scans to" : "returns to",
                stations.items[target].name);
             break;
         case 1:
-            if (target != target_of[o] && by_hand[o]) { /* the stick has moved on, or let go: drop this one */
+            if (target != target_of[o] && (by_hand[o] || hop >= 0)) { /* the stick has moved on, or another hop: drop it */
                 stream_stop(st_next[o]);
                 xf_state[o] = 0;
                 break;
             }
-            if (stream_state(st_next[o]) == ST_PLAYING && stream_buffer_seconds(st_next[o]) > 1.0f) {
+            if (stream_state(st_next[o]) == ST_PLAYING && stream_buffer_seconds(st_next[o]) > 1.0f && hop >= 0) {
+                /* a hop in time: a 30 ms crossfade from the next beat or bar line (read_voice starts it there) */
+                int q = hop_steps();
+                double pos = synth_position(syn);
+                xf_pos[o] = 0;
+                xf_step[o] = 1.0f / (0.03f * audio_rate);
+                xf_at[o] = q > 0 ? (floor(pos / q) + 1) * q : pos;
+                xf_state[o] = q > 0 ? 4 : 2;
+            } else if (stream_state(st_next[o]) == ST_PLAYING && stream_buffer_seconds(st_next[o]) > 1.0f) {
                 float fade = hand ? 0.4f : scanning ? 0.6f / rate : 1.5f; /* slower scans, longer fades */
                 fade = fade < 0.3f ? 0.3f : fade > 4.0f ? 4.0f : fade;
                 xf_pos[o] = 0;
@@ -260,6 +281,7 @@ static void radio_scan(Uint32 now)
                 xf_state[o] = 2;
             } else if (stream_state(st_next[o]) == ST_ERROR || now - started[o] > 12000) {
                 ev("  voice %c scan skips %s (it did not play)", 'A' + o, stations.items[target_of[o]].name);
+                if (hop >= 0) { toast("voice %c: %s won't play", 'A' + o, stations.items[target_of[o]].name); hop_to[o] = -1; }
                 stream_stop(st_next[o]);
                 bad[o] = target_of[o];
                 bad_until[o] = now + 60000;
@@ -276,6 +298,11 @@ static void radio_scan(Uint32 now)
             stream_stop(st_next[o]);
             ui.tuned[o] = target_of[o];
             next_try[o] = now + 250;
+            if (target_of[o] == hop_to[o]) { /* a hop: the voice's own station from now on */
+                synth_set_param(syn, P_A_STATION + o * OSC_STRIDE, (float)hop_to[o]);
+                hop_to[o] = -1;
+                ui.dirty_settings = 1;
+            }
             break;
         }
         }
@@ -286,6 +313,8 @@ void logic_update(Uint32 now)
 {
     log_watch(now);
     update_watch(now);
+    scenes_update(); /* a scene arriving, the sequence's next step */
+    rec_poll();      /* a finished recording */
     radio_scan(now); /* in RAW only the left stick's sweep */
     rstick_apply();
     raw_update(now);

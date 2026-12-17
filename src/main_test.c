@@ -1,5 +1,5 @@
 /* main_test.c: --render and the test modes: --syncsim, --joytest, --miditest, --inputtest, --uitest, --routetest,
- * --jumptest, --ledtest. CI runs them (.github/workflows/build.yml). */
+ * --jumptest, --ledtest, --featuretest. CI runs them (.github/workflows/build.yml). */
 #include "app.h"
 
 /* ================================================================== offline render (testing) */
@@ -364,9 +364,13 @@ int joy_test(void)
         JT_CHECK("hold MENU (15): the audio pop-up, B closes it, MENU + START no tap", opened && stays && closed && combo);
     }
     jt_button(15, 1), jt_button(15, 0);
-    int running = ui.running;
+    int asks = ui.running && ui.overlay == OV_QUIT;
+    jt_button(15, 1), jt_button(15, 0); /* MENU again: stay */
+    int stays = ui.running && ui.overlay == OV_NONE;
     jt_button(15, 1), jt_button(15, 0);
-    JT_CHECK("MENU (15) twice quits", running && !ui.running);
+    int asked = ui.running && ui.overlay == OV_QUIT;
+    jt_button(6, 1), jt_button(6, 0); /* A: leave */
+    JT_CHECK("MENU (15) asks before quitting: MENU again stays, A (6) leaves", asks && stays && asked && !ui.running);
     setenv("RS_JOYMAP", "A=0,B=1", 1);
     joy_map_init();
     ui.screen = SCR_PLAY;
@@ -990,9 +994,12 @@ int ui_test(void)
     edit_nav(B_LEFT);
     ok &= ui_check("VOICES: left / right flips between the voices' same setting",
                    a_id == P_A_TUNE && b_id == P_B_TUNE && selected_param() == P_A_TUNE);
-    ui.tab = TAB_RHYTHM, ui.col[TAB_RHYTHM] = 0, ui.sel[TAB_RHYTHM] = 2; /* Start/Stop Fade: a gap beside it */
+    ui.tab = TAB_RHYTHM, ui.col[TAB_RHYTHM] = 0, ui.sel[TAB_RHYTHM] = 2; /* Start/Stop Fade: Station Hop beside it */
     edit_nav(B_RIGHT);
-    ok &= ui_check("RHYTHM: right from Fade, beside a gap, lands on Wi-Fi Sync", selected_param() == P_SYNC);
+    ok &= ui_check("RHYTHM: right from Fade lands on Station Hop", selected_param() == P_HOP);
+    ui.col[TAB_RHYTHM] = 0, ui.sel[TAB_RHYTHM] = 1; /* Tempo: Wi-Fi Sync beside it */
+    edit_nav(B_RIGHT);
+    ok &= ui_check("RHYTHM: right from Tempo lands on Wi-Fi Sync", selected_param() == P_SYNC);
     /* X / B: a step up and down; L2 held: a fine step, and letting L2 go then grabs nothing */
     ui.tab = TAB_ENGINE, ui.col[TAB_ENGINE] = 0, ui.sel[TAB_ENGINE] = 4; /* SHAPE: Treble */
     int id = selected_param();
@@ -1080,20 +1087,20 @@ int ui_test(void)
     int off = (int)synth_get_param(syn, SEQ_PARAM(q, 0)) == 0;
     ok &= ui_check("PLAY: X a pulse more, Y rotates, B a pulse fewer, L2 + A a new pattern (on), A on / off",
                    pulses == 4 && rot == 1 && fewer == 3 && fresh && off);
-    /* START + A: from PLAY to the ring's section, and back to that ring */
+    /* START + B: from PLAY to the ring's section; START + A back to that ring */
     memset(ui.held, 0, sizeof ui.held);
     ui.screen = SCR_PLAY, ui.cell = SEQ_SB;
-    play_edit_jump();
+    play_edit_page();
     int j1 = ui.screen == SCR_EDIT && ui.tab == TAB_RHYTHM && selected_param() == P_B_STUT_ON;
     ui.screen = SCR_PLAY, ui.cell = SEQ_X;
-    play_edit_jump();
+    play_edit_page();
     int j2 = ui.screen == SCR_EDIT && ui.tab == TAB_CROSS && selected_param() == P_X_GATE_ON;
     edit_nav(B_DOWN), edit_nav(B_DOWN), edit_nav(B_DOWN), edit_nav(B_DOWN); /* the cross rhythm's Rate */
     int rate = selected_param() == P_X_RATE;
     ui.cell = SEQ_A;
     play_edit_jump();
     int j3 = ui.screen == SCR_PLAY && ui.cell == SEQ_X;
-    ok &= ui_check("START + A: B's stutter ring to STUTTER B, the cross ring to CROSS, back to the cross ring", j1 && j2 && rate && j3);
+    ok &= ui_check("START + B: B's stutter ring to STUTTER B, the cross ring to CROSS; START + A back to the cross ring", j1 && j2 && rate && j3);
     /* where you were, through settings.cfg: the page, the ring, each page's row and column */
     char cfg[] = "/tmp/rs_uitest_XXXXXX";
     int fd = mkstemp(cfg);
@@ -1388,3 +1395,296 @@ int led_test(const char *out)
     return !good;
 }
 
+
+/* --featuretest: undo / redo, scenes on the bar line, the sequence, freeze, hops, the favourites, recording, PLAY's
+ * pop-ups, help and quitting. No sound device, no network: the synth run here as the callback runs it. */
+static int ft_check(const char *what, int ok) { printf("featuretest %s: %d\n", what, ok); return ok; }
+static void ft_run_to(double pos) /* the synth on to the 16th `pos`, the main thread's scenes_update between blocks */
+{
+    static float z[512 * 2], o[512 * 2];
+    for (int guard = 0; synth_position(syn) < pos && guard < 100000; guard++) {
+        synth_process(syn, z, z, o, 512);
+        scenes_update();
+    }
+}
+static long ft_size(const char *p)
+{
+    struct stat st;
+    return stat(p, &st) ? -1 : (long)st.st_size;
+}
+int feature_test(void)
+{
+    pn_init(&ui.nav);
+    audio_rate = 48000;
+    syn = synth_create(audio_rate);
+    int ok = 1;
+    char dir[] = "/tmp/rs_featuretest_XXXXXX";
+    if (!mkdtemp(dir)) { perror("mkdtemp"); return 1; }
+    snprintf(app_dir, sizeof app_dir, "%s", dir);
+    snprintf(stations_path, sizeof stations_path, "%s/stations.txt", dir);
+    snprintf(settings_path, sizeof settings_path, "%s/settings.cfg", dir);
+    scenes_load(dir);
+
+    /* undo / redo */
+    synth_set_param(syn, P_ECHO, 0.2f);
+    undo_push("a test");
+    synth_set_param(syn, P_ECHO, 0.6f);
+    undo_do();
+    float u1 = synth_get_param(syn, P_ECHO);
+    redo_do();
+    float r1 = synth_get_param(syn, P_ECHO);
+    undo_do();
+    ok &= ft_check("undo puts a setting back, redo does it again", fabsf(u1 - 0.2f) < 1e-4f && fabsf(r1 - 0.6f) < 1e-4f &&
+                   fabsf(synth_get_param(syn, P_ECHO) - 0.2f) < 1e-4f && redo_count() == 1);
+    undo_push("another");
+    ok &= ft_check("something new forgets the redo", redo_count() == 0 && undo_count() == 1);
+
+    /* scenes: saved, recalled on the next bar line while the clock runs, kept in scenes.txt */
+    synth_set_param(syn, P_BPM, 120);
+    synth_set_param(syn, P_ECHO, 0.7f);
+    scene_save(0);
+    synth_set_param(syn, P_ECHO, 0.3f);
+    scene_save(1);
+    synth_set_param(syn, P_ECHO, 0.1f);
+    scn.change = 2, scn.glide = 0, scn.loop = 1;
+    synth_set_position(syn, 0);
+    synth_set_running(syn, 1);
+    ft_run_to(2);
+    scene_recall(0);
+    ft_run_to(15.5);
+    float before = synth_get_param(syn, P_ECHO);
+    int waiting = scene_pending == 0;
+    ft_run_to(16.5);
+    float after = synth_get_param(syn, P_ECHO);
+    ok &= ft_check("a scene waits for the bar line, then comes in", fabsf(before - 0.1f) < 1e-4f && waiting &&
+                   fabsf(after - 0.7f) < 1e-4f && scene_cur == 0 && scene_pending < 0);
+    float kept = scenes[1].p[P_ECHO];
+    memset(scenes, 0, sizeof scenes);
+    scenes_load(dir);
+    ok &= ft_check("scenes.txt keeps the scenes and their names", scenes[0].used && scenes[1].used &&
+                   fabsf(scenes[1].p[P_ECHO] - kept) < 1e-4f && !strcmp(scenes[1].name, "SCENE 2") && !scenes[2].used);
+
+    /* the sequence: scene 1 a bar, scene 2 a bar, round again */
+    seq[0].scene = 0, seq[0].bars = 0, seq[1].scene = 1, seq[1].bars = 0, seq[2].scene = -1;
+    synth_set_param(syn, P_ECHO, 0.5f);
+    ft_run_to(20);
+    seq_start(0);
+    float e[4];
+    for (int b = 0; b < 4; b++) {
+        ft_run_to(32 + 16 * b + 8);
+        e[b] = synth_get_param(syn, P_ECHO);
+    }
+    ok &= ft_check("the sequence plays its steps on the bar lines, round and round", seq_on &&
+                   fabsf(e[0] - 0.7f) < 1e-4f && fabsf(e[1] - 0.3f) < 1e-4f && fabsf(e[2] - 0.7f) < 1e-4f && fabsf(e[3] - 0.3f) < 1e-4f);
+    seq_stop();
+    ft_run_to(32 + 16 * 4 + 12);
+    ok &= ft_check("stopped, the sequence leaves the sound alone", !seq_on && fabsf(synth_get_param(syn, P_ECHO) - 0.3f) < 1e-4f);
+    scn.glide = 2; /* a glide over a bar: halfway there halfway through */
+    synth_set_param(syn, P_ECHO, 0.3f);
+    scene_recall(0);
+    double line = ceil(synth_position(syn) / 16 + 1e-9) * 16;
+    ft_run_to(line + 8);
+    float mid = synth_get_param(syn, P_ECHO);
+    ft_run_to(line + 17);
+    ok &= ft_check("a scene glides over a bar", mid > 0.35f && mid < 0.65f && fabsf(synth_get_param(syn, P_ECHO) - 0.7f) < 1e-4f);
+    scn.glide = 0;
+
+    /* freeze: L2 + L1 on PLAY; the dice leave it alone */
+    ui.screen = SCR_PLAY, ui.overlay = OV_NONE, ui.cell = SEQ_A, ui.stage = -1;
+    memset(ui.held, 0, sizeof ui.held);
+    ui.held[B_L2] = 1;
+    on_press(B_L1);
+    ui.held[B_L2] = 0;
+    int fz = (int)synth_get_param(syn, P_A_FREEZE) == 1 && (int)synth_get_param(syn, P_B_FREEZE) == 0;
+    synth_dice(syn, DICE_SOUND), synth_dice(syn, DICE_RHYTHM), synth_dice(syn, DICE_MUTATE);
+    for (int i = 0; i < 48000 / 512; i++) ft_run_to(synth_position(syn) + 0.1);
+    ok &= ft_check("L2 + L1 freezes voice A, the dice leave it frozen", fz && (int)synth_get_param(syn, P_A_FREEZE) == 1);
+    synth_set_param(syn, P_A_FREEZE, 0);
+
+    /* the favourites: radio scan keeps to them, stations.txt keeps them */
+    stations.count = 0;
+    for (int i = 0; i < 4; i++) {
+        char n[16], u[48];
+        snprintf(n, sizeof n, "st%d", i), snprintf(u, sizeof u, "http://example.invalid/%d", i);
+        stations_add(&stations, n, u, CAT_MUSIC);
+    }
+    stations.items[1].fav = stations.items[3].fav = 1;
+    synth_set_param(syn, P_SCAN_POOL, POOL_FAVS);
+    synth_set_param(syn, P_A_STATION, 1);
+    int n1 = pool_next(0, 0);
+    synth_set_param(syn, P_A_STATION, 3);
+    int n3 = pool_next(0, 0);
+    synth_set_param(syn, P_A_STATION, 0);
+    int n0 = pool_next(0, 0), rnd = 1;
+    for (int i = 0; i < 20; i++) { int r = pool_next(0, 1); rnd &= r == 1 || r == 3; }
+    ok &= ft_check("Scan Among FAVOURITES: two of four, in turn and at random", pool_size() == 2 && pool_station(1) == 3 &&
+                   n1 == 3 && n3 == 1 && n0 == 1 && rnd);
+    synth_set_param(syn, P_SCAN_POOL, POOL_ALL);
+    synth_set_param(syn, P_A_STATION, 1);
+    ok &= ft_check("Scan Among ALL STATIONS: the next one", pool_size() == 4 && pool_next(0, 0) == 2);
+    stations_save(&stations, stations_path);
+    static StationList back;
+    stations_load(&back, stations_path);
+    ok &= ft_check("stations.txt keeps the favourites", back.count == 4 && !back.items[0].fav && back.items[1].fav &&
+                   !back.items[2].fav && back.items[3].fav);
+
+    /* a hop by hand waits for its line while the clock runs */
+    synth_set_param(syn, P_HOP, HOP_BAR);
+    synth_set_param(syn, P_A_STATION, 0);
+    ui.tuned[0] = 0;
+    hop_request(0, 2);
+    ok &= ft_check("Station Hop NEXT BAR: a station by hand waits for its crossfade", hop_steps() == 16 && hop_to[0] == 2 &&
+                   station_param(0) == 0);
+    hop_to[0] = -1;
+    synth_set_param(syn, P_HOP, HOP_NOW);
+
+    /* recording: the mix and the stems, sample for sample, then a station */
+    rec_stems = 1, rec_station = 1;
+    int started = rec_start() == 0;
+    enum { RF = 48000, BLK = 256 };
+    static float mix[BLK * 2], sa[BLK * 2], sb[BLK * 2], sx[BLK * 2];
+    for (int f = 0; f < RF; f += BLK) {
+        for (int i = 0; i < BLK * 2; i++) {
+            float v = 0.5f * sinf((float)(f * 2 + i) * 0.01f);
+            mix[i] = v, sa[i] = v * 0.5f, sb[i] = -v, sx[i] = 2.0f; /* x: clipped */
+        }
+        rec_feed(mix, sa, sb, sx, BLK);
+        SDL_Delay(1);
+    }
+    rec_stop();
+    for (int i = 0; i < 300 && rec_active(); i++) { rec_poll(); SDL_Delay(10); }
+    char p[PATH_MAX + 64];
+    long want = 44 + (long)((RF + BLK - 1) / BLK * BLK) * 6, sizes[4]; /* whole blocks */
+    static const char *const suf[4] = {"", "_A", "_B", "_X"};
+    int sz = 1;
+    for (int k = 0; k < 4; k++) {
+        snprintf(p, sizeof p, "%s/rec/%s%s.wav", dir, rec_last_name(), suf[k]);
+        sizes[k] = ft_size(p);
+        sz &= sizes[k] == want;
+    }
+    int first = 0, clipped = 0;
+    snprintf(p, sizeof p, "%s/rec/%s_B.wav", dir, rec_last_name());
+    FILE *f = fopen(p, "rb");
+    if (f) {
+        unsigned char h[44 + 6 * 3];
+        if (fread(h, 1, sizeof h, f) == sizeof h) {
+            int rate = h[24] | h[25] << 8 | h[26] << 16;
+            int s = h[44 + 6 * 2 + 3] | h[44 + 6 * 2 + 4] << 8 | h[44 + 6 * 2 + 5] << 16; /* frame 2, right */
+            if (s & 0x800000) s -= 0x1000000;
+            float wantv = -0.5f * sinf(5 * 0.01f);
+            first = rate == 48000 && h[34] == 24 && fabsf(s / 8388607.0f - wantv) < 1e-5f;
+        }
+        fclose(f);
+    }
+    snprintf(p, sizeof p, "%s/rec/%s_X.wav", dir, rec_last_name());
+    if ((f = fopen(p, "rb"))) {
+        unsigned char h[47];
+        if (fread(h, 1, sizeof h, f) == sizeof h) clipped = h[44] == 0xff && h[45] == 0xff && h[46] == 0x7f;
+        fclose(f);
+    }
+    char url[128];
+    snprintf(url, sizeof url, "file://rec/%s.wav", rec_last_name());
+    ok &= ft_check("recording: four 24-bit WAVs of a second each, the samples as fed, clipped at full scale",
+                   started && !rec_active() && sz && first && clipped);
+    ok &= ft_check("a finished recording is a station", stations_find_url(&stations, url) >= 0);
+
+    /* PLAY's pop-up: every ring and stage opens on a setting that X changes; A closes */
+    int pop = 1;
+    for (int k = 0; k < SEQ_COUNT + 5; k++) {
+        ui.cell = k < SEQ_COUNT ? k : SEQ_A, ui.stage = k < SEQ_COUNT ? -1 : k - SEQ_COUNT;
+        play_popup_toggle();
+        int id = play_popup_param();
+        if (!play_popup_open() || id < 0) { pop = 0; printf("featuretest   pop-up %d: no setting\n", k); continue; }
+        float v0 = synth_get_param(syn, id);
+        play_popup_button(B_X);
+        if (synth_get_param(syn, id) == v0) play_popup_button(B_B);
+        if (synth_get_param(syn, id) == v0) { pop = 0; printf("featuretest   pop-up %d: %s didn't move\n", k, param_info[id].key); }
+        play_popup_button(B_DOWN);
+        if (play_popup_param() < 0) pop = 0;
+        play_popup_button(B_A);
+        if (play_popup_open()) pop = 0;
+    }
+    ui.stage = -1;
+    ok &= ft_check("PLAY pop-ups: each ring's and stage's settings, X sets, A closes", pop);
+
+    /* help and quitting */
+    ui.running = 1;
+    help_open();
+    int h1 = ui.overlay == OV_HELP;
+    help_input(B_DOWN);
+    int h2 = ui.overlay == OV_HELP;
+    help_input(B_X);
+    quit_ask();
+    int q1 = ui.overlay == OV_QUIT;
+    quit_input(B_B);
+    int q2 = ui.overlay == OV_NONE && ui.running;
+    quit_ask();
+    quit_input(B_A);
+    ok &= ft_check("help scrolls and closes; quit asks, B stays, A leaves", h1 && h2 && q1 && q2 && !ui.running);
+
+    char cmd[PATH_MAX + 16];
+    snprintf(cmd, sizeof cmd, "rm -rf %s", dir);
+    if (system(cmd)) {}
+    printf("featuretest: %s\n", ok ? "all good" : "FAILED");
+    synth_destroy(syn);
+    syn = NULL;
+    return ok ? 0 : 1;
+}
+
+/* --decodetest FILE FORMAT RATE SECONDS [SKIP]...: each file through the stream decoder in chunks of random sizes
+ * (after SKIP bytes: joining a stream mid-frame), as the radio's bytes come: its format and rate, how long it is,
+ * and the pitch on each side (tools/mkcodectest.sh makes them: 1 kHz on the left, 1.5 kHz on the right). */
+typedef struct { long frames; int rate, ch, xings[2], last[2]; long counted; } DtSink;
+static int dt_emit(void *ctx, const int16_t *pcm, int frames, int channels, int rate)
+{
+    DtSink *k = ctx;
+    k->rate = rate, k->ch = channels;
+    for (int i = 0; i < frames; i++, k->frames++) {
+        if (k->frames < rate / 2) continue; /* the codec's start-up */
+        for (int c = 0; c < 2; c++) {
+            int v = pcm[i * channels + (channels > 1 ? c : 0)] >= 0;
+            if (k->counted && v && !k->last[c]) k->xings[c]++;
+            k->last[c] = v;
+        }
+        k->counted++;
+    }
+    return 0;
+}
+int decode_test(int argc, char **argv)
+{
+    int ok = 1;
+    srand(7);
+    for (int a = 2; a + 3 < argc;) {
+        const char *path = argv[a], *want = argv[a + 1];
+        int want_rate = atoi(argv[a + 2]);
+        double secs = atof(argv[a + 3]);
+        long skip = 0;
+        a += 4;
+        if (a < argc && argv[a][0] >= '0' && argv[a][0] <= '9') skip = atol(argv[a++]);
+        FILE *f = fopen(path, "rb");
+        if (!f) { printf("decodetest %s: can't open\n", path); ok = 0; continue; }
+        fseek(f, skip, SEEK_SET);
+        Decoder *d = decoder_create("");
+        DtSink k = {0};
+        unsigned char buf[6000];
+        size_t n;
+        char title[256] = "";
+        while ((n = fread(buf, 1, 1 + rand() % sizeof buf, f)) > 0) {
+            decoder_feed(d, buf, (int)n, dt_emit, &k);
+            decoder_title(d, title, sizeof title);
+        }
+        fclose(f);
+        double got = k.rate ? (double)k.frames / k.rate : 0, ct = k.counted ? (double)k.counted / k.rate : 1;
+        double fl = k.xings[0] / ct, fr = k.xings[1] / ct;
+        int good = !strcmp(decoder_name(d), want) && k.rate == want_rate && k.ch == 2 && fabs(got - secs) < 0.15 &&
+                   fabs(fl - 1000) < 15 && fabs(fr - 1500) < 20;
+        int ogg = decoder_format(d) == FMT_OGG;
+        good &= !ogg || !strcmp(title, "RS - Tone"); /* an Ogg song's title, from its comments */
+        printf("decodetest %s: %s %d Hz %d ch, %.2f s (want %s %d Hz, %.2f s), left %.0f Hz, right %.0f Hz%s%s: %d\n",
+               path, decoder_name(d), k.rate, k.ch, got, want, want_rate, secs, fl, fr, ogg ? ", title " : "", title, good);
+        ok &= good;
+        decoder_destroy(d);
+    }
+    printf("decodetest: %s\n", ok ? "all good" : "FAILED");
+    return !ok;
+}

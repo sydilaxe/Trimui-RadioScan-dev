@@ -109,8 +109,15 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - run: sudo apt-get update && sudo apt-get install -y libsdl2-dev python3-numpy && pip install lameenc
+      - run: sudo apt-get update && sudo apt-get install -y libsdl2-dev python3-numpy ffmpeg && pip install lameenc
       - run: make -j"$(nproc)" desktop
+      - name: The stream decoders (MP3, AAC, Ogg Vorbis, Ogg Opus, chained Ogg, joined mid-frame; tones and titles)
+        run: |
+          tools/mkcodectest.sh ct
+          ./build/desktop/radioscan --decodetest ct/t.mp3 MP3 44100 4 ct/t.mp3 MP3 44100 3.9 1500 \
+            ct/t.aac AAC 44100 4 ct/t.aac AAC 44100 3.9 1500 ct/t.ogg VORBIS 44100 4 ct/chain.ogg VORBIS 44100 8 \
+            ct/t.opus OPUS 48000 4 ct/chain.opus OPUS 48000 8 | tee decode.txt
+          grep -q "decodetest: all good" decode.txt
       - name: Stream + synth test against a local fake Icecast server
         run: |
           python3 tools/fake_icecast.py --port 8765 &
@@ -128,6 +135,17 @@ jobs:
           RS_FAST=1 RADIOSCAN_DIR=t ./build/desktop/radioscan --render 2 t/clock24.wav output=1 bpm=120 clock_ppqn=5 clock_side=1 2>/dev/null
           python3 tools/clockcheck.py t/clock24.wav left | tee t/clock24.txt
           grep -q "clock out on the left: 96 pulses, mean gap 20.83 ms, .* other values 0" t/clock24.txt
+          # AAC (with ICY titles), Ogg Vorbis and Ogg Opus stations, through the whole stream path
+          printf 'AAC|http://127.0.0.1:8765/music.aac|music\nOgg|http://127.0.0.1:8765/music.ogg|music\n' > t/stations.txt
+          RADIOSCAN_DIR=t ./build/desktop/radioscan --render 3 t/codec1.wav 2>&1 | tee t/codec1.txt
+          grep -q "OSC A: Playing AAC" t/codec1.txt
+          grep -q "OSC B: Playing VORBIS" t/codec1.txt
+          grep -q 'title "music.aac test tone' t/codec1.txt
+          test "$(grep -c "voice sense .* (music)" t/codec1.txt)" = 2
+          printf 'Opus|http://127.0.0.1:8765/music.opus|music\n' > t/stations.txt
+          RADIOSCAN_DIR=t ./build/desktop/radioscan --render 3 t/codec2.wav 2>&1 | tee t/codec2.txt
+          grep -q "OSC A: Playing OPUS" t/codec2.txt
+          grep -q "OSC A: voice sense .* (music)" t/codec2.txt
       - name: WAV file voices (24-bit mono from the wav folder, float stereo by absolute path, a bad file)
         run: |
           mkdir -p w/wav
@@ -148,6 +166,7 @@ jobs:
         run: |
           # the MustardOS package: the app folder in "RadioScan/", with mux_launch.sh
           mkdir -p rel/RadioScan && cp -r Apps/RadioScan/. mustardos/mux_launch.sh build/desktop/radioscan lib/brickio/kmod/snd-usb-audio-bk.ko rel/RadioScan/
+          cp LICENSE rel/RadioScan/LICENSE.txt && cp third_party/faad2/COPYING rel/RadioScan/LICENSE-faad2.txt
           echo 9.9.9 > rel/RadioScan/VERSION
           (cd rel && zip -qr RadioScan-mustardos.muxapp RadioScan)
           python3 tools/fake_github.py rel --port 8767 --tag v9.9.9 --asset RadioScan-mustardos.muxapp &
@@ -160,6 +179,7 @@ jobs:
           test -x u/mux_launch.sh
           cmp u/wav/README.txt rel/RadioScan/wav/README.txt   # files in the wav folder come along too
           cmp u/snd-usb-audio-bk.ko rel/RadioScan/snd-usb-audio-bk.ko   # brickio's USB audio driver comes along
+          cmp u/LICENSE-faad2.txt rel/RadioScan/LICENSE-faad2.txt   # the licenses come along
           test "$(cat u/VERSION)" = 9.9.9
           test "$(cat u/stations.txt)" = 'Mine|http://example.com/mine|music'   # the user's stations are kept
           if ls u/*.new 2>/dev/null; then echo "::error::.new files were left behind"; exit 1; fi
@@ -203,6 +223,10 @@ jobs:
         run: |
           ./build/desktop/radioscan --uitest | tee ui.txt
           grep -q "uitest: all good" ui.txt
+      - name: Undo, scenes on the bar, the sequence, freeze, hops, favourites, recording, PLAY's pop-ups, help, quit
+        run: |
+          ./build/desktop/radioscan --featuretest | tee feature.txt
+          grep -q "featuretest: all good" feature.txt
       - name: The click check (JUMP) finds a click and nothing in a tone, a square wave or a crushed sound
         run: ./build/desktop/radioscan --jumptest
       - name: The Brick Pro's lights (rings, level bar, beat) against a stand-in LED driver

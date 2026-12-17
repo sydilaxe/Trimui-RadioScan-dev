@@ -1,4 +1,4 @@
-/* Background internet-radio player: HTTP(S)/ICY -> MP3 decode -> ring buffer -> resampled float output.
+/* Background internet-radio player: HTTP(S)/ICY -> MP3 / AAC / Ogg Vorbis / Ogg Opus decode (decode.c) -> ring buffer -> resampled float output.
  * A file:// URL plays a local .wav file instead, looped, through the same ring and resampler.
  * Each Stream is independent (own thread, decoder and buffer), so two can run at once. */
 #ifndef STREAM_H

@@ -31,6 +31,8 @@ static const char *const band_names[] = {"5", "8", "13", "21", "34", NULL};
 static const int band_counts[] = {5, 8, 13, 21, 34};
 static const char *const sync_modes[] = {"OFF", "AUTO", "LEAD", "FOLLOW", NULL};
 static const char *const fades[] = {"CUT", "0.5 s", "1 s", "2 s", "4 s", "8 s", "16 s", NULL};
+static const char *const hops[] = {"AT ONCE", "NEXT BEAT", "NEXT BAR", "NEXT 2 BARS", NULL};
+static const char *const pools[] = {"ALL STATIONS", "FAVOURITES", NULL};
 static const float fade_s[] = {0.01f, 0.5f, 1, 2, 4, 8, 16}; /* CUT is 10 ms, so it doesn't click */
 static const char *const outputs[] = {"STEREO", "MONO + CLOCK", NULL};
 static const char *const clk_sides[] = {"RIGHT", "LEFT", NULL};
@@ -99,6 +101,7 @@ int euclid_hit(int steps, int pulses, int rotate, int step)
     [P_##X##_FOCUS] = {x "_focus", "Focus", PAGE_VOICES, 0, 2, 0, 1, 0, "", focuses},                            \
     [P_##X##_LEVEL] = {x "_level", "Level", PAGE_MIX, 0, 2, lvl, 0.02f, 0, "lvl", NULL},                       \
     [P_##X##_MUTE] = {x "_mute", "Mute", PAGE_MIX, 0, 1, 0, 1, 0, "", offon},                                \
+    [P_##X##_FREEZE] = {x "_freeze", "Freeze", PAGE_VOICES, 0, 1, 0, 1, 0, "", offon},                          \
     [P_##X##_PAN] = {x "_pan", "Pan", PAGE_VOICES, -1, 1, pan, 0.05f, 0, "pan", NULL},                           \
     [P_##X##_DRIVE] = {x "_drive", "Drive", PAGE_MIX, 0, 1, 0, 0.02f, 0, "", NULL},                              \
     [P_##X##_OSC] = {x "_osc", "Oscillator", PAGE_VOICES, 0, 4, 0, 1, 0, "", osc_waves},                         \
@@ -114,6 +117,7 @@ const ParamInfo param_info[P_COUNT] = {
     [P_BPM]    = {"bpm", "Tempo (SELECT)", PAGE_RHYTHM, 20, 300, 80, 1, 0, "bpm", NULL},
     [P_SYNC]   = {"sync", "Wi-Fi Sync", PAGE_RHYTHM, 0, 3, 1, 1, 0, "", sync_modes},
     [P_FADE]   = {"fade", "Start/Stop Fade", PAGE_RHYTHM, 0, 6, 3, 1, 0, "", fades},
+    [P_HOP]    = {"hop", "Station Hop", PAGE_RHYTHM, 0, HOPS - 1, 0, 1, 0, "", hops},
     [P_OUTPUT]    = {"output", "Output", PAGE_RHYTHM, 0, 1, 0, 1, 0, "", outputs},
     [P_CLK_SIDE]  = {"clock_side", "Clock On", PAGE_RHYTHM, 0, 1, 0, 1, 0, "", clk_sides},
     [P_CLK_PPQN]  = {"clock_ppqn", "PPQN", PAGE_RHYTHM, 0, 6, 1, 1, 0, "", ppqns},
@@ -131,6 +135,7 @@ const ParamInfo param_info[P_COUNT] = {
     [P_RING]       = {"ring", "Ring Mod", PAGE_ENGINE, 0, 1, 0, 0.05f, 0, "", NULL},
     [P_MORPH]      = {"morph", "Morph A>B", PAGE_ENGINE, 0, 1, 0, 0.04f, 0, "morph", NULL},
     [P_CONVERSE]   = {"converse", "Converse", PAGE_ENGINE, 0, 1, 0, 0.05f, 0, "", NULL},
+    [P_SCAN_POOL]  = {"scan_pool", "Scan Among", PAGE_MOD, 0, 1, 0, 1, 0, "", pools},
     [P_ROOT]   = {"root", "Pitch Root", PAGE_ENGINE, 0, 11, 0, 1, 0, "", roots},
     [P_TONE]   = {"tone", "Filter", PAGE_ENGINE, -1, 1, 0, 0.04f, 0, "tone", NULL},
     [P_RESO]   = {"reso", "Resonance", PAGE_ENGINE, 0, 1, 0.2f, 0.05f, 0, "", NULL},
@@ -169,7 +174,8 @@ const char *param_section(int id)
     }
     if (id >= P_X_STUT_ON) return "STUTTER CROSS";
     if (id >= P_X_GATE_ON) return "RHYTHM CROSS";
-    if (id <= P_FADE) return "CLOCK";
+    if (id == P_SCAN_POOL) return "RADIO SCAN";
+    if (id <= P_HOP) return "CLOCK";
     if (id <= P_CLK_PULSE) return "CLOCK OUT";
     if (id <= P_MIDI_OUT_DIV) return "MIDI CLOCK";
     if (id <= P_CONVERSE) return "CROSS";
@@ -370,6 +376,12 @@ typedef struct {
     float hold[2], dec_ph;
     float out[2];
     float focus_gain;
+    /* FREEZE: the capture stops taking the stream in, so LOOP, WAVE and GRAIN play on what they hold; a LIVE voice
+     * loops the last bar it heard (frz_len frames ending at frz_w), crossfading in and out over 10 ms (frz_x) */
+    int frozen, frz_len;
+    unsigned frz_w;
+    long frz_pos;
+    float frz_x;
     Vad vad;
     double osc_ph;        /* secondary oscillator */
     float talk_hp, talk_lp, talk_env, talk_peak; /* converse: how much this voice is talking right now */
@@ -381,6 +393,11 @@ struct Synth {
     float fs;
     float p[P_COUNT];          /* the values the engine plays: the player's, plus what the LFOs add */
     float u[P_COUNT];          /* the player's values */
+    /* a scene scheduled by synth_schedule: begun at the 16th sch_at, gliding over sch_len 16ths */
+    int sch_state;             /* 0 none, 1 waiting for sch_at, 2 gliding */
+    double sch_at, sch_len;
+    float sch_from[P_COUNT], sch_to[P_COUNT];
+    unsigned char sch_mask[P_COUNT];
     Osc osc[2];
     unsigned rng;
 
@@ -563,6 +580,43 @@ void synth_destroy(Synth *s)
 
 void synth_set_stems(Synth *s, float *a, float *b, float *x) { s->stem[0] = a, s->stem[1] = b, s->stem[2] = x; }
 void synth_set_param(Synth *s, int id, float v) { s->p[id] = s->u[id] = param_clamp(id, v); }
+
+void synth_schedule(Synth *s, double at, const float *to, const unsigned char *mask, double glide)
+{
+    for (int i = 0; i < P_COUNT; i++) s->sch_to[i] = param_clamp(i, to[i]), s->sch_mask[i] = mask[i];
+    s->sch_at = at, s->sch_len = glide > 0 ? glide : 0;
+    s->sch_state = 1;
+}
+void synth_schedule_cancel(Synth *s) { s->sch_state = 0; }
+int synth_scheduled(const Synth *s) { return s->sch_state; }
+
+/* the scheduled scene, once a block: whole numbers and choices switch where it begins, the rest glide */
+static void schedule_tick(Synth *s)
+{
+    if (!s->sch_state) return;
+    double pos = s->beat_pos * 4.0;
+    if (s->sch_state == 1) {
+        if (s->clock_on && pos < s->sch_at) return;
+        s->sch_at = pos;
+        for (int i = 0; i < P_COUNT; i++) {
+            if (!s->sch_mask[i]) continue;
+            s->sch_from[i] = s->u[i];
+            const ParamInfo *pi = &param_info[i];
+            if (s->sch_len <= 0 || pi->choices || !strcmp(pi->unit, "int") || !strcmp(pi->unit, "station"))
+                s->u[i] = s->sch_to[i], s->sch_mask[i] = 0;
+        }
+        s->sch_state = s->sch_len > 0 ? 2 : 0;
+        if (!s->sch_state) return;
+    }
+    double t = s->clock_on ? (pos - s->sch_at) / s->sch_len : 1.0; /* stopped: the rest of the glide at once */
+    if (t >= 1) t = 1, s->sch_state = 0;
+    for (int i = 0; i < P_COUNT; i++)
+        if (s->sch_mask[i]) {
+            const ParamInfo *pi = &param_info[i];
+            float a = s->sch_from[i], b = s->sch_to[i];
+            s->u[i] = pi->log && a > 0 && b > 0 ? a * powf(b / a, (float)t) : a + (b - a) * (float)t;
+        }
+}
 float synth_get_param(const Synth *s, int id) { return s->u[id]; }
 const float *synth_params(const Synth *s) { return s->u; }
 float synth_gate_value(const Synth *s, int o) { return s->rh[o].gate; }
@@ -623,7 +677,7 @@ static void clean_now(Synth *s)
     static const int zero[] = {P_VOCODE, P_FM, P_RING, P_MORPH, P_CONVERSE, P_TONE, P_LOW, P_HIGH, P_DRIVE, P_FOLD,
                                P_CRUSH, P_ECHO, P_SPACE, P_LIMIT, P_X_GATE_ON, P_X_STUT_ON};
     static const int voice_zero[] = {P_A_MODE, P_A_TUNE, P_A_TEXTURE, P_A_DIR, P_A_FOCUS, P_A_OSC, P_A_OSC_MIX,
-                                     P_A_DRIVE, P_A_MUTE, P_A_GATE_ON, P_A_STUT_ON}; /* LIVE, FORWARD, ALL SOUND: all 0 */
+                                     P_A_DRIVE, P_A_MUTE, P_A_FREEZE, P_A_GATE_ON, P_A_STUT_ON}; /* LIVE, FORWARD, ALL SOUND: all 0 */
     static const int unity[] = {P_CROSS_LEVEL, P_SHAPE_LEVEL, P_ECHO_LEVEL, P_SPACE_LEVEL, P_WIDTH};
     for (unsigned i = 0; i < sizeof zero / sizeof zero[0]; i++) synth_set_param(s, zero[i], 0);
     for (unsigned i = 0; i < sizeof unity / sizeof unity[0]; i++) synth_set_param(s, unity[i], 1);
@@ -730,7 +784,7 @@ static int dice_excluded(int id)
 {
     int o = osc_of(id);
     int f = o >= 0 ? osc_field(id) : id;
-    return f == P_A_STATION || f == P_A_FOCUS || f == P_A_DRIVE || f == P_A_MUTE || id == P_VOLUME || id == P_BPM || id == P_SYNC || id == P_FADE || id == P_ROOT ||
+    return f == P_A_STATION || f == P_A_FOCUS || f == P_A_DRIVE || f == P_A_MUTE || f == P_A_FREEZE || id == P_VOLUME || id == P_BPM || id == P_SYNC || id == P_FADE || id == P_HOP || id == P_SCAN_POOL || id == P_ROOT ||
            (id >= P_OUTPUT && id <= P_MIDI_OUT_DIV) ||
            (id >= P_CROSS_LEVEL && id <= P_AUTO_LEVEL); /* the effect returns stay where the player set them */
 }
@@ -878,16 +932,40 @@ static inline float snap_read(const Osc *o, int which, double phase, int c)
     return hermite(sn[im * 2 + c], sn[i0 * 2 + c], sn[i1 * 2 + c], sn[i2 * 2 + c], fr);
 }
 
+/* a LIVE voice's frozen bar: frz_len frames ending where the capture stopped, looped, its seam crossfaded with what
+ * came just before the bar (as osc_grab bakes a loop) */
+static void frozen_read(Osc *o, float *l, float *r)
+{
+    int len = o->frz_len, xf = len / 8 < 480 ? len / 8 : 480;
+    unsigned i = (o->frz_w - (unsigned)(len - o->frz_pos)) & (CAP_N - 1);
+    float a = o->cap[i * 2], b = o->cap[i * 2 + 1];
+    if (o->frz_pos >= len - xf) {
+        float t = (float)(o->frz_pos - (len - xf)) / xf;
+        unsigned j = (i - (unsigned)len) & (CAP_N - 1);
+        a += t * (o->cap[j * 2] - a), b += t * (o->cap[j * 2 + 1] - b);
+    }
+    *l = a, *r = b;
+    if (++o->frz_pos >= len) o->frz_pos = 0;
+}
+
 static void osc_control(Synth *s, int idx, int n)
 {
     Osc *o = &s->osc[idx];
     const float *p = s->p + idx * OSC_STRIDE;
     int mode = (int)p[P_A_MODE];
     float tex = p[P_A_TEXTURE];
+    int fz = (int)p[P_A_FREEZE];
+    if (fz && !o->frozen) { /* the last bar at the tempo, from a quarter of a second to 5 s */
+        float bar = 240.0f / (s->p[P_BPM] > 1 ? s->p[P_BPM] : 1) * s->fs;
+        o->frz_len = (int)(bar < 0.25f * s->fs ? 0.25f * s->fs : bar > 5.0f * s->fs ? 5.0f * s->fs : bar);
+        o->frz_w = o->cap_w, o->frz_pos = 0, o->frozen = 1;
+    } else if (!fz) {
+        o->frozen = 0;
+    }
     if (mode != o->last_mode) { o->want_grab = 1; o->last_mode = mode; }
     if (mode == OSC_LOOP || mode == OSC_WAVE) {
         float interval = mode == OSC_LOOP ? loop_regrab_seconds(tex) : (wave_scan_hz(tex) > 0 ? 1.0f / wave_scan_hz(tex) : 0);
-        if (interval > 0 || o->snap_silent) {
+        if ((interval > 0 || o->snap_silent) && !o->frozen) {
             o->timer -= n / s->fs;
             if (o->timer <= 0) o->want_grab = 1;
         }
@@ -920,6 +998,16 @@ static void osc_tick(Synth *s, int idx, float ratio, float freq)
     switch ((int)p[P_A_MODE]) {
     case OSC_LIVE: {
         float l = cap_get(o, 0, 0) * o->focus_gain, r = cap_get(o, 0, 1) * o->focus_gain;
+        float fx_to = o->frozen ? 1.0f : 0.0f;
+        if (o->frz_x != fx_to) { /* into or out of the frozen bar, over 10 ms */
+            float d = 100.0f / s->fs;
+            o->frz_x = o->frz_x < fx_to ? fminf(o->frz_x + d, fx_to) : fmaxf(o->frz_x - d, fx_to);
+        }
+        if (o->frz_x > 0 && o->frz_len > 0) {
+            float fl, fr;
+            frozen_read(o, &fl, &fr);
+            l += o->frz_x * (fl - l), r += o->frz_x * (fr - r);
+        }
         float tex = p[P_A_TEXTURE];
         if (tex > 0.01f) { /* sample-rate crush */
             o->dec_ph += 1.0f;
@@ -1495,6 +1583,7 @@ void synth_process(Synth *s, const float *inA, const float *inB, float *out, int
 
     for (int b0 = 0; b0 < frames; b0 += BLOCK) {
         int n = frames - b0 < BLOCK ? frames - b0 : BLOCK;
+        schedule_tick(s);
         lfo_apply(s, n);
         double beat0 = s->beat_pos;
         s->beat_pos += beat_inc * n;
@@ -1613,7 +1702,7 @@ void synth_process(Synth *s, const float *inA, const float *inB, float *out, int
                             (focus[o] == FOCUS_MUSIC && os->vad.state == VS_MUSIC);
                 os->focus_gain += match ? fstep : -fstep;
                 os->focus_gain = os->focus_gain > 1 ? 1 : os->focus_gain < 0 ? 0 : os->focus_gain;
-                if (match || os->focus_gain > 0) {
+                if ((match || os->focus_gain > 0) && !os->frozen) {
                     os->cap[os->cap_w * 2] = l;
                     os->cap[os->cap_w * 2 + 1] = r;
                     os->cap_w = (os->cap_w + 1) & (CAP_N - 1);

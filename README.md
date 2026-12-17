@@ -231,6 +231,7 @@ shows its pattern briefly, like `A  E(5,8) >2  1/8`.
 | hold L2 + left / right | rate: jump between 1/4, 1/8, 1/16 and 1/32 (right = faster; every rate is on the RHYTHM page) |
 | hold L2 + Y / X | gate length shorter / longer (a stutter: fewer / more ratchets) |
 | hold L2 + B | mute / unmute the selected voice (on a stutter ring: its mode) |
+| hold L2 + L1 / R1 | freeze voice A / B: it loops the last bar it heard and lets the radio go (again: back to the radio) |
 | tap L2 | grab a fresh slice for the selected voice (both voices when the cross rhythm is selected) |
 | hold R2 + D-pad | up/down: filter brighter / darker; left/right: morph toward A / B |
 | hold R2 + X / B | fold more / less |
@@ -241,14 +242,25 @@ shows its pattern briefly, like `A  E(5,8) >2  1/8`.
 | L1 / R1 | pitch down / up an octave (LOOP, WAVE and GRAIN voices) |
 | SELECT | tap tempo |
 | START | start / stop (any screen; see below) |
-| START + A | the selected ring's settings: its section on RHYTHM (a voice's ring or stutter) or CROSS (the cross ones) |
+| D-pad down from a stutter ring | the five stages (cross, filter, fold, echo, space): left / right between them, X / B its main amount, Y dice, up back to the rings |
+| START + A | the selected ring's or stage's settings in a pop-up over PLAY (see below) |
+| START + B | the selected ring's section on its EDIT page instead (RHYTHM, or CROSS for the cross rings) |
 | START + L1 / R1 | previous / next page (any screen): R1 goes to EDIT's RADIO page, L1 to AUDIO |
 | hold MENU + START | clean slate (any screen): both voices plain LIVE feeds, no effects |
 | hold MENU + SELECT | RAW in / out (any screen): the two stations untouched, with a crossfader |
+| hold MENU + L1 / R1 | undo / redo (any screen): the dice, F1 / F2, a clean slate, a scene, a new pattern |
+| hold MENU + A | record the output (any screen; see [Recording](#recording)); again to stop |
+| hold MENU + Y | the controls for the screen you're on (any screen): up / down scroll, any other button closes |
 | hold MENU | the audio pop-up (any screen; see below) |
-| MENU twice | quit (each tap counts as it's let go) |
+| tap MENU | quit: it asks first (A leaves; B, X, Y or MENU stay). A tap counts as it's let go |
 
-**EDIT** (RADIO, VOICES, RHYTHM, CROSS, ENGINE, MOD, MIX, AUDIO)
+**PLAY's pop-up (START + A):** the settings of the selected ring or stage in two columns over PLAY, while it plays
+on: a voice's ring shows that voice and its rhythm, a stutter ring the stutter and its rate, the cross ring the cross
+effects and the cross rhythm, a stage its own settings and its return level. The d-pad moves round them, X / B change
+the selected one (hold L2 for fine steps), Y rolls the dice on its section (MENU + L1 takes it back), and A (or START
++ A again) closes it.
+
+**EDIT** (RADIO, VOICES, RHYTHM, CROSS, ENGINE, MOD, MIX, SCENES, AUDIO)
 
 | Button | Action |
 |---|---|
@@ -264,6 +276,7 @@ shows its pattern briefly, like `A  E(5,8) >2  1/8`.
 | START + L1 / R1 | previous / next page, PLAY included (R1 on AUDIO or L1 on RADIO goes to PLAY) |
 | R2 | MIDI learn on the selected setting (VOICES, RHYTHM, CROSS, ENGINE, MOD and MIX): move a knob and it's that setting's CC; R2 again cancels, X while learning leaves the setting with no CC |
 | hold MENU + START | clean slate (see below) |
+| hold MENU + L1 / R1, A, Y | undo / redo, record, the controls, as on PLAY |
 | hold MENU | the audio pop-up (see below) |
 
 **VOICES, RHYTHM, CROSS, ENGINE and MOD** are in two columns. On VOICES, RHYTHM and MOD voice A is on the left and
@@ -319,7 +332,43 @@ other choices are kept in `audio.txt` for the next time; `RS_TUNE`, `RS_DRIVER` 
 `launch.sh` still win. A tap of MENU is still the first half of quitting, now when it's let go.
 
 **RADIO page:** A sends the selected station to voice A and B sends it to voice B. Y adds a URL, X deletes
-(press twice), L2 sets the station's kind (voice / music / sound), and R2 scans the directory.
+(press twice), L2 sets the station's kind (voice / music / sound), R2 scans the directory, and SELECT makes it a
+favourite or not (an amber `*` beside it; kept in `stations.txt` as `Name|URL|category|fav`). **MOD → RADIO SCAN → Scan Among**
+FAVOURITES keeps radio scan and the station hops (R2 + SELECT) to the favourites; ALL STATIONS uses them all.
+Stations can be MP3, AAC (HE-AAC included) or Ogg Vorbis / Opus: the format is told from the stream itself, and
+the status under a voice says which (`Playing AAC`) until a song title comes in (ICY titles, or an Ogg song's
+ARTIST and TITLE). The directory scan lists stations in all of them.
+
+**Station Hop (RHYTHM, under Wi-Fi Sync):** AT ONCE, NEXT BEAT, NEXT BAR or NEXT 2 BARS. Set to a line, a station
+chosen by hand (the RADIO page, a hop, a scene) connects in the background while the old one plays on, then crossfades
+in over 30 ms exactly on that line, so a change lands in time. A station that doesn't connect is let go and the old
+one stays. While the clock is stopped a station changes at once.
+
+**Freeze (L2 + L1 / R1 on PLAY, or VOICES → Freeze):** the voice keeps the last bar it heard (0.25 to 5 s), looped
+with a crossfaded seam, and stops listening to its station: change station, scan or hop the other voice while this
+one holds. LOOP and WAVE voices stop grabbing new slices; a frozen voice shows FROZEN over its ring. The dice leave
+Freeze alone; a clean slate lets go.
+
+**SCENES page:** eight scenes, each a whole sound (every setting but the tempo, sync, volume and the AUDIO page's,
+plus the two stations and the octave), and a sequence of them, kept in `scenes.txt`.
+
+| Button | On a scene | On a step of the sequence |
+|---|---|---|
+| A | recall it, on the CHANGE line | play the sequence from this step (again: stop) |
+| X | save the sound into it (press twice over a used one) | the next scene for this step |
+| B | name it | the scene before |
+| L2 + X / B | | the step's length: 1, 2, 4, 8 or 16 bars |
+| Y | clear it (press twice) | take the step out (the steps after it move up) |
+
+The settings along the bottom: **CHANGE** (AT ONCE, NEXT BEAT, NEXT BAR, NEXT 2 BARS or NEXT 4 BARS: when a recalled
+scene comes in while the clock runs), **GLIDE** (NONE, 1 BEAT, 1 BAR, 2 BARS, 4 BARS: amounts slide there from the
+line, choices and stations switch on it), **LOOP** (the sequence goes round, or stops on its last step) and
+**SEQUENCE** (A plays or stops it). The sequence starts on the next bar line and plays each step for its bars; a
+start from the downbeat starts it again from step 1. Each recall can be undone (MENU + L1).
+
+**Undo (MENU + L1 / R1):** 16 steps back of what changes a lot at once: the dice (F1, F2, R2 + L1 / R1, Y on a
+section), a clean slate, a new pattern, a recalled scene or a sequence started. Undo puts the settings and stations
+back as they were; redo goes forward again until something new is done.
 
 **Start / stop (tap START, from any screen):** stop fades all the sound out (the rhythms play on until it is
 silent, then stop); start begins on the downbeat and fades back in. The fade time is **RHYTHM → CLOCK →
@@ -332,6 +381,15 @@ pitch, crush, oscillator or drive, unmuted), the gate, stutter and cross rhythms
 are kept for when you turn them back on), and every effect goes neutral: cross-modulation, filter, EQ, drive, fold,
 crush, echo, space and width, with the MIX returns at unity, the limiter's push off and every LFO's depth at 0 (so
 radio scan stops and the voices glide home). Echo and reverb tails are cleared. Stations, volume, tempo, sync and the clock output stay. The sound fades out and back in over 10 ms, so it doesn't click.
+
+### Recording
+
+MENU + A, from any screen, records what you hear to `rec/RS_<date>_<time>.wav` in the app's folder, 24-bit at the
+engine's rate; MENU + A again stops. REC and the time show at the top of the screen. On the AUDIO page, under
+RECORDING: **Rec Stems** ON also writes voice A, voice B and the cross-modulation into files of their own beside it
+(`_A`, `_B`, `_X`), sample for sample with the mix; **Rec As Station** (ON by default) adds a finished recording to
+the station list (a sound, `file://rec/...`), so a voice can loop or slice it at once. Leaving the app finishes the
+file properly. The audio callback only copies into a ring; a thread of its own writes the card.
 
 ### RAW
 
@@ -615,7 +673,10 @@ compares with newer release tags, so there's no need to bump the source first. T
 ### Testing without the internet
 
 `tools/fake_icecast.py` generates a speech-like and a music-like MP3 stream and serves them the way Icecast
-does: ICY metadata, a redirect, a `.pls` playlist, a fake directory, and optional HTTPS with a throwaway CA.
+does: ICY metadata, a redirect, a `.pls` playlist, a fake directory, and optional HTTPS with a throwaway CA. With
+ffmpeg on the path it also serves the music as AAC, Ogg Vorbis and Ogg Opus (`/music.aac`, `/music.ogg`,
+`/music.opus`). `tools/mkcodectest.sh DIR` makes two-tone test files in each format, and
+`radioscan --decodetest FILE FORMAT RATE SECONDS [SKIP] ...` checks the decoder on them (CI runs both).
 `tools/gen_wav.py` writes test `.wav` files in each supported encoding.
 `radioscan --render <seconds> <out.wav> [param=value ...]` runs both streams through the synth offline.
 It reports level, the voice/music verdict for each stream, and DSP cost.
@@ -758,8 +819,8 @@ itself never touches the SD card on a button press.
 
 ## Limitations
 
-- MP3 streams only (plus local `.wav` files). AAC, Ogg/Opus and HLS (`.m3u8`) stations are skipped or reported as unsupported. The
-  directory scan only lists MP3 stations.
+- MP3, AAC (in ADTS: LC and HE-AAC v1 and v2) and Ogg (Vorbis or stereo Opus) streams, plus local `.wav` files.
+  FLAC, HLS (`.m3u8`), AAC in MP4 or LATM, and surround Opus stations are skipped or reported as unsupported.
 - Station URLs change over time. If a preset stops working, remove it (X twice on the RADIO page) or scan for
   a replacement.
 - The voice detector uses simple speech features (pauses between syllables, fricative bursts). It works well on
@@ -770,7 +831,17 @@ itself never touches the SD card on a button press.
 ## Credits
 
 - [minimp3](https://github.com/lieff/minimp3) (CC0) for MP3 decoding.
+- [faad2](https://github.com/knik0/faad2) 2.11.2 (GPL-2.0-or-later) for AAC, `third_party/faad2`.
+- [Opus](https://github.com/xiph/opus) 1.5.2 (BSD-3-Clause), the decoder, `third_party/opus`.
+- [stb_vorbis](https://github.com/nothings/stb) (public domain / MIT) for Ogg Vorbis, `third_party/stb_vorbis`.
 - [Mbed TLS](https://github.com/Mbed-TLS/mbedtls) (Apache-2.0) for HTTPS.
 - CA certificates from Mozilla via [certifi](https://github.com/certifi/python-certifi) (MPL-2.0).
 - Font rendered from DejaVu Sans Mono (Bitstream Vera license).
 - Station directory: [radio-browser.info](https://www.radio-browser.info), a free community database.
+
+## License
+
+RadioScan is free software under the [GNU General Public License, version 3](LICENSE) or (at your option) any later
+version. It is GPL because it decodes AAC streams with faad2 (GPL-2.0-or-later); version 3 because Mbed TLS's
+Apache-2.0 fits with GPLv3. The code it includes from others keeps its own license, as listed under Credits, in
+the folder it came in (`third_party/`).

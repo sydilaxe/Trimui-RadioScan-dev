@@ -8,6 +8,8 @@ a fake radio-browser directory and (optionally) HTTPS with a throwaway CA.
   python3 tools/fake_icecast.py --port 8765 [--tls-port 8766 --certdir DIR]
 
 Endpoints:  /speech.mp3  /music.mp3  /redirect  /list.pls  /json/stations/search?...
+            /music.aac  /music.ogg  /music.opus  (with ffmpeg on the path: AAC in ADTS with ICY metadata, and Ogg
+            Vorbis and Ogg Opus without, as Icecast serves them; looped, so each loop is a new chained Ogg stream)
 """
 import argparse
 import json
@@ -17,6 +19,8 @@ import socketserver
 import ssl
 import subprocess
 import threading
+import shutil
+import tempfile
 import time
 from http.server import BaseHTTPRequestHandler
 
@@ -35,6 +39,25 @@ def encode(sig):
     pcm = np.clip(sig * 32767, -32768, 32767).astype(np.int16)
     st = np.repeat(pcm[:, None], 2, axis=1).reshape(-1)
     return enc.encode(st.tobytes()) + enc.flush()
+
+
+CTYPES = {"mp3": "audio/mpeg", "aac": "audio/aac", "ogg": "application/ogg", "opus": "audio/ogg"}
+
+
+def encode_ffmpeg(sig, ext):
+    """AAC, Ogg Vorbis or Ogg Opus through ffmpeg, or None without it."""
+    if not shutil.which("ffmpeg"):
+        return None
+    codec = {"aac": ["-c:a", "aac", "-b:a", "96k", "-f", "adts"], "ogg": ["-c:a", "libvorbis", "-q:a", "3", "-f", "ogg"],
+             "opus": ["-c:a", "libopus", "-b:a", "96k", "-f", "ogg"]}[ext]
+    pcm = np.clip(sig * 32767, -32768, 32767).astype(np.int16)
+    st = np.repeat(pcm[:, None], 2, axis=1).reshape(-1)
+    with tempfile.TemporaryDirectory() as d:
+        out = os.path.join(d, "out." + ext)
+        subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-f", "s16le", "-ar", str(SR), "-ac", "2",
+                        "-i", "-", *codec, out], input=st.tobytes(), check=True)
+        with open(out, "rb") as f:
+            return f.read()
 
 
 def speech_like(seconds=30, seed=1):
@@ -112,7 +135,8 @@ class Handler(BaseHTTPRequestHandler):
                  "bitrate": 128, "tags": "talk,news", "countrycode": "NZ"},
                 {"name": "Fake Music", "url_resolved": f"http://{host}/music.mp3", "codec": "MP3", "bitrate": 128,
                  "tags": "ambient", "countrycode": "IS", "votes": 3, "geo": {"lat": 1.5}},
-                {"name": "AAC skip", "url_resolved": f"http://{host}/x.aac", "codec": "AAC", "bitrate": 64},
+                {"name": "Fake AAC", "url_resolved": f"http://{host}/music.aac", "codec": "AAC", "bitrate": 96},
+                {"name": "FLAC skip", "url_resolved": f"http://{host}/x.flac", "codec": "FLAC", "bitrate": 900},
             ]
             body = json.dumps(data).encode()
             self.send_response(200)
@@ -128,9 +152,10 @@ class Handler(BaseHTTPRequestHandler):
         if name not in STREAMS:
             self.send_error(404)
             return
-        icy = self.headers.get("Icy-MetaData") == "1"
+        ext = name.rsplit(".", 1)[-1]
+        icy = self.headers.get("Icy-MetaData") == "1" and ext in ("mp3", "aac")
         self.send_response(200)
-        self.send_header("Content-Type", "audio/mpeg")
+        self.send_header("Content-Type", CTYPES[ext])
         self.send_header("icy-name", name)
         self.send_header("icy-br", "128")
         if icy:
@@ -193,6 +218,10 @@ def main():
     a = ap.parse_args()
     STREAMS["speech.mp3"] = encode(speech_like())
     STREAMS["music.mp3"] = encode(music_like())
+    for ext in ("aac", "ogg", "opus"):
+        data = encode_ffmpeg(music_like(10), ext)
+        if data:
+            STREAMS["music." + ext] = data
     srv = Server(("127.0.0.1", a.port), Handler)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     if a.tls_port:

@@ -31,8 +31,12 @@ cross files, grouped by file): `src/main_trimui.c` (the platform layer: the scre
 `src/ui.c` (the `ui` state, the overlays and what every button does), `src/page_play.c` (PLAY and RAW),
 `src/page_edit.c` (the EDIT pages and the audio pop-up), `src/gfx.c` (drawing), `src/audio.c` (the live input,
 `make_sound`, the callbacks and the sound devices), `src/settings.c` (settings.cfg, the stations, the scan),
-`src/logic.c` (tempo, Wi-Fi sync, radio scan, the sticks and lights), `src/midimap.c` (the CC map and learn) and
-`src/main_test.c` (`--render` and the test modes). A function or variable stays `static` unless another file uses it.
+`src/logic.c` (tempo, Wi-Fi sync, radio scan, the sticks and lights), `src/midimap.c` (the CC map and learn),
+`src/scenes.c` (snapshots, undo / redo, the eight scenes and their sequence, `scenes.txt`), `src/page_scenes.c` (the
+SCENES page), `src/page_popup.c` (PLAY's settings pop-up, START + A), `src/help.c` (the controls overlay, MENU + Y,
+and the question before quitting), `src/rec.c` (recording to WAV: the callback only copies into a lock-free ring,
+a writer thread writes the files) and `src/main_test.c` (`--render` and the test modes; `--featuretest` covers undo,
+scenes on the bar, the sequence, freeze, hops, favourites, recording, the pop-ups, help and quit). A function or variable stays `static` unless another file uses it.
 The 640x480
 pages are drawn into a software surface as on the Miyoo and scaled to the screen with an SDL2 renderer; the TrimUI's
 buttons come in as MustardOS's "muOS-Keys" joystick (any other controller is ignored), with the Brick or
@@ -53,7 +57,11 @@ driver (`kdrv`, `snd-usb-audio-bk.ko` from `lib/brickio/kmod`, shipped in the pa
 needs Wi-Fi the whole time: it sets `RS_WIFI=1` before `ua_pin` and never calls `ua_wifi(0)`. `ua_stop` must run
 however `main` ends (it is also registered with `atexit`): the driver's safety net counts a run that never gets
 there as a crash and turns the driver off (`driver-off.txt`). Everything else (the synth in `src/dsp.c`, streams, stations, Wi-Fi sync, the updater) is shared with
-the Miyoo version: keep it the same so changes can be carried across in either direction. The updater differs in
+the Miyoo version: keep it the same so changes can be carried across in either direction. The stream decoders (`src/decode.c`: minimp3,
+faad2 for AAC, stb_vorbis and libopus for Ogg, with its own ADTS and Ogg page readers) came after the split from the
+Miyoo version, with the GPL-3.0-or-later license faad2 brings (`LICENSE`); the decoder libraries are in
+`third_party/` (faad2's `libfaad`, the decoder sources of Opus listed in `third_party/opus/SOURCES`, `stb_vorbis.c`),
+built into `libcodecs.a`. `radioscan --decodetest` checks them on `tools/mkcodectest.sh`'s files. The updater differs in
 one place: it fetches the release file `RadioScan-mustardos.muxapp`.
 
 `src/midi.c` is USB MIDI on brickio: notes, bend and CCs queued for the main thread (the CC map and MIDI learn,

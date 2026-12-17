@@ -1,4 +1,4 @@
-/* Station list (stations.txt: "Name|URL" per line; a URL can also be a local file:// .wav) and the online directory scanner
+/* Station list (stations.txt: "Name|URL|category|fav" per line, the last two optional; a URL can also be a local file:// .wav) and the online directory scanner
  * (radio-browser.info, a free community database of internet radio stations). */
 #ifndef STATIONS_H
 #define STATIONS_H
@@ -10,6 +10,7 @@ typedef struct {
     char url[512];
     char info[64]; /* genre / bitrate / country, shown in scan results */
     int cat;       /* CAT_ANY / CAT_VOICE / CAT_MUSIC / CAT_SOUND (see dsp.h) */
+    int fav;       /* a favourite: "Name|URL|category|fav" (radio scan can keep to them) */
 } Station;
 
 typedef struct {
@@ -33,7 +34,7 @@ typedef struct { const char *tag; int cat; } ScanGenre;
 extern const ScanGenre scan_genres[];
 extern const int scan_genre_count;
 
-/* Blocking directory query. kind: 0 = by tag, 1 = by name, 2 = random. Fills `out` with MP3 stations. */
+/* Blocking directory query. kind: 0 = by tag, 1 = by name, 2 = random. Fills `out` with the stations RadioScan plays: MP3, AAC, Ogg Vorbis and Opus. */
 int directory_search(int kind, const char *query, StationList *out, char *err, int errlen);
 
 #endif
