@@ -1,0 +1,1390 @@
+/* main_test.c: --render and the test modes: --syncsim, --joytest, --miditest, --inputtest, --uitest, --routetest,
+ * --jumptest, --ledtest. CI runs them (.github/workflows/build.yml). */
+#include "app.h"
+
+/* ================================================================== offline render (testing) */
+
+static void write_wav_header(FILE *f, long data_bytes)
+{
+    unsigned char h[44];
+    unsigned v32;
+    unsigned short v16;
+    memcpy(h, "RIFF", 4);
+    v32 = (unsigned)(data_bytes + 36); memcpy(h + 4, &v32, 4);
+    memcpy(h + 8, "WAVEfmt ", 8);
+    v32 = 16; memcpy(h + 16, &v32, 4);
+    v16 = 1; memcpy(h + 20, &v16, 2);
+    v16 = 2; memcpy(h + 22, &v16, 2);
+    v32 = (unsigned)audio_rate; memcpy(h + 24, &v32, 4);
+    v32 = (unsigned)audio_rate * 4; memcpy(h + 28, &v32, 4);
+    v16 = 4; memcpy(h + 32, &v16, 2);
+    v16 = 16; memcpy(h + 34, &v16, 2);
+    memcpy(h + 36, "data", 4);
+    v32 = (unsigned)data_bytes; memcpy(h + 40, &v32, 4);
+    fseek(f, 0, SEEK_SET);
+    fwrite(h, 44, 1, f);
+}
+
+/* radioscan --render <seconds> <out.wav> [key=value ...] [note=N] [grab=1] [dice=0|1|2] */
+int offline_render(int argc, char **argv)
+{
+    double secs = atof(argv[2]);
+    audio_rate = getenv("RS_RATE") ? atoi(getenv("RS_RATE")) : 48000;
+    syn = synth_create(audio_rate);
+    st[0] = stream_create(audio_rate);
+    st[1] = stream_create(audio_rate);
+    st_next[0] = stream_create(audio_rate);
+    st_next[1] = stream_create(audio_rate);
+    init_common();
+    for (int i = 4; i < argc; i++) {
+        char k[64];
+        float v;
+        if (sscanf(argv[i], "%63[^=]=%f", k, &v) != 2) continue;
+        if (!strcmp(k, "note")) { synth_note_on(syn, (int)v); continue; }
+        if (!strcmp(k, "grab")) { synth_grab(syn, -1); continue; }
+        if (!strcmp(k, "dice")) { synth_dice(syn, (int)v); continue; }
+        if (!strcmp(k, "raw")) { raw_on = v != 0; continue; }
+        if (!strcmp(k, "raw_xf")) { raw_xf = v; continue; }
+        for (int p = 0; p < P_COUNT; p++)
+            if (!strcmp(param_info[p].key, k)) synth_set_param(syn, p, v);
+    }
+    for (int i = 0; i < 200; i++) {
+        int ready = 1;
+        for (int o = 0; o < 2; o++) {
+            StreamState s = stream_state(st[o]);
+            if (s == ST_CONNECTING || s == ST_BUFFERING) ready = 0;
+        }
+        if (ready) break;
+        SDL_Delay(100);
+    }
+    for (int o = 0; o < 2; o++) {
+        char m[160];
+        stream_status(st[o], m, sizeof m);
+        fprintf(stderr, "OSC %c: %s (%d Hz, %d kbps)\n", 'A' + o, m, stream_src_rate(st[o]), stream_bitrate(st[o]));
+    }
+    FILE *f = fopen(argv[3], "wb");
+    if (!f) return 1;
+    write_wav_header(f, 0);
+    long frames = (long)(secs * audio_rate);
+    int16_t pcm[1024 * 2];
+    double peak = 0, sum = 0;
+    Uint32 dsp_ms = 0;
+    for (long done = 0; done < frames; done += 1024) {
+        Uint32 t0 = SDL_GetTicks();
+        audio_cb(NULL, (Uint8 *)pcm, sizeof pcm);
+        dsp_ms += SDL_GetTicks() - t0;
+        for (int i = 0; i < 2048; i++) { double v = pcm[i] / 32768.0; sum += v * v; if (fabs(v) > peak) peak = fabs(v); }
+        fwrite(pcm, sizeof pcm, 1, f);
+        if (!getenv("RS_FAST")) SDL_Delay(1024 * 1000 / audio_rate); /* real time so the network keeps up */
+    }
+    write_wav_header(f, frames / 1024 * 1024 * 4);
+    fclose(f);
+    fprintf(stderr, "rendered %.1fs: peak %.3f rms %.4f, dsp %.1f%% of real time\n", secs, peak,
+            sqrt(sum / (frames * 2.0)), 100.0 * dsp_ms / (secs * 1000.0));
+    static const char *const vs[] = {"silent", "music", "voice"};
+    for (int o = 0; o < 2; o++) {
+        char t[256];
+        stream_title(st[o], t, sizeof t);
+        fprintf(stderr, "OSC %c: voice sense %.2f (%s), title \"%s\"\n", 'A' + o, synth_speechness(syn, o),
+                vs[synth_voice_state(syn, o)], t);
+    }
+    stream_destroy(st[0]);
+    stream_destroy(st[1]);
+    stream_destroy(st_next[0]);
+    stream_destroy(st_next[1]);
+    synth_destroy(syn);
+    return 0;
+}
+
+/* Wi-Fi sync over a simulated network: a leader 1.7 steps ahead whose
+ * packets arrive 3 ms late at best and up to 40 ms later at random (one in
+ * twenty held 100 ms, as for a power-saving unit), read only every 33 ms,
+ * with the audio made in 1024-frame buffers. echo: the leader echoes our
+ * packets (a current unit), or not (an older one). Returns how far the
+ * follower is heard from the leader over the last 4 of 20 s, in ms. */
+#define SIM_RATE 48000
+static unsigned sim_rand = 12345;
+static double sim_jitter(void)
+{
+    sim_rand = sim_rand * 1103515245u + 12345u;
+    double u = (sim_rand >> 8) / 16777216.0;
+    return 3000.0 + (u < 0.05 ? 100000.0 : u * 40000.0);
+}
+
+typedef struct {
+    uint8_t b[SYNC_PKT_LEN];
+    uint64_t at;
+    int live;
+} SimPkt;
+
+static void sim_sync(int echo, double *mean_ms, double *worst_ms, float *delay)
+{
+    const double bpm = 120.0, spu = bpm / 15e6; /* 16ths per us */
+    const uint64_t off = 987654321ULL;           /* the leader's clock runs elsewhere */
+    const int buf = 1024;
+    if (syn) synth_destroy(syn);
+    syn = synth_create(SIM_RATE);
+    synth_set_param(syn, P_SYNC, (float)SYNC_FOLLOW);
+    synth_set_param(syn, P_BPM, 97.0f);
+    sync_core_init(&sync_clock, 100);
+    aclock_init(SIM_RATE, 0);
+    static float zin[2 * 1024], zout[2 * 1024];
+    SimPkt q[64];
+    memset(q, 0, sizeof q);
+    uint64_t heard_mine = 0, heard_mine_at = 0;
+    double sum = 0, worst = 0;
+    int n = 0;
+    uint64_t next_cb = 0, next_poll = 0, next_lead = 7000, next_mine = 57000;
+    for (uint64_t t = 0; t < 20000000ULL; t += 250) {
+        double lead_pos = 1.7 + spu * (double)t, wire_pos = lead_pos + SYNC_WIRE_LEAD_US * spu;
+        if (t >= next_cb) { /* the audio device asks for a buffer */
+            aclock_request(t, buf);
+            synth_process(syn, zin, zin, zout, buf);
+            aclock_made(buf, synth_position(syn), synth_steps_per_frame(syn));
+            next_cb += (uint64_t)(buf * 1e6 / SIM_RATE);
+        }
+        if (t >= next_lead) { /* the leader sends */
+            next_lead += 100000;
+            for (int i = 0; i < 64; i++)
+                if (!q[i].live) {
+                    uint8_t *b = q[i].b;
+                    uint64_t ts = t + off;
+                    float fb = (float)bpm;
+                    uint32_t id = 7;
+                    memset(b, 0, sizeof q[i].b);
+                    memcpy(b, "HI5S", 4);
+                    b[4] = 1, b[5] = 1, b[6] = SYNC_LEAD;
+                    memcpy(b + 8, &id, 4);
+                    memcpy(b + 12, &fb, 4);
+                    memcpy(b + 16, &wire_pos, 8);
+                    memcpy(b + 24, &ts, 8);
+                    if (echo && heard_mine_at && t - heard_mine_at < 1000000) {
+                        uint32_t me = 100, hold = (uint32_t)(t - heard_mine_at);
+                        b[7] = 1;
+                        memcpy(b + 32, &me, 4);
+                        memcpy(b + 36, &heard_mine, 8);
+                        memcpy(b + 44, &hold, 4);
+                    }
+                    q[i].at = t + (uint64_t)sim_jitter();
+                    q[i].live = 1;
+                    break;
+                }
+        }
+        if (t >= next_mine) { /* we send; the leader hears it a trip later */
+            next_mine += 100000;
+            uint8_t b[SYNC_PKT_LEN];
+            sync_make_packet(b, t);
+            memcpy(&heard_mine, b + 24, 8);
+            heard_mine_at = t + (uint64_t)sim_jitter();
+        }
+        if (t >= next_poll) { /* the screen's frame reads what has come in */
+            next_poll += 33000;
+            for (int i = 0; i < 64; i++)
+                if (q[i].live && q[i].at <= t) {
+                    sync_handle_packet(q[i].b, SYNC_PKT_LEN, q[i].at);
+                    q[i].live = 0;
+                }
+        }
+        if (t >= 16000000ULL && t % 10000 == 0) {
+            double mine;
+            if (aclock_position(t, &mine)) {
+                double e = fmod(lead_pos - mine, 16.0);
+                if (e > 8)
+                    e -= 16;
+                if (e <= -8)
+                    e += 16;
+                e = fabs(e / spu / 1000.0);
+                sum += e;
+                worst = e > worst ? e : worst;
+                n++;
+            }
+        }
+    }
+    *mean_ms = n ? sum / n : 1e9;
+    *worst_ms = worst;
+    *delay = sync_status()->delay_ms;
+}
+
+/* --syncsim: the simulated network above, with a current leader and an older one */
+int sync_sim(void)
+{
+    double mean, worst;
+    float delay;
+    sim_sync(1, &mean, &worst, &delay);
+    printf("sync timing: packets 3-43 ms late, read every 33 ms -> off by %.2f ms on average, %.2f at worst, "
+           "trip measured %.1f ms (want under 1 and 2: %d)\n",
+           mean, worst, delay, mean < 1.0 && worst < 2.0);
+    int ok = mean < 1.0 && worst < 2.0;
+    sim_sync(0, &mean, &worst, &delay);
+    printf("sync timing, a leader without echo: off by %.2f ms on average (want under 6: %d)\n", mean, mean < 6.0);
+    return ok && mean < 6.0 ? 0 : 1;
+}
+
+
+#ifndef RS_DEVICE
+/* --joytest: MustardOS's buttons, hat and sticks on a Brick Pro through SDL's virtual joystick, checked against what the
+ * app does with them (desktop builds only: the device's SDL2 may be older than the virtual joystick) */
+static SDL_Joystick *jt;
+static void jt_pump(void)
+{
+    SDL_Event e;
+    SDL_JoystickUpdate();
+    while (SDL_PollEvent(&e)) on_event(&e, SDL_GetTicks());
+}
+static void jt_button(int n, int down) { SDL_JoystickSetVirtualButton(jt, n, (Uint8)down); jt_pump(); }
+static void jt_axis(int n, int v) { SDL_JoystickSetVirtualAxis(jt, n, (Sint16)v); jt_pump(); }
+static void jt_hat(int v) { SDL_JoystickSetVirtualHat(jt, 0, (Uint8)v); jt_pump(); }
+
+int joy_test(void)
+{
+    if (SDL_Init(SDL_INIT_JOYSTICK | SDL_INIT_EVENTS) < 0) { fprintf(stderr, "SDL_Init: %s\n", SDL_GetError()); return 1; }
+    audio_rate = 48000;
+    syn = synth_create(audio_rate);
+    for (int o = 0; o < 2; o++) st[o] = stream_create(audio_rate), st_next[o] = stream_create(audio_rate);
+    init_common();
+    ui.screen = SCR_PLAY;
+    ui.running = 1;
+    joy_map_init();
+    /* MustardOS on a Brick Pro: its "muOS-Keys" controller (vendor "mu", product 3), numbered as MustardOS's
+     * tui-brick-pro map, L2 and R2 as buttons, the sticks as axes 0, 1 and 2, 3 */
+    SDL_VirtualJoystickDesc d;
+    SDL_zero(d);
+    d.version = SDL_VIRTUAL_JOYSTICK_DESC_VERSION;
+    d.type = SDL_JOYSTICK_TYPE_GAMECONTROLLER;
+    d.naxes = 4, d.nbuttons = 18, d.nhats = 1;
+    d.vendor_id = 0x756d, d.product_id = 3;
+    d.name = "muOS-Keys";
+    int idx = SDL_JoystickAttachVirtualEx(&d);
+    jt = idx >= 0 ? SDL_JoystickOpen(idx) : NULL;
+    if (!jt) { fprintf(stderr, "virtual joystick: %s\n", SDL_GetError()); return 1; }
+    jt_pump(); /* the device arrives: opened and recognised */
+    int ok = 1, r;
+#define JT_CHECK(what, cond) (r = (cond), ok &= r, printf("joy %s: %d\n", what, r))
+    int was_running = synth_running(syn);
+    jt_button(14, 1), jt_button(14, 0);
+    JT_CHECK("START (14) tapped starts / stops", synth_running(syn) != was_running && ui.screen == SCR_PLAY);
+    jt_button(14, 1), jt_button(14, 0);
+    jt_button(14, 1), jt_button(10, 1), jt_button(10, 0);
+    JT_CHECK("START + R1 opens EDIT's first page", ui.screen == SCR_EDIT && ui.tab == 0 && ui.held[B_START]);
+    jt_button(9, 1), jt_button(9, 0), jt_button(14, 0);
+    JT_CHECK("START + L1 back to PLAY, without starting / stopping", ui.screen == SCR_PLAY && synth_running(syn) == was_running);
+    ui.screen = SCR_EDIT;
+    int tab = ui.tab;
+    jt_button(10, 1), jt_button(10, 0);
+    JT_CHECK("R1 (10) next page", ui.tab == (tab + 1) % TAB_COUNT);
+    jt_button(9, 1), jt_button(9, 0);
+    JT_CHECK("L1 (9) page back", ui.tab == tab);
+    static const struct { int n, b; const char *what; } face[] = {
+        {5, B_B, "B (5)"}, {6, B_A, "A (6)"}, {8, B_Y, "Y (8)"}, {7, B_X, "X (7)"}, {13, B_SELECT, "SELECT (13)"}};
+    ui.screen = SCR_PLAY;
+    for (int i = 0; i < 5; i++) {
+        jt_button(face[i].n, 1);
+        int held = ui.held[face[i].b];
+        jt_button(face[i].n, 0);
+        JT_CHECK(face[i].what, held && !ui.held[face[i].b]);
+    }
+    { /* F1 (16): new patterns, each rhythm still on or off; F2 (17): the dice on the sound */
+        float before[SEQ_COUNT][4], after_on[SEQ_COUNT];
+        for (int q = 0; q < SEQ_COUNT; q++) {
+            synth_set_param(syn, SEQ_PARAM(q, 0), (float)(q & 1));
+            for (int f = 0; f < 4; f++) before[q][f] = synth_get_param(syn, SEQ_PARAM(q, f));
+        }
+        int changed = 0, kept = 1;
+        for (int t = 0; t < 4 && !changed; t++) { /* a roll can land on the same pattern; four in a row all can't */
+            jt_button(16, 1), jt_button(16, 0);
+            for (int q = 0; q < SEQ_COUNT; q++) {
+                after_on[q] = synth_get_param(syn, SEQ_PARAM(q, 0));
+                kept &= after_on[q] == before[q][0];
+                for (int f = 1; f < 4; f++) changed |= synth_get_param(syn, SEQ_PARAM(q, f)) != before[q][f];
+                kept &= synth_get_param(syn, SEQ_PARAM(q, 2)) <= synth_get_param(syn, SEQ_PARAM(q, 1));
+            }
+        }
+        JT_CHECK("F1 (16) new patterns, on/off kept", changed && kept);
+        float size_a = synth_get_param(syn, P_A_SIZE), size_b = synth_get_param(syn, P_B_SIZE);
+        jt_button(17, 1), jt_button(17, 0);
+        JT_CHECK("F2 (17) dice on the sound",
+                 synth_get_param(syn, P_A_SIZE) != size_a || synth_get_param(syn, P_B_SIZE) != size_b);
+    }
+    jt_hat(SDL_HAT_RIGHT);
+    int right = ui.held[B_RIGHT];
+    jt_hat(SDL_HAT_RIGHTUP);
+    int both = ui.held[B_RIGHT] && ui.held[B_UP];
+    jt_hat(SDL_HAT_CENTERED);
+    JT_CHECK("d-pad hat", right && both && !ui.held[B_RIGHT] && !ui.held[B_UP]);
+    jt_button(11, 1);
+    int l2 = ui.held[B_L2];
+    jt_button(11, 0);
+    JT_CHECK("L2 (11)", l2 && !ui.held[B_L2]);
+    jt_button(12, 1);
+    int r2 = ui.held[B_R2];
+    jt_button(12, 0);
+    JT_CHECK("R2 (12)", r2 && !ui.held[B_R2]);
+    jt_axis(0, 32767);
+    int sa = sweep[0] == 1.0f && !ui.held[B_RIGHT]; /* the stick sweeps; it is no longer a d-pad */
+    jt_axis(1, -32767);
+    int sb = sweep[1] == -1.0f && !ui.held[B_UP];
+    jt_axis(0, 4000); /* inside the dead zone */
+    jt_axis(1, 0);
+    JT_CHECK("left stick sweeps A across, B up / down", sa && sb && sweep[0] == 0.0f && sweep[1] == 0.0f);
+    JT_CHECK("sweep: half the list either way, a station at a time near the centre, held on a boundary",
+             sweep_offset(1, 21, 0) == 10 && sweep_offset(-1, 21, 0) == -10 && sweep_offset(0.3f, 21, 0) == 1 &&
+             sweep_offset(1, 3, 0) == 1 && sweep_offset(0.51f, 21, 2) == 2 && sweep_offset(0.6f, 21, 2) == 4);
+    { /* the right stick plays morph and the filter by hand and springs back, the settings untouched */
+        static float in0[512 * 2], out0[512 * 2];
+        synth_set_param(syn, P_MORPH, 0.25f);
+        synth_set_param(syn, P_TONE, 0);
+        jt_axis(2, 32767), jt_axis(3, -32767);
+        rstick_apply();
+        audio_lock();
+        for (int i = 0; i < 40; i++) synth_process(syn, in0, in0, out0, 512);
+        float m1 = synth_played_param(syn, P_MORPH), t1 = synth_played_param(syn, P_TONE);
+        jt_axis(2, 0), jt_axis(3, 0);
+        rstick_apply();
+        for (int i = 0; i < 40; i++) synth_process(syn, in0, in0, out0, 512);
+        float m0 = synth_played_param(syn, P_MORPH), t0 = synth_played_param(syn, P_TONE);
+        audio_unlock();
+        JT_CHECK("right stick (2, 3) morphs to B and opens the filter, then springs back",
+                 m1 > 0.99f && t1 > 0.99f && fabsf(m0 - 0.25f) < 1e-3f && fabsf(t0) < 1e-3f &&
+                     synth_get_param(syn, P_MORPH) == 0.25f && synth_get_param(syn, P_TONE) == 0);
+        synth_set_param(syn, P_MORPH, 0);
+    }
+    { /* hold MENU: the audio pop-up, over any page; its release doesn't quit; B closes it; MENU + START isn't a tap */
+        jt_button(15, 1);
+        int opened = uap_menu_tick(SDL_GetTicks() + UAP_HOLD_MS) == UAP_MENU_OPEN && uap_is_open();
+        jt_button(15, 0);
+        int stays = ui.running && uap_is_open();
+        int oct = ui.octave;
+        Uint32 t = SDL_GetTicks();
+        button(B_L1, 1, t), button(B_L1, 0, t); /* the pop-up's, not PLAY's octave */
+        button(B_B, 1, t), button(B_B, 0, t);
+        int closed = !uap_is_open() && ui.octave == oct;
+        jt_button(15, 1), button(B_START, 1, t), button(B_START, 0, t);
+        jt_button(15, 0);
+        int combo = ui.running && !ui.menu_armed;
+        JT_CHECK("hold MENU (15): the audio pop-up, B closes it, MENU + START no tap", opened && stays && closed && combo);
+    }
+    jt_button(15, 1), jt_button(15, 0);
+    int running = ui.running;
+    jt_button(15, 1), jt_button(15, 0);
+    JT_CHECK("MENU (15) twice quits", running && !ui.running);
+    setenv("RS_JOYMAP", "A=0,B=1", 1);
+    joy_map_init();
+    ui.screen = SCR_PLAY;
+    jt_button(0, 1);
+    int a = ui.held[B_A];
+    jt_button(0, 0);
+    JT_CHECK("RS_JOYMAP=A=0,B=1", a && joy_map[PAD_MUOS_BRICKPRO][1] == B_B);
+
+    /* any other controller (the TrimUI's own one under MustardOS's) is not read, or a press would arrive twice */
+    unsetenv("RS_JOYMAP");
+    joy_map_init();
+    int oidx = SDL_JoystickAttachVirtual(SDL_JOYSTICK_TYPE_GAMECONTROLLER, 6, 11, 1);
+    SDL_Joystick *oj = oidx >= 0 ? SDL_JoystickOpen(oidx) : NULL;
+    jt_pump();
+    int twice = 0;
+    if (oj) {
+        ui.screen = SCR_PLAY;
+        SDL_JoystickSetVirtualButton(oj, 1, 1), jt_pump();
+        twice = ui.held[B_A];
+        SDL_JoystickSetVirtualButton(oj, 1, 0), jt_pump();
+    }
+    JT_CHECK("another controller ignored", oj != NULL && !twice);
+    /* the lit buttons under the screen are MustardOS's 0 and 1; 2 and 3 are volume, not F1 / F2 */
+    JT_CHECK("MustardOS F1 (0), F2 (1); volume (2, 3) left alone",
+             joy_map[PAD_MUOS_BRICKPRO][0] == B_F1 && joy_map[PAD_MUOS_BRICKPRO][1] == B_F2 &&
+                 joy_map[PAD_MUOS_BRICKPRO][2] == B_NONE && joy_map[PAD_MUOS_BRICKPRO][3] == B_NONE);
+    printf("joytest: %s\n", ok ? "all good" : "FAILED");
+    if (oj) SDL_JoystickClose(oj);
+    SDL_JoystickDetachVirtual(oidx);
+    SDL_JoystickClose(jt);
+    SDL_JoystickDetachVirtual(idx);
+    SDL_Quit();
+    return !ok;
+}
+#endif
+
+/* the synth run for a while with no radio, as the audio callback runs it */
+static void mt_render(int frames)
+{
+    static float z[2048 * 2], o[2048 * 2];
+    while (frames > 0) {
+        int n = frames > 1024 ? 1024 : frames;
+        synth_process(syn, z, z, o, n);
+        frames -= n;
+    }
+}
+
+static void mt_fresh(int mode, int clock_only, float lat)
+{
+    synth_set_running(syn, 0);
+    synth_set_clock_rate(syn, 1.0);
+    synth_set_position(syn, 0);
+    synth_set_param(syn, P_BPM, 80);
+    synth_set_param(syn, P_MIDI, (float)mode);
+    synth_set_param(syn, P_MIDI_START, (float)clock_only);
+    synth_set_param(syn, P_MIDI_START_OUT, 1);
+    synth_set_param(syn, P_MIDI_IN_DIV, CLKDIV_X1);
+    synth_set_param(syn, P_MIDI_OUT_DIV, CLKDIV_X1);
+    midi_reset();
+    clock_latency(lat);
+    mt_render(48000); /* the stop's fade over */
+}
+
+/* the MIDI clock (the RHYTHM page's MIDI Clock and Start/Stop), the tight clock in, and the Brick link */
+static int clock_test(void)
+{
+    enum { RATE = 48000 };
+    midi_set_host(&midi_clock);
+    const uint8_t start = 0xfa, stop = 0xfc, tick = 0xf8;
+    /* AUTO follows and sends, SEND only sends, FOLLOW only follows, OFF neither */
+    int got[NMIDIMODE][2], modes_ok = 1;
+    static const int want[NMIDIMODE][2] = {{1, 1}, {0, 1}, {1, 0}, {0, 0}};
+    uint64_t t = 1000000;
+    for (int m = 0; m < NMIDIMODE; m++) {
+        mt_fresh(m, 0, 0.f);
+        midi_feed_at(&start, 1, t);
+        for (int i = 0; i < 48; i++) {
+            t += 20833;
+            midi_feed_at(&tick, 1, t);
+            mt_render(1000);
+        }
+        got[m][0] = midi_following() && synth_running(syn);
+        midi_feed_at(&stop, 1, t);
+        mt_fresh(m, 0, 0.f);
+        synth_set_running(syn, 1);
+        uint8_t out[64];
+        int ticks = 0;
+        for (int i = 0; i < 100; i++) {
+            mt_render(RATE / 100);
+            t += 10000;
+            int n = midi_clock_step(t, out, sizeof out);
+            for (int k = 0; k < n; k++)
+                ticks += out[k] == 0xf8;
+        }
+        synth_set_running(syn, 0);
+        midi_clock_step(t + 10000, out, sizeof out);
+        got[m][1] = ticks > 0;
+        modes_ok &= got[m][0] == want[m][0] && got[m][1] == want[m][1];
+    }
+    printf("miditest modes (follows, sends): AUTO %d %d, SEND %d %d, FOLLOW %d %d, OFF %d %d: %d\n", got[0][0],
+           got[0][1], got[1][0], got[1][1], got[2][0], got[2][1], got[3][0], got[3][1], modes_ok);
+
+    /* clock out: 24 a quarter note at 120 BPM, with START and STOP */
+    mt_fresh(MIDI_AUTO, 0, 0.f);
+    synth_set_param(syn, P_BPM, 120);
+    synth_set_running(syn, 1);
+    int ticks_out = 0, starts = 0, stops = 0;
+    uint8_t out[64];
+    for (int i = 0; i < 400; i++) {
+        mt_render(RATE / 100);
+        t += 10000;
+        int n = midi_clock_step(t, out, sizeof out);
+        for (int k = 0; k < n; k++)
+            ticks_out += out[k] == 0xf8, starts += out[k] == 0xfa;
+    }
+    synth_set_running(syn, 0);
+    int n = midi_clock_step(t + 10000, out, sizeof out);
+    for (int k = 0; k < n; k++)
+        stops += out[k] == 0xfc;
+    int out_ok = starts == 1 && abs(ticks_out - 192) <= 1 && stops == 1;
+    printf("miditest clock out: START %d, %d ticks in 4 s at 120 BPM (want 192), STOP %d: %d\n", starts, ticks_out,
+           stops, out_ok);
+
+    /* clock only: START and STOP pass by, the tempo still follows */
+    mt_fresh(MIDI_AUTO, 1, 0.f);
+    midi_feed_at(&start, 1, t);
+    int start_ignored = !synth_running(syn);
+    for (int i = 0; i < 48; i++) {
+        t += 20833;
+        midi_feed_at(&tick, 1, t);
+        mt_render(1000);
+    }
+    int tempo = midi_following() && fabsf(synth_get_param(syn, P_BPM) - 120.f) < 0.2f;
+    synth_set_running(syn, 1); /* started by hand */
+    midi_feed_at(&stop, 1, t);
+    int stop_ignored = synth_running(syn);
+    int only_ok = start_ignored && stop_ignored && tempo;
+    printf("miditest clock only: START ignored %d, STOP ignored %d, the tempo followed %d: %d\n", start_ignored,
+           stop_ignored, tempo, only_ok);
+
+    /* IN DIV 1/2: a 120 BPM clock in plays the rhythms at 60; OUT DIV x2 with START OUT off: 48 ticks a beat out,
+     * and no START or STOP */
+    mt_fresh(MIDI_AUTO, 0, 0.f);
+    synth_set_param(syn, P_MIDI_IN_DIV, CLKDIV_HALF);
+    midi_feed_at(&start, 1, t);
+    for (int i = 0; i < 96; i++) {
+        t += 20833;
+        midi_feed_at(&tick, 1, t);
+        mt_render(1000);
+    }
+    float half = synth_get_param(syn, P_BPM);
+    midi_feed_at(&stop, 1, t);
+    mt_fresh(MIDI_AUTO, 0, 0.f);
+    synth_set_param(syn, P_BPM, 120);
+    synth_set_param(syn, P_MIDI_OUT_DIV, CLKDIV_X2);
+    synth_set_param(syn, P_MIDI_START_OUT, 0);
+    synth_set_running(syn, 1);
+    int dticks = 0, dstarts = 0, dstops = 0;
+    for (int i = 0; i < 200; i++) {
+        mt_render(RATE / 100);
+        t += 10000;
+        int k = midi_clock_step(t, out, sizeof out);
+        for (int j = 0; j < k; j++)
+            dticks += out[j] == 0xf8, dstarts += out[j] == 0xfa;
+    }
+    synth_set_running(syn, 0);
+    n = midi_clock_step(t + 10000, out, sizeof out);
+    for (int k = 0; k < n; k++)
+        dstops += out[k] == 0xfc;
+    int div_ok = fabsf(half - 60.f) < 0.5f && abs(dticks - 192) <= 1 && !dstarts && !dstops;
+    printf("miditest clock divide: IN DIV 1/2 plays a 120 BPM clock at %.1f (want 60), OUT DIV x2 sends %d ticks in "
+           "2 s at 120 BPM (want 192), START OUT off: START %d STOP %d: %d\n", half, dticks, dstarts, dstops, div_ok);
+    mt_fresh(MIDI_AUTO, 0, 0.f);
+
+    /* plain MIDI clock at 250 BPM (a tick every 10 ms), each up to 2 ms late at random: how much the sound
+     * wobbles around its average offset */
+    mt_fresh(MIDI_AUTO, 0, 0.f);
+    t = 20000000;
+    midi_feed_at(&start, 1, t);
+    mt_render(64);
+    static double tk_err[24 * 8];
+    int ne = 0;
+    for (int i = 1; i <= 24 * 32; i++) {
+        int late = rand() % (int)(0.002 * RATE + 1);
+        mt_render(late);
+        midi_feed_at(&tick, 1, t + 10000 + (uint64_t)late * 1000000 / RATE);
+        mt_render(RATE / 100 - late);
+        t += 10000;
+        if (i > 24 * 24 && ne < 24 * 8)
+            tk_err[ne++] = synth_position(syn) - i / 6.0;
+    }
+    midi_feed_at(&stop, 1, t);
+    double mean = 0.0, wob = 0.0;
+    for (int k = 0; k < ne; k++)
+        mean += tk_err[k] / ne;
+    for (int k = 0; k < ne; k++)
+        wob = fmax(wob, fabs(tk_err[k] - mean));
+    double tick_ms = wob * 15000.0 / 250.0;
+    float bpm250 = synth_get_param(syn, P_BPM);
+    int tick_ok = tick_ms < 0.5 && fabsf(bpm250 - 250.f) < 0.5f;
+    printf("miditest clock in at 250 BPM: the tempo %.1f, the sound within %.3f ms of steady (want under 0.5): %d\n",
+           bpm250, tick_ms, tick_ok);
+
+    /* the link: a leader sends where its sound is every 20 ms; this one, stopped, joins it mid-song and holds it */
+    static const double tempos[] = {137.37, 200.0, 224.5, 250.0};
+    double worst_at[4], worst_ms = 0.0, bpm = 0.0, lat = 1024.0 / RATE, lead0 = 37.25;
+    int joined = 1, exact = 1;
+    uint8_t msg[16];
+    for (int k = 0; k < 4; k++) {
+        bpm = tempos[k];
+        mt_fresh(MIDI_AUTO, 0, (float)lat);
+        t = 5000000;
+        double worst = 0.0;
+        for (int i = 0; i < 400; i++) { /* 8 s */
+            double lead = lead0 + (double)(t - 5000000) * 1e-6 * bpm / 15.0;
+            if (i > 150) {
+                double heard = synth_position(syn) - lat * synth_get_param(syn, P_BPM) / 15.0;
+                worst = fmax(worst, fabs(lead - heard));
+            }
+            n = midi_link_pos(msg, sizeof msg, lead, bpm, 1);
+            int late = (int)(0.00015 * RATE) + rand() % (int)(0.0003 * RATE + 1); /* through the hub, at random */
+            mt_render(late);
+            midi_feed_at(msg, n, t + (uint64_t)late * 1000000 / RATE);
+            if (i == 0)
+                joined &= synth_running(syn);
+            mt_render(RATE / 50 - late);
+            t += 20000;
+        }
+        worst_at[k] = worst * 15000.0 / bpm;
+        worst_ms = fmax(worst_ms, worst_at[k]);
+        exact &= fabs(synth_get_param(syn, P_BPM) - bpm) < 0.001;
+    }
+    n = midi_link_pos(msg, sizeof msg, 0.0, bpm, 0);
+    midi_feed_at(msg, n, t);
+    int stops_with = !synth_running(syn);
+    /* clock only over the link: started by hand somewhere else, it lines up the bar and keeps playing */
+    mt_fresh(MIDI_AUTO, 1, (float)lat);
+    synth_set_running(syn, 1);
+    synth_set_position(syn, 5.3);
+    double bar_err = 99.0;
+    for (int i = 0; i < 150; i++) {
+        double lead = lead0 + (double)(t - 5000000) * 1e-6 * bpm / 15.0;
+        n = midi_link_pos(msg, sizeof msg, lead, bpm, 1);
+        midi_feed_at(msg, n, t);
+        mt_render(RATE / 50);
+        t += 20000;
+        if (i == 149) {
+            double heard = synth_position(syn) - lat * synth_get_param(syn, P_BPM) / 15.0;
+            double d = lead + (20000 * 1e-6 + 0.0003) * bpm / 15.0 - heard;
+            bar_err = fabs(d - 16.0 * floor((d + 8.0) / 16.0));
+        }
+    }
+    n = midi_link_pos(msg, sizeof msg, 0.0, bpm, 0);
+    midi_feed_at(msg, n, t);
+    int keeps = synth_running(syn);
+    /* following another clock, it passes it on to the Bricks linked to it */
+    mt_fresh(MIDI_AUTO, 0, 0.f);
+    t = 9000000;
+    midi_feed_at(&start, 1, t);
+    for (int i = 0; i < 48; i++) {
+        t += 20833;
+        midi_feed_at(&tick, 1, t);
+        mt_render(1000);
+    }
+    n = midi_link_step(t + 1, msg, sizeof msg);
+    int relays = midi_following() && n == 14 && msg[0] == 0xf0 && msg[1] == 0x7d && msg[13] == 0xf7;
+    midi_feed_at(&stop, 1, t);
+    int link_ok = joined && exact && worst_ms < 0.25 && stops_with && bar_err < 0.01 && keeps && relays;
+    printf("miditest link sync: joins mid-song %d, the exact tempo %d, the sound within %.3f / %.3f / %.3f / %.3f ms "
+           "of the leader's at 137.37 / 200 / 224.5 / 250 BPM (want under 0.25), stops with it %d; clock only: the "
+           "bar within %.3f steps, keeps playing %d; passes the clock on %d: %d\n",
+           joined, exact, worst_at[0], worst_at[1], worst_at[2], worst_at[3], stops_with, bar_err, keeps, relays,
+           link_ok);
+
+    /* the follower's USB descriptors, and the leader finding a linked Brick in a stand-in sysfs (not the
+     * memory stick with the same ids) */
+    uint8_t d[256];
+    int dn = link_descriptors(d, sizeof d), sn = link_strings(d + 128, 128);
+    int desc = dn == 52 && d[0] == 3 && d[20 + 5] == 0xff && d[20 + 6] == LINK_SUBCLASS && d[20 + 7] == LINK_PROTOCOL &&
+               d[29 + 2] == 0x01 && d[29 + 3] == 2 && d[45 + 4] == 0 && d[45 + 5] == 2 && sn > 16;
+    char fs[] = "/tmp/rs-fakeusb-XXXXXX", fp[600];
+    int found = 0;
+    LinkDev ld[4];
+    if (mkdtemp(fs)) {
+        static const char *const tree[][2] = {
+            {"1-1.3/idVendor", "1d6b"}, {"1-1.3/idProduct", "0104"}, {"1-1.3/busnum", "1"}, {"1-1.3/devnum", "5"},
+            {"1-1.3/1-1.3:1.0/bInterfaceClass", "ff"}, {"1-1.3/1-1.3:1.0/bInterfaceSubClass", "42"},
+            {"1-1.3/1-1.3:1.0/bInterfaceProtocol", "4c"}, {"1-1.3/1-1.3:1.0/ep_02/direction", "out"},
+            {"1-1.3/1-1.3:1.0/ep_02/type", "Bulk"}, {"1-1.3/1-1.3:1.0/ep_02/bEndpointAddress", "02"},
+            {"1-1.4/idVendor", "1d6b"}, {"1-1.4/idProduct", "0104"}, {"1-1.4/busnum", "1"}, {"1-1.4/devnum", "6"},
+            {"1-1.4/1-1.4:1.0/bInterfaceClass", "08"},
+        };
+        for (size_t k = 0; k < sizeof tree / sizeof tree[0]; k++) {
+            snprintf(fp, sizeof fp, "%s/%s", fs, tree[k][0]);
+            for (char *c = fp + strlen(fs) + 1; *c; c++)
+                if (*c == '/') {
+                    *c = 0;
+                    mkdir(fp, 0755);
+                    *c = '/';
+                }
+            FILE *f = fopen(fp, "w");
+            if (f) {
+                fprintf(f, "%s\n", tree[k][1]);
+                fclose(f);
+            }
+        }
+        found = link_find(fs, ld, 4);
+        char rm[700];
+        snprintf(rm, sizeof rm, "rm -rf %s", fs);
+        if (system(rm) != 0) { /* left in /tmp */ }
+    }
+    int usb_ok = desc && found == 1 && ld[0].bus == 1 && ld[0].dev == 5 && ld[0].ep == 0x02;
+    printf("miditest link usb: descriptors %d (%d bytes), a linked Brick found, the memory stick passed over: %d\n",
+           desc, dn, usb_ok);
+    midi_reset();
+    return modes_ok && out_ok && only_ok && div_ok && tick_ok && link_ok && usb_ok;
+}
+
+/* --miditest: notes play each voice's pitch and give it back, CCs set the settings */
+int midi_test(void)
+{
+    syn = synth_create(48000);
+    midimap_default(); /* RadioScan's own map, whatever midimap.txt says */
+    int ok = 1;
+    synth_set_param(syn, P_A_TUNE, 3);
+    uint8_t m[] = {0x90, 64, 100,  /* A: +4 from its +3 */
+                   0x90, 55, 100,  /* A: the last key, -5 */
+                   0x91, 72, 90};  /* B: +12 */
+    midi_feed(m, sizeof m);
+    midi_drain();
+    float a1 = synth_get_param(syn, P_A_TUNE), b1 = synth_get_param(syn, P_B_TUNE);
+    uint8_t off1[] = {0x80, 55, 0};  /* back to the key still held */
+    midi_feed(off1, sizeof off1);
+    midi_drain();
+    float a2 = synth_get_param(syn, P_A_TUNE);
+    uint8_t off2[] = {0x90, 64, 0, 0x81, 72, 0}; /* note on at velocity 0 is a note off */
+    midi_feed(off2, sizeof off2);
+    midi_drain();
+    float a3 = synth_get_param(syn, P_A_TUNE), b3 = synth_get_param(syn, P_B_TUNE);
+    int notes_ok = a1 == -2 && b1 == 12 && a2 == 7 && a3 == 3 && b3 == 0;
+    printf("miditest notes: A follows the last key %g (want -2), B %g (want 12), back to the held one %g (want 7), "
+           "let go %g %g (want 3 0): %d\n", a1, b1, a2, a3, b3, notes_ok);
+    uint8_t cc[] = {0xbf, 26, 127,   /* morph: all the way, on channel 16 */
+                    0xb0, 117, 0,    /* BPM: the bottom */
+                    0xb0, 109, 127,  /* B muted */
+                    0xb0, 104, 0,    /* B size: the bottom */
+                    0xb0, 7, 64};    /* not one of ours */
+    midi_feed(cc, sizeof cc);
+    midi_drain();
+    int cc_ok = synth_get_param(syn, P_MORPH) == 1 && synth_get_param(syn, P_BPM) == param_info[P_BPM].min &&
+                synth_get_param(syn, P_B_MUTE) == 1 && !synth_get_param(syn, P_A_MUTE) &&
+                fabsf(synth_get_param(syn, P_B_SIZE) - param_info[P_B_SIZE].min) < 0.01f;
+    printf("miditest cc: morph 1, BPM the lowest, B muted, B size the smallest: %d\n", cc_ok);
+
+    /* pitch bend: two semitones either way on the voice's pitch, and back */
+    synth_set_param(syn, P_A_TUNE, 3);
+    uint8_t bend_up[] = {0xe0, 127, 127}, bend_mid[] = {0xe0, 0, 64}, bend_down[] = {0xe0, 0, 0};
+    midi_feed(bend_up, 3), midi_drain();
+    float bu = synth_get_param(syn, P_A_TUNE);
+    midi_feed(bend_down, 3), midi_drain();
+    float bd = synth_get_param(syn, P_A_TUNE);
+    midi_feed(bend_mid, 3), midi_drain();
+    float bm = synth_get_param(syn, P_A_TUNE);
+    int bend_ok = fabsf(bu - 5.f) < 0.01f && fabsf(bd - 1.f) < 0.01f && fabsf(bm - 3.f) < 0.01f;
+    printf("miditest bend: up %.2f (want 5), down %.2f (want 1), centred %.2f (want 3): %d\n", bu, bd, bm, bend_ok);
+
+    /* MIDI LEARN: CC 70 (not one of RadioScan's) becomes the morph's, its only one (26 lets it be), kept in midimap.txt and read back */
+    char dir[] = "/tmp/rs-learn-XXXXXX";
+    int learn_ok = 0;
+    if (mkdtemp(dir)) {
+        snprintf(app_dir, sizeof app_dir, "%s", dir);
+        midimap_load();
+        synth_set_param(syn, P_MORPH, 0);
+        learn_toggle(P_MORPH);
+        uint8_t l1[] = {0xb3, 70, 10}, l2[] = {0xb0, 26, 127}, l3[] = {0xb0, 70, 127};
+        midi_feed(l1, 3), midi_drain(); /* learnt: this value isn't applied */
+        int learnt = learn_id < 0 && midi_map[70] == P_MORPH && midi_map[26] < 0;
+        midi_feed(l2, 3), midi_drain();
+        int old_gone = synth_get_param(syn, P_MORPH) == 0;
+        midi_feed(l3, 3), midi_drain();
+        int moves = synth_get_param(syn, P_MORPH) == 1;
+        midimap_default();
+        midimap_load(); /* read back */
+        int kept = midi_map[70] == P_MORPH && midi_map[26] < 0 && midimap_count() == midimap_default_count();
+        learn_toggle(P_MORPH);
+        learn_forget(); /* X: no CC */
+        int forgot = midimap_cc_of(P_MORPH) < 0;
+        midimap_reset();
+        int reset = midi_map[26] == P_MORPH && midi_map[70] < 0;
+        learn_ok = learnt && old_gone && moves && kept && forgot && reset;
+        printf("miditest learn: CC 70 learnt %d, the old CC let go %d, it moves the morph %d, kept in midimap.txt %d, "
+               "forgotten %d, the default back %d: %d\n", learnt, old_gone, moves, kept, forgot, reset, learn_ok);
+        char rm[64];
+        snprintf(rm, sizeof rm, "rm -rf %s", dir);
+        if (system(rm) != 0) { /* left in /tmp */ }
+        midimap_default();
+    }
+    ok = notes_ok && cc_ok && bend_ok && learn_ok && clock_test();
+    printf("miditest: %s\n", ok ? "all good" : "FAILED");
+    return !ok;
+}
+
+/* --inputtest: the live input's stage (the hum notches, the low cut, the gate, the channels) and a voice tuned to
+ * INPUT hearing it through its stream */
+static float it_gain(float f, float amp, int ch_in) /* a tone through the stage: what is left of it, after 1.5 s */
+{
+    static float in[1024 * 2];
+    double ph = 0, sum_in = 0, sum_out = 0;
+    live_apply();
+    for (int b = 0; b < 72; b++) { /* 72 blocks of 1024 frames: 1.5 s */
+        for (int i = 0; i < 1024; i++, ph += f / audio_rate) {
+            float x = amp * sinf(2.0f * (float)M_PI * (float)ph);
+            in[i * 2] = ch_in != 1 ? x : 0.0f, in[i * 2 + 1] = ch_in != 0 ? x : 0.0f;
+        }
+        live_prepare(in, 1024);
+        if (b >= 48)
+            for (int i = 0; i < 1024; i++) {
+                sum_in += (double)amp * amp / 2;
+                sum_out += (double)bufIn[i * 2 + (ch_in == 0)] * bufIn[i * 2 + (ch_in == 0)];
+            }
+    }
+    return (float)(10.0 * log10(sum_out / sum_in + 1e-20));
+}
+
+int input_test(void)
+{
+    audio_rate = 48000;
+    in_set.gain_db = 0, in_set.mode = IN_STEREO, in_set.lowcut = 0, in_set.gate = 0;
+    in_set.hum = 2; /* 60 Hz */
+    float h1 = it_gain(60, 0.3f, 2), h3 = it_gain(180, 0.3f, 2), h4 = it_gain(240, 0.3f, 2), keep = it_gain(1000, 0.3f, 2);
+    in_set.hum = 1; /* 50 Hz */
+    float e1 = it_gain(50, 0.3f, 2), e2 = it_gain(100, 0.3f, 2), voice = it_gain(440, 0.3f, 2);
+    int hum_ok = h1 < -45 && h3 < -45 && h4 < -45 && e1 < -45 && e2 < -45 && fabsf(keep) < 0.5f && fabsf(voice) < 0.5f;
+    printf("inputtest hum: 60 Hz %.1f dB, 180 Hz %.1f, 240 Hz %.1f, 1 kHz %.2f; 50 Hz %.1f, 100 Hz %.1f, 440 Hz %.2f "
+           "(want under -45, the music within 0.5): %d\n", h1, h3, h4, keep, e1, e2, voice, hum_ok);
+    in_set.hum = 0, in_set.lowcut = 3; /* 120 Hz */
+    float rumble = it_gain(30, 0.3f, 2), above = it_gain(2000, 0.3f, 2);
+    int cut_ok = rumble < -20 && fabsf(above) < 0.5f;
+    printf("inputtest low cut 120 Hz: 30 Hz %.1f dB (want under -20), 2 kHz %.2f: %d\n", rumble, above, cut_ok);
+    in_set.lowcut = 0, in_set.gate = 3; /* below -50 dB */
+    float quiet = it_gain(1000, 0.001f, 2), loud = it_gain(1000, 0.1f, 2); /* -60 dB of hum left, then a phrase */
+    float after = it_gain(1000, 0.001f, 2);
+    int gate_ok = quiet < -60 && fabsf(loud) < 0.5f && after < -60;
+    printf("inputtest gate -50 dB: -60 dB shut %.1f dB, a phrase %.2f, shut again %.1f: %d\n", quiet, loud, after, gate_ok);
+    in_set.gate = 0, in_set.mode = IN_LEFT, in_set.gain_db = 6;
+    float left = it_gain(1000, 0.1f, 0); /* in on the left, heard on the right */
+    in_set.mode = IN_MONO, in_set.gain_db = 0;
+    float mono = it_gain(1000, 0.1f, 0); /* half of the left on each side */
+    int mode_ok = fabsf(left - 6.0f) < 0.1f && fabsf(mono + 6.02f) < 0.1f;
+    printf("inputtest channels: LEFT ONLY +6 dB on the right %.2f (want 6), MONO %.2f (want -6): %d\n", left, mono, mode_ok);
+
+    /* a voice tuned to INPUT: its stream plays this block's input */
+    in_set.mode = IN_STEREO, in_set.lowcut = 0, in_set.hum = 0, in_set.gate = 0;
+    live_apply();
+    stream_set_live(live_read);
+    Stream *s = stream_create(audio_rate);
+    stream_play(s, "input://");
+    static float in[256 * 2], out[256 * 2];
+    float diff = 0, peak = 0;
+    for (int b = 0; b < 40; b++) {
+        for (int i = 0; i < 256; i++) in[i * 2] = 0.5f * sinf(i * 0.1f + b), in[i * 2 + 1] = -in[i * 2];
+        live_prepare(in, 256);
+        stream_read(s, out, 256);
+        if (b >= 20)
+            for (int i = 0; i < 512; i++) diff = fmaxf(diff, fabsf(out[i] - in[i])), peak = fmaxf(peak, fabsf(out[i]));
+    }
+    char st_line[128];
+    stream_status(s, st_line, sizeof st_line);
+    int playing = stream_state(s) == ST_PLAYING;
+    live_prepare(NULL, 256); /* no input: silence, not the last block again */
+    stream_read(s, out, 256);
+    int silent = fabsf(out[511]) < 1e-6f;
+    stream_play(s, "link://");
+    int no_link = stream_state(s) == ST_PLAYING; /* offered, quiet until a leader sends */
+    stream_destroy(s);
+    int feed_ok = playing && diff < 1e-6f && peak > 0.4f && silent && no_link;
+    printf("inputtest feed: \"%s\", the input as it came %d (off by %.2g), silent without it %d, BRICK LINK quiet %d: %d\n",
+           st_line, playing && diff < 1e-6f && peak > 0.4f, diff, silent, no_link, feed_ok);
+    int ok = hum_ok && cut_ok && gate_ok && mode_ok && feed_ok;
+    printf("inputtest: %s\n", ok ? "all good" : "FAILED");
+    return !ok;
+}
+
+/* --routetest: MULTICHANNEL's routing (route.c) and the every-channel sound path. The layouts on 2, 4 and 8 channel
+ * interfaces, nothing written past out_ch, mono and pair inputs, an input past in_ch silent, the off setting exactly
+ * brickio's own stereo rules, the table's hand-over, the stems leaving the mix as it was, and the whole sound path
+ * with MULTICHANNEL off giving the same samples as the stereo path before it */
+#define RT_FR 64
+static int rt_check(const char *what, int ok)
+{
+    printf("routetest %s: %d\n", what, ok);
+    return ok;
+}
+/* the mix (lane 0) and the stems (1-3) as constants, scattered onto out_ch channels; the buffer's guard past them */
+static int rt_scatter_case(const Route *r, int och, const float *want)
+{
+    static float mix[RT_FR * 2], st[3][RT_FR * 2], out[RT_FR * 16 + 16];
+    for (int i = 0; i < RT_FR; i++) {
+        mix[i * 2] = 0.1f, mix[i * 2 + 1] = 0.2f;
+        for (int k = 0; k < 3; k++) st[k][i * 2] = 0.3f + 0.2f * k, st[k][i * 2 + 1] = 0.4f + 0.2f * k;
+    }
+    for (size_t i = 0; i < sizeof out / sizeof out[0]; i++) out[i] = i < (size_t)RT_FR * (size_t)och ? 0.f : 9.f;
+    const float *lane[RT_LANES] = {NULL, st[0], st[1], st[2]};
+    rt_scatter(r, mix, lane, RT_FR, out, och);
+    int ok = 1;
+    for (int i = 0; i < RT_FR; i++)
+        for (int c = 0; c < och; c++) ok &= fabsf(out[i * och + c] - want[c]) < 1e-6f;
+    for (size_t i = (size_t)RT_FR * (size_t)och; i < sizeof out / sizeof out[0]; i++) ok &= out[i] == 9.f; /* untouched */
+    return ok;
+}
+/* in_ch channels, channel c carrying (c + 1) / 10; what voice A and B hear (their first frame's left and right) */
+static unsigned rt_gather_case(const Route *r, int ich, float *al, float *ar, float *bl, float *br, int *same)
+{
+    static float in[RT_FR * 16], a[RT_FR * 2], b[RT_FR * 2];
+    for (int i = 0; i < RT_FR; i++)
+        for (int c = 0; c < ich; c++) in[i * ich + c] = (c + 1) / 10.0f;
+    memset(a, 0, sizeof a), memset(b, 0, sizeof b);
+    unsigned has = rt_gather(r, ich > 0 ? in : NULL, ich, RT_FR, a, b, same);
+    const float *bb = *same ? a : b;
+    *al = has & 1 ? a[2] : 0, *ar = has & 1 ? a[3] : 0, *bl = has & 2 ? bb[2] : 0, *br = has & 2 ? bb[3] : 0;
+    return has;
+}
+static int near(float x, float y) { return fabsf(x - y) < 1e-6f; }
+
+/* the whole sound path: the synth and both voices on INPUT, fed the same 8 channels each run (channel c a tone of its
+ * own), `blocks` callbacks of 256 frames. io NULL: the stereo path (make_sound with the 1-2 pair as before); else every
+ * channel through it. mix: the stereo mix of every block */
+static void rt_run(McIo *io, int blocks, float *mix, float *dev)
+{
+    static float in8[256 * 8], in2[256 * 2];
+    if (syn) synth_destroy(syn);
+    for (int o = 0; o < 2; o++) {
+        if (st[o]) stream_destroy(st[o]);
+        if (st_next[o]) stream_destroy(st_next[o]);
+        st[o] = stream_create(audio_rate), st_next[o] = stream_create(audio_rate);
+        stream_play(st[o], "input://");
+    }
+    srand(7);
+    syn = synth_create(audio_rate);
+    synth_set_param(syn, P_ECHO, 0.4f), synth_set_param(syn, P_RING, 0.5f), synth_set_param(syn, P_MORPH, 0.4f);
+    synth_set_param(syn, P_B_PAN, 0.5f);
+    synth_set_param(syn, P_A_GATE_ON, 0), synth_set_param(syn, P_B_GATE_ON, 0), synth_set_param(syn, P_X_GATE_ON, 0);
+    synth_set_param(syn, P_B_MODE, OSC_LIVE);
+    memset(lin, 0, sizeof lin);
+    live_apply();
+    raw_on = 0, raw_w = 0;
+    for (int b = 0; b < blocks; b++) {
+        for (int i = 0; i < 256; i++) {
+            for (int c = 0; c < 8; c++) in8[i * 8 + c] = 0.3f * sinf((float)(b * 256 + i) * 0.01f * (float)(c + 1));
+            in2[i * 2] = in8[i * 8], in2[i * 2 + 1] = in8[i * 8 + 1];
+        }
+        if (io) {
+            io->in = io->in_ch == 2 ? in2 : in8;
+            io->out = dev + (size_t)b * 256 * (size_t)io->out_ch;
+            io->lanes = rt_lanes_live(&io->r, io->out_ch);
+            make_sound(NULL, mix + b * 256 * 2, NULL, 256, io);
+        } else
+            make_sound(in2, mix + b * 256 * 2, NULL, 256, NULL);
+    }
+}
+
+/* --uitest: the two-column settings pages and the PLAY rings' grid. Every setting of a page in its grid once (clock out
+ * and MIDI clock on AUDIO instead), voice B's beside voice A's on the mirrored pages, the d-pad reaching every setting,
+ * X / B changing it (hold L2: fine; a tap of L2 alone grabs), the dice on one column's section, and PLAY's d-pad
+ * moving round the six rings as they sit on screen */
+static int ui_check(const char *what, int ok) { printf("uitest %s: %d\n", what, ok); return ok; }
+int ui_test(void)
+{
+    pn_init(&ui.nav);
+    audio_rate = 48000;
+    syn = synth_create(audio_rate);
+    int ok = 1;
+    static const int tabs[5] = {TAB_VOICES, TAB_RHYTHM, TAB_CROSS, TAB_ENGINE, TAB_MOD};
+    { /* every setting of the VOICES, RHYTHM, ENGINE and MOD params on one settings page, once (clock out and MIDI
+       * clock on AUDIO, the MIX page's levels on MIX) */
+        int seen[P_COUNT] = {0}, good = 1;
+        for (int t = 0; t < 5; t++) {
+            Grid g;
+            build_grid(tabs[t], &g);
+            for (int r = 0; r < g.n; r++)
+                for (int c = 0; c < 2; c++)
+                    if (g.id[r][c] >= 0) seen[g.id[r][c]]++;
+        }
+        for (int i = 0; i < P_COUNT; i++) {
+            int pg = param_info[i].page;
+            int want = pg != PAGE_MIX && !(i >= P_OUTPUT && i <= P_MIDI_OUT_DIV);
+            if (seen[i] != want) good = 0, printf("uitest   %s seen %d times\n", param_info[i].key, seen[i]);
+        }
+        ok &= ui_check("every setting on one settings page, once", good);
+    }
+    for (int t = 0; t < 5; t++) {
+        Grid g;
+        build_grid(tabs[t], &g);
+        int good = 1, mirror = 1;
+        if (tabs[t] != TAB_ENGINE && tabs[t] != TAB_CROSS)
+            for (int r = 0; r < g.n; r++) {
+                int a = g.id[r][0], b = g.id[r][1];
+                if (a >= P_A_STATION && a < P_B_STATION && b != a + OSC_STRIDE) mirror = 0;
+            }
+        /* down from the top, round the column and back: every setting in it, and nothing else */
+        int moved = 1;
+        for (int c = 0; c < 2; c++) {
+            int n = 0;
+            for (int r = 0; r < g.n; r++) n += g.id[r][c] >= 0;
+            ui.screen = SCR_EDIT, ui.tab = tabs[t], ui.col[ui.tab] = c, ui.sel[ui.tab] = 0;
+            grid_fix_sel(&g, &ui.sel[ui.tab], &ui.col[ui.tab]);
+            int start = ui.sel[ui.tab], k = 0;
+            do { edit_nav(B_DOWN); k++; } while (ui.sel[ui.tab] != start && k <= g.n);
+            if (k != n || g.id[ui.sel[ui.tab]][c] < 0) moved = 0;
+        }
+        char what[96];
+        snprintf(what, sizeof what, "%s: %sthe d-pad round each column", tab_names[tabs[t]],
+                 tabs[t] == TAB_ENGINE || tabs[t] == TAB_CROSS ? "" : "B beside A, ");
+        ok &= ui_check(what, good && mirror && moved && g.n <= GRID_ROWS);
+    }
+    /* VOICES: right from A's Pitch is B's Pitch, left goes back; a gap in the other column lands on its nearest */
+    ui.screen = SCR_EDIT, ui.tab = TAB_VOICES, ui.col[TAB_VOICES] = 0, ui.sel[TAB_VOICES] = 3;
+    int a_id = selected_param();
+    edit_nav(B_RIGHT);
+    int b_id = selected_param();
+    edit_nav(B_LEFT);
+    ok &= ui_check("VOICES: left / right flips between the voices' same setting",
+                   a_id == P_A_TUNE && b_id == P_B_TUNE && selected_param() == P_A_TUNE);
+    ui.tab = TAB_RHYTHM, ui.col[TAB_RHYTHM] = 0, ui.sel[TAB_RHYTHM] = 2; /* Start/Stop Fade: a gap beside it */
+    edit_nav(B_RIGHT);
+    ok &= ui_check("RHYTHM: right from Fade, beside a gap, lands on Wi-Fi Sync", selected_param() == P_SYNC);
+    /* X / B: a step up and down; L2 held: a fine step, and letting L2 go then grabs nothing */
+    ui.tab = TAB_ENGINE, ui.col[TAB_ENGINE] = 0, ui.sel[TAB_ENGINE] = 4; /* SHAPE: Treble */
+    int id = selected_param();
+    float v0 = synth_get_param(syn, id);
+    memset(ui.held, 0, sizeof ui.held);
+    pn_release_all(&ui.nav);
+    on_press(B_X);
+    float v1 = synth_get_param(syn, id);
+    on_press(B_B);
+    float v2 = synth_get_param(syn, id);
+    button(B_L2, 1, 0), button(B_X, 1, 0), button(B_X, 0, 0);
+    int used = ui.nav.used[PN_L2];
+    Uint32 grabs = ui.grab_flash;
+    button(B_L2, 0, 0);
+    used &= ui.grab_flash == grabs;
+    ok &= ui_check("EDIT: X up, B down, L2 + X a step, L2 marked used (no grab on release)",
+                   id == P_HIGH && v1 > v0 && v2 == v0 && used);
+    /* padnav's pace on EDIT: X held repeats only after 320 ms, then about every 70 ms; L2 alone is a tap (a grab) */
+    synth_set_param(syn, id, v0);
+    button(B_X, 1, 10000);
+    float h0 = synth_get_param(syn, id);
+    held_keys_update(10300);
+    float h1 = synth_get_param(syn, id);
+    held_keys_update(10330);
+    float h2 = synth_get_param(syn, id);
+    held_keys_update(10400);
+    float h3 = synth_get_param(syn, id);
+    button(B_X, 0, 10400);
+    held_keys_update(11000);
+    float h4 = synth_get_param(syn, id);
+    ui.grab_flash = 0;
+    button(B_L2, 1, 12000), button(B_L2, 0, 12500);
+    ok &= ui_check("EDIT: X held repeats at padnav's pace, stops when let go; L2 tapped alone grabs",
+                   h1 == h0 && h2 > h1 && h3 > h2 && h4 == h3 && ui.grab_flash != 0);
+    synth_set_param(syn, id, v0);
+    /* AUDIO: the clock rows are the settings */
+    ui.tab = TAB_AUDIO, ui.sel[TAB_AUDIO] = AR_MIDI;
+    float m0 = synth_get_param(syn, P_MIDI);
+    on_press(B_X);
+    ok &= ui_check("AUDIO: MIDI Clock is the setting, X changes it", ar_param(AR_MIDI) == P_MIDI && synth_get_param(syn, P_MIDI) != m0 &&
+                   ar_param(AR_OUTPUT) == P_OUTPUT && ar_param(AR_MIDI_OUT_DIV) == P_MIDI_OUT_DIV && ar_param(AR_LOG) < 0);
+    /* the dice on a column's section: STUTTER B alone */
+    ui.tab = TAB_RHYTHM, ui.col[TAB_RHYTHM] = 1;
+    {
+        Grid g;
+        build_grid(TAB_RHYTHM, &g);
+        for (int r = 0; r < g.n; r++) if (g.id[r][1] == P_B_STUT_RATCHET) ui.sel[TAB_RHYTHM] = r;
+        float before[P_COUNT];
+        memcpy(before, synth_params(syn), sizeof before);
+        int changed_out = 0, changed_in = 0;
+        for (int k = 0; k < 8; k++) dice_section();
+        const float *p = synth_params(syn);
+        for (int i = 0; i < P_COUNT; i++) {
+            int in = i >= P_B_STUT_ON && i <= P_B_STUT_CHANCE;
+            if (p[i] != before[i]) in ? changed_in++ : changed_out++;
+        }
+        ok &= ui_check("RHYTHM: Y's dice on STUTTER B change it and nothing else", changed_in > 0 && changed_out == 0);
+    }
+    /* PLAY: the d-pad round the rings as they sit; X more pulses, Y rotate, L2 + A a new pattern */
+    ui.screen = SCR_PLAY, ui.cell = SEQ_A;
+    memset(ui.held, 0, sizeof ui.held);
+    int path[6], k = 0;
+    cell_button(B_RIGHT), path[k++] = ui.cell; /* cross */
+    cell_button(B_DOWN), path[k++] = ui.cell;  /* the cross stutter */
+    cell_button(B_RIGHT), path[k++] = ui.cell; /* B's stutter */
+    cell_button(B_UP), path[k++] = ui.cell;    /* B */
+    cell_button(B_RIGHT), path[k++] = ui.cell; /* round to A */
+    cell_button(B_LEFT), path[k++] = ui.cell;  /* back to B */
+    ok &= ui_check("PLAY: right, down, right, up, right, left: cross, cross stutter, B stutter, B, A, B",
+                   path[0] == SEQ_X && path[1] == SEQ_SX && path[2] == SEQ_SB && path[3] == SEQ_B && path[4] == SEQ_A && path[5] == SEQ_B);
+    int q = SEQ_B;
+    synth_set_param(syn, SEQ_PARAM(q, 1), 8), synth_set_param(syn, SEQ_PARAM(q, 2), 3), synth_set_param(syn, SEQ_PARAM(q, 3), 0);
+    cell_button(B_X);
+    int pulses = (int)synth_get_param(syn, SEQ_PARAM(q, 2));
+    cell_button(B_Y);
+    int rot = (int)synth_get_param(syn, SEQ_PARAM(q, 3));
+    cell_button(B_B);
+    int fewer = (int)synth_get_param(syn, SEQ_PARAM(q, 2));
+    synth_set_param(syn, SEQ_PARAM(q, 0), 0);
+    ui.held[B_L2] = 1;
+    cell_button(B_A);
+    int fresh = (int)synth_get_param(syn, SEQ_PARAM(q, 0)) == 1;
+    ui.held[B_L2] = 0;
+    cell_button(B_A);
+    int off = (int)synth_get_param(syn, SEQ_PARAM(q, 0)) == 0;
+    ok &= ui_check("PLAY: X a pulse more, Y rotates, B a pulse fewer, L2 + A a new pattern (on), A on / off",
+                   pulses == 4 && rot == 1 && fewer == 3 && fresh && off);
+    /* START + A: from PLAY to the ring's section, and back to that ring */
+    memset(ui.held, 0, sizeof ui.held);
+    ui.screen = SCR_PLAY, ui.cell = SEQ_SB;
+    play_edit_jump();
+    int j1 = ui.screen == SCR_EDIT && ui.tab == TAB_RHYTHM && selected_param() == P_B_STUT_ON;
+    ui.screen = SCR_PLAY, ui.cell = SEQ_X;
+    play_edit_jump();
+    int j2 = ui.screen == SCR_EDIT && ui.tab == TAB_CROSS && selected_param() == P_X_GATE_ON;
+    edit_nav(B_DOWN), edit_nav(B_DOWN), edit_nav(B_DOWN), edit_nav(B_DOWN); /* the cross rhythm's Rate */
+    int rate = selected_param() == P_X_RATE;
+    ui.cell = SEQ_A;
+    play_edit_jump();
+    int j3 = ui.screen == SCR_PLAY && ui.cell == SEQ_X;
+    ok &= ui_check("START + A: B's stutter ring to STUTTER B, the cross ring to CROSS, back to the cross ring", j1 && j2 && rate && j3);
+    /* where you were, through settings.cfg: the page, the ring, each page's row and column */
+    char cfg[] = "/tmp/rs_uitest_XXXXXX";
+    int fd = mkstemp(cfg);
+    if (fd >= 0) close(fd);
+    snprintf(settings_path, sizeof settings_path, "%s", cfg);
+    ui.screen = SCR_EDIT, ui.tab = TAB_MOD, ui.cell = SEQ_SX, ui.sel[TAB_MOD] = 9, ui.col[TAB_MOD] = 1, ui.radio_sel = 4;
+    write_settings(0);
+    ui.screen = SCR_PLAY, ui.tab = TAB_VOICES, ui.cell = SEQ_A, ui.sel[TAB_MOD] = 0, ui.col[TAB_MOD] = 0, ui.radio_sel = 0;
+    load_settings();
+    unlink(cfg);
+    ok &= ui_check("settings.cfg keeps EDIT, MOD, row 9 in the right column, the cross stutter ring, station 5",
+                   ui.screen == SCR_EDIT && ui.tab == TAB_MOD && ui.sel[TAB_MOD] == 9 && ui.col[TAB_MOD] == 1 &&
+                   ui.cell == SEQ_SX && ui.radio_sel == 4);
+    printf("uitest: %s\n", ok ? "all good" : "FAILED");
+    synth_destroy(syn);
+    syn = NULL;
+    return ok ? 0 : 1;
+}
+
+int route_test(void)
+{
+    audio_rate = 48000;
+    int ok = 1, ic[2] = {0, 0};
+    Route r;
+    /* the layouts: on, 1-2 mix, 3-4 A, 5-6 B, 7-8 morph; a lane past out_ch dropped */
+    rt_build(&r, 1, 0, 0, ic);
+    const float on8[8] = {0.1f, 0.2f, 0.3f, 0.4f, 0.5f, 0.6f, 0.7f, 0.8f};
+    const float on4[4] = {0.1f, 0.2f, 0.3f, 0.4f}, on2[2] = {0.1f, 0.2f}, on6[6] = {0.1f, 0.2f, 0.3f, 0.4f, 0.5f, 0.6f};
+    const float on3[3] = {0.1f, 0.2f, 0.3f}, mono[1] = {0.15f};
+    ok &= rt_check("layout on, 8 ch: mix, A, B, morph", rt_scatter_case(&r, 8, on8) && rt_lanes_live(&r, 8) == 15);
+    ok &= rt_check("layout on, 6 ch: the morph dropped", rt_scatter_case(&r, 6, on6) && rt_lanes_live(&r, 6) == 7);
+    ok &= rt_check("layout on, 4 ch: B and the morph dropped", rt_scatter_case(&r, 4, on4) && rt_lanes_live(&r, 4) == 3);
+    ok &= rt_check("layout on, 3 ch: A's left alone, nothing past ch 3", rt_scatter_case(&r, 3, on3));
+    ok &= rt_check("layout on, 2 ch (the speaker): the mix alone", rt_scatter_case(&r, 2, on2) && rt_lanes_live(&r, 2) == 1);
+    ok &= rt_check("layout on, 1 ch: the mix summed", rt_scatter_case(&r, 1, mono) && rt_lanes_live(&r, 1) == 1);
+    /* off: the mix on the Out Channels pair, the stems nowhere; a pair the interface hasn't falls back to 1-2 */
+    rt_build(&r, 0, 0, 1, ic);
+    const float off4[4] = {0, 0, 0.1f, 0.2f}, off8[8] = {0, 0, 0.1f, 0.2f, 0, 0, 0, 0};
+    ok &= rt_check("off, pair 3-4 on 4 and 8 ch", rt_scatter_case(&r, 4, off4) && rt_scatter_case(&r, 8, off8));
+    ok &= rt_check("off, pair 3-4 on 2 ch: on 1-2", rt_scatter_case(&r, 2, on2));
+    ok &= rt_check("off, mono interface: summed", rt_scatter_case(&r, 1, mono));
+    rt_build(&r, 0, 0, 0, ic);
+    const float off_8[8] = {0.1f, 0.2f, 0, 0, 0, 0, 0, 0};
+    ok &= rt_check("off on 8 ch: 1-2 only", rt_scatter_case(&r, 8, off_8));
+
+    /* the inputs: a pair to left and right, a mono channel to both sides, past in_ch silent */
+    float al, ar, bl, br;
+    int same;
+    ic[0] = rt_input_parse("3"), ic[1] = rt_input_parse("5-6");
+    rt_build(&r, 1, 0, 0, ic);
+    unsigned has = rt_gather_case(&r, 8, &al, &ar, &bl, &br, &same);
+    ok &= rt_check("input A mono 3, B pair 5-6 on 8 ch",
+                   has == 3 && !same && near(al, 0.3f) && near(ar, 0.3f) && near(bl, 0.5f) && near(br, 0.6f));
+    has = rt_gather_case(&r, 4, &al, &ar, &bl, &br, &same);
+    ok &= rt_check("on 4 ch: A hears 3, B (5-6) silent", has == 1 && near(al, 0.3f) && bl == 0 && br == 0);
+    has = rt_gather_case(&r, 2, &al, &ar, &bl, &br, &same);
+    ok &= rt_check("on 2 ch: both silent", has == 0 && al == 0 && bl == 0);
+    ic[0] = rt_input_parse("7-8"), ic[1] = rt_input_parse("7-8");
+    rt_build(&r, 1, 0, 0, ic);
+    has = rt_gather_case(&r, 8, &al, &ar, &bl, &br, &same);
+    ok &= rt_check("both on 7-8: one input, shared", has == 3 && same && near(al, 0.7f) && near(ar, 0.8f) && near(br, 0.8f));
+    has = rt_gather_case(&r, 7, &al, &ar, &bl, &br, &same);
+    ok &= rt_check("7-8 on 7 ch: channel 7 to both sides", has == 3 && near(al, 0.7f) && near(ar, 0.7f));
+    ic[0] = rt_input_parse("1-2"), ic[1] = rt_input_parse("2");
+    rt_build(&r, 1, 0, 0, ic);
+    has = rt_gather_case(&r, 1, &al, &ar, &bl, &br, &same);
+    ok &= rt_check("mono interface: 1-2 is channel 1 both sides, 2 silent", has == 1 && near(al, 0.1f) && near(ar, 0.1f));
+    has = rt_gather_case(&r, 0, &al, &ar, &bl, &br, &same);
+    ok &= rt_check("no input: nothing heard", has == 0);
+    rt_build(&r, 0, 2, 0, ic); /* off: the In Channels pair (5-6) for both; a pair the interface hasn't, 1-2 */
+    has = rt_gather_case(&r, 8, &al, &ar, &bl, &br, &same);
+    int off_in = has == 3 && same && near(al, 0.5f) && near(ar, 0.6f);
+    has = rt_gather_case(&r, 2, &al, &ar, &bl, &br, &same);
+    off_in &= has == 3 && near(al, 0.1f) && near(ar, 0.2f);
+    has = rt_gather_case(&r, 1, &al, &ar, &bl, &br, &same);
+    off_in &= has == 3 && near(al, 0.1f) && near(ar, 0.1f);
+    ok &= rt_check("off: the In Channels pair for both voices, brickio's fallbacks", off_in);
+    int names = 1;
+    for (int i = 0; i < RT_INPUTS; i++) {
+        char b[8];
+        names &= rt_input_parse(rt_input_name(i, b, sizeof b)) == i;
+    }
+    ok &= rt_check("the 12 input choices name and parse back", names && rt_input_parse("9") < 0);
+
+    /* the hand-over: a table is published only once the audio thread has taken the one before */
+    RouteBox box;
+    Route t, a0, a1;
+    rt_build(&a0, 0, 0, 0, ic), rt_build(&a1, 1, 0, 0, ic);
+    rt_box_init(&box, &a0);
+    int hand = rt_box_publish(&box, &a1);
+    hand &= !rt_box_publish(&box, &a0); /* not taken yet: refused, nothing written */
+    rt_box_take(&box, &t);
+    hand &= t.mc == 1 && rt_box_publish(&box, &a0);
+    rt_box_take(&box, &t);
+    hand &= t.mc == 0;
+    ok &= rt_check("the hand-over: published, refused until taken, taken", hand);
+
+    /* the stems leave the mix as it was, and carry the voices */
+    static float zin[480 * 2], ain[480 * 2], bin[480 * 2], m0[480 * 2], m1[480 * 2], sa[480 * 2], sb[480 * 2], sx[480 * 2];
+    (void)zin;
+    for (int i = 0; i < 480; i++) ain[i * 2] = ain[i * 2 + 1] = 0.3f * sinf(i * 0.05f), bin[i * 2] = bin[i * 2 + 1] = 0.3f * sinf(i * 0.031f);
+    int same_mix = 1;
+    float pa = 0, pb = 0, px = 0;
+    for (int run = 0; run < 2; run++) {
+        srand(3);
+        Synth *y = synth_create(audio_rate);
+        synth_set_param(y, P_RING, 0.6f);
+        synth_set_param(y, P_A_GATE_ON, 0), synth_set_param(y, P_B_GATE_ON, 0), synth_set_param(y, P_X_GATE_ON, 0);
+        synth_set_param(y, P_B_MODE, OSC_LIVE);
+        if (run) synth_set_stems(y, sa, sb, sx);
+        for (int b = 0; b < 40; b++) {
+            synth_process(y, ain, bin, run ? m1 : m0, 480);
+            if (run && b >= 20) {
+                for (int i = 0; i < 960; i++) pa = fmaxf(pa, fabsf(sa[i])), pb = fmaxf(pb, fabsf(sb[i])), px = fmaxf(px, fabsf(sx[i]));
+            }
+        }
+        synth_destroy(y);
+    }
+    same_mix = !memcmp(m0, m1, sizeof m0);
+    ok &= rt_check("stems: the mix the same to the bit, and voice A, B and the ring mod in them",
+                   same_mix && pa > 0.05f && pb > 0.05f && px > 0.001f);
+    printf("routetest stem peaks: A %.3f, B %.3f, morph %.3f\n", pa, pb, px);
+
+    /* the whole path: MULTICHANNEL off on a stereo interface, and on with both inputs on 1-2, give the old mix */
+    enum { NB = 60 };
+    static float ref[NB * 256 * 2], got[NB * 256 * 2], dev[NB * 256 * 8];
+    in_set.gain_db = 0, in_set.mode = IN_STEREO, in_set.lowcut = 1, in_set.hum = 0, in_set.gate = 0;
+    stream_set_live(live_read);
+    rt_run(NULL, NB, ref, NULL);
+    McIo io = {NULL, 2, NULL, 2};
+    int c2[2] = {0, 0};
+    rt_build(&io.r, 0, 0, 0, c2);
+    memset(dev, 0, sizeof dev);
+    rt_run(&io, NB, got, dev);
+    float pk = 0;
+    int off_same = !memcmp(ref, got, sizeof ref);
+    for (int i = 0; i < NB * 256 * 2; i++) off_same &= dev[i] == got[i], pk = fmaxf(pk, fabsf(ref[i]));
+    ok &= rt_check("off on 2 ch: the same samples as the stereo path, on 1-2", off_same && pk > 0.05f);
+    io.in_ch = 8, io.out_ch = 8;
+    rt_build(&io.r, 1, 0, 0, c2);
+    memset(dev, 0, sizeof dev);
+    rt_run(&io, NB, got, dev);
+    int on_same = !memcmp(ref, got, sizeof ref), mix12 = 1;
+    float lp[4] = {0, 0, 0, 0};
+    for (int i = 0; i < NB * 256; i++) {
+        mix12 &= dev[i * 8] == ref[i * 2] && dev[i * 8 + 1] == ref[i * 2 + 1];
+        for (int l = 1; l < 4; l++) lp[l] = fmaxf(lp[l], fmaxf(fabsf(dev[i * 8 + l * 2]), fabsf(dev[i * 8 + l * 2 + 1])));
+    }
+    ok &= rt_check("on, 8 ch, both inputs 1-2: the same mix on 1-2, the voices and morph on 3-8",
+                   on_same && mix12 && lp[1] > 0.01f && lp[2] > 0.01f && lp[3] > 0.0001f);
+    printf("routetest on 8 ch: peaks 3-4 %.3f, 5-6 %.3f, 7-8 %.4f\n", lp[1], lp[2], lp[3]);
+    /* each voice its own input: A on mono 3, B on 5-6, through their stages */
+    int c3[2] = {rt_input_parse("3"), rt_input_parse("5-6")};
+    rt_build(&io.r, 1, 0, 0, c3);
+    in_set.lowcut = 0;
+    rt_run(&io, 4, got, dev);
+    int own = live_in[0] == bufIn && live_in[1] == bufIn2, k = 255;
+    float ph = (float)(3 * 256 + k);
+    own &= near(bufIn[k * 2], 0.3f * sinf(ph * 0.03f)) && near(bufIn[k * 2 + 1], bufIn[k * 2]);
+    own &= near(bufIn2[k * 2], 0.3f * sinf(ph * 0.05f)) && near(bufIn2[k * 2 + 1], 0.3f * sinf(ph * 0.06f));
+    ok &= rt_check("each voice its own input: A mono 3 to both sides, B 5-6", own);
+    io.in_ch = 4;
+    rt_run(&io, 2, got, dev);
+    ok &= rt_check("B's 5-6 on a 4 ch input: B hears nothing", live_in[0] == bufIn && live_in[1] == NULL);
+
+    printf("routetest: %s\n", ok ? "all good" : "FAILED");
+    return !ok;
+}
+
+/* --jumptest: the click check finds a click in a clean tone, and nothing in a tone, a square wave or a
+ * crushed sound */
+int jump_test(void)
+{
+    static int16_t b[48000 * 2];
+    int n = 48000;
+    uint32_t seg[4];
+    for (int k = 0; k < 4; k++) {
+        for (int i = 0; i < n; i++) {
+            double ph = 2 * M_PI * 220.0 * i / 48000.0, x;
+            if (k == 2) x = sin(ph) > 0 ? 0.5 : -0.5;                    /* square */
+            else if (k == 3) x = 0.5 * sin(ph);                           /* crushed below */
+            else x = 0.4 * sin(ph);
+            if (k == 3) x = floor(x * 8.0) / 8.0;
+            if (k == 1 && i == 30000) x += 0.5;                          /* one sample off: a click */
+            b[i * 2] = b[i * 2 + 1] = (int16_t)(x * 32767);
+        }
+        if (k >= 2) perf_audio_output(b, n); /* a second of it first: the switch to it is a jump of its own */
+        uint32_t before = perf_jumps();
+        perf_audio_output(b, n);
+        seg[k] = perf_jumps() - before;
+    }
+    uint32_t j = seg[0] + seg[1] + seg[2] + seg[3];
+    int ok = seg[0] == 0 && seg[1] == 1 && seg[2] == 0 && seg[3] == 0;
+    printf("jumptest: a tone %u, the tone with a click %u, a square wave %u, a crushed tone %u (want 0 1 0 0): %s\n",
+           seg[0], seg[1], seg[2], seg[3], ok ? "all good" : "FAILED");
+    (void)j;
+    return !ok;
+}
+
+#define LED_PREFIX "RS"
+/* --ledtest [folder]: the Brick Pro's lights (ringleds.h) against a stand-in for the driver's folder */
+int led_test(const char *out)
+{
+    /* the Brick Pro's LEDs (ringleds.h), against a stand-in for the driver's folder */
+    char d[300], p[400], v[256];
+    snprintf(d, sizeof d, "%s/led_anim", out);
+    mkdir(d, 0755);
+    static const char *const files[][2] = {
+        {"frame_hex", "\n"}, {"effect_enable", "1\n"}, {"max_scale", "0\n"}, {"effect_lr", "4\n"},
+        {"effect_rgb_hex_lr", "0000FF \n"}, {"effect_f1", "1\n"}, {"effect_rgb_hex_f1", "FF0000 \n"}};
+    for (unsigned i = 0; i < sizeof files / sizeof files[0]; i++) {
+        snprintf(p, sizeof p, "%s/%s", d, files[i][0]);
+        FILE *f = fopen(p, "w");
+        if (f)
+            fputs(files[i][1], f), fclose(f);
+}
+    setenv(LED_PREFIX "_LED_DIR", d, 1);
+    setenv(LED_PREFIX "_LED_FRAME", "1", 1);
+    remove("ringleds_saved.txt");
+#define LED_READ(name)                                                                                                 \
+    do {                                                                                                               \
+    snprintf(p, sizeof p, "%s/%s", d, name);                                                                       \
+    FILE *f = fopen(p, "r");                                                                                       \
+    v[0] = 0;                                                                                                      \
+    if (f) {                                                                                                       \
+        if (!fgets(v, sizeof v, f))                                                                                \
+            v[0] = 0;                                                                                              \
+        fclose(f);                                                                                                 \
+    }                                                                                                              \
+    } while (0)
+    int opened = ringleds_open(LED_PREFIX, 0);
+    LED_READ("effect_enable");
+    int effects_off = atoi(v) == 0;
+    LED_READ("max_scale");
+    int bright = atoi(v) == 60;
+    /* full scale on the left channel, silence on the right */
+    static int16_t s[256 * 2];
+    for (int i = 0; i < 256; i++)
+        s[i * 2] = i & 1 ? 32000 : -32000, s[i * 2 + 1] = 0;
+    ringleds_audio(s, 256);
+    /* the left stick up, the right stick right, the bar's first beat */
+    ringleds_update(0.f, 1.f, 0x46b4ff, 1.f, 0.f, 0xff2030, 1, 0, 120.f, 0, 0);
+    LED_READ("frame_hex");
+    unsigned c[23] = {0};
+    int n = 0;
+    for (char *q = v; n < 23 && *q;) {
+        char *e;
+        unsigned long x = strtoul(q, &e, 16);
+        if (e == q)
+            break;
+        c[n++] = (unsigned)x, q = e;
+}
+    /* the left ring's upper corners (11 and 14) lit, the lower dark; the right ring's right corners (17, 18) */
+    int rings = n == 23 && c[10] && c[13] && !c[11] && !c[12] && !c[14] && !c[15] && c[16] && c[17] &&
+                (c[10] & 0xff) > (c[10] >> 16) && (c[16] >> 16) > (c[16] & 0xff);
+    /* the bar: the left channel all the way out (LEDs 4 .. 1, red at the end), the right dark */
+    int bar = c[0] == 0xff2010 && c[3] && !c[4] && !c[5] && !c[6] && !c[7];
+    int beat = c[18] && c[19] && c[20] && c[21] && (c[18] >> 16) > (c[18] & 0xff), others = !c[8] && !c[9] && !c[22];
+    /* the shoulders as the app sets them: L1 a colour, R1 dark, L2 and R2 still the beat */
+    ringleds_shoulders(0x123456, RINGLEDS_BEAT, 0, RINGLEDS_BEAT);
+    ringleds_update(0.f, 1.f, 0x46b4ff, 1.f, 0.f, 0xff2030, 1, 0, 120.f, 0x00ff00, 0);
+    LED_READ("frame_hex");
+    unsigned c2[23] = {0};
+    n = 0;
+    for (char *q = v; n < 23 && *q;) {
+        char *e;
+        unsigned long x = strtoul(q, &e, 16);
+        if (e == q)
+            break;
+        c2[n++] = (unsigned)x, q = e;
+    }
+    int own = n == 23 && c2[18] == 0x123456 && c2[19] == c[19] && c2[20] == c[20] && !c2[21] && c2[9] == 0x00ff00;
+    ringleds_shoulders(RINGLEDS_BEAT, RINGLEDS_BEAT, RINGLEDS_BEAT, RINGLEDS_BEAT);
+    ringleds_close();
+    LED_READ("frame_hex");
+    int dark = !strncmp(v, "000000 000000", 13);
+    LED_READ("effect_enable");
+    int back = atoi(v) == 1;
+    LED_READ("effect_rgb_hex_lr");
+    back &= !strncmp(v, "0000FF", 6);
+    LED_READ("effect_lr");
+    back &= atoi(v) == 4;
+    LED_READ("max_scale");
+    back &= atoi(v) == 0;
+    back &= access("ringleds_saved.txt", F_OK) != 0;
+    printf("leds: driven %d, effects off %d, bright %d; rings point with the sticks %d, level bar %d, beat on the "
+           "shoulders %d, the rest dark %d; shoulders and F1 as the app sets them %d; given back (dark frame, effects on): %d\n",
+           opened, effects_off, bright, rings, bar, beat, others, own, dark && back);
+    unsetenv(LED_PREFIX "_LED_FRAME");
+        int good = opened && effects_off && bright && rings && bar && beat && others && own && dark && back;
+    printf("ledtest: %s\n", good ? "all good" : "FAILED");
+    return !good;
+}
+

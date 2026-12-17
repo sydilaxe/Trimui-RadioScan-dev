@@ -1,0 +1,656 @@
+/* page_edit.c: the EDIT pages: the two-column settings grids (build_grid), RADIO, MIX, AUDIO and the audio pop-up. */
+#include "app.h"
+
+/* ================================================================== EDIT screen */
+
+
+
+static void grid_put(Grid *g, int c, int id, const char *hdr)
+{
+    if (g->len[c] >= GRID_ROWS) return;
+    g->id[g->len[c]][c] = id, g->hdr[g->len[c]][c] = hdr;
+    g->len[c]++;
+    if (g->len[c] > g->n) g->n = g->len[c];
+}
+/* both columns level again (gaps under the shorter), so the next sections start on the same row */
+static void grid_level(Grid *g)
+{
+    for (int c = 0; c < 2; c++)
+        while (g->len[c] < g->n) grid_put(g, c, CELL_EMPTY, NULL);
+}
+/* a heading, then the settings from..to that are on the page */
+static void grid_section(Grid *g, int c, const char *hdr, int from, int to, int page)
+{
+    grid_put(g, c, ROW_HEADER, hdr);
+    for (int i = from; i <= to; i++)
+        if (param_info[i].page == page) grid_put(g, c, i, NULL);
+}
+/* voice A's from..to on the left, voice B's on the right */
+static void grid_mirror(Grid *g, const char *ha, const char *hb, int from, int to, int page)
+{
+    grid_level(g);
+    grid_section(g, 0, ha, from, to, page);
+    grid_section(g, 1, hb, from + OSC_STRIDE, to + OSC_STRIDE, page);
+    grid_level(g);
+}
+
+void build_grid(int tab, Grid *g)
+{
+    memset(g, 0, sizeof *g);
+    switch (tab) {
+    case TAB_VOICES: grid_mirror(g, "VOICE A", "VOICE B", P_A_STATION, P_A_STATION + OSC_STRIDE - 1, PAGE_VOICES); break;
+    case TAB_RHYTHM:
+        grid_put(g, 0, ROW_HEADER, "CLOCK");
+        grid_put(g, 0, P_BPM, NULL);
+        grid_put(g, 0, P_FADE, NULL);
+        grid_put(g, 1, ROW_HEADER, "");
+        grid_put(g, 1, P_SYNC, NULL);
+        grid_mirror(g, "RHYTHM A", "RHYTHM B", P_A_GATE_ON, P_A_STUT_ON - 1, PAGE_RHYTHM);
+        grid_mirror(g, "STUTTER A", "STUTTER B", P_A_STUT_ON, P_A_STUT_CHANCE, PAGE_RHYTHM);
+        break;
+    case TAB_CROSS: /* the cross effects, and the cross rhythm that brings them in and its stutter on the mix after them */
+        grid_section(g, 0, "CROSS", P_VOCODE, P_CONVERSE, PAGE_ENGINE);
+        grid_section(g, 0, "CROSS STUTTER", P_X_STUT_ON, P_X_STUT_CHANCE, PAGE_RHYTHM);
+        grid_section(g, 1, "CROSS RHYTHM", P_X_GATE_ON, P_X_STUT_ON - 1, PAGE_RHYTHM);
+        grid_level(g);
+        break;
+    case TAB_ENGINE: /* the stages, in the order of PLAY's circles, and the key */
+        grid_section(g, 0, "SHAPE", P_TONE, P_CRUSH, PAGE_ENGINE);
+        grid_section(g, 1, "SPACE", P_ECHO, P_WIDTH, PAGE_ENGINE);
+        grid_section(g, 1, "KEY", P_ROOT, P_ROOT, PAGE_ENGINE);
+        grid_level(g);
+        break;
+    case TAB_MOD:
+        grid_mirror(g, "LFO A1", "LFO B1", P_A_LFO1_WAVE, P_A_LFO1_DEST, PAGE_MOD);
+        grid_mirror(g, "LFO A2", "LFO B2", P_A_LFO2_WAVE, P_A_LFO2_DEST, PAGE_MOD);
+        break;
+    }
+}
+
+/* the selected cell kept on a setting: in its column, the nearest setting to its row */
+void grid_fix_sel(const Grid *g, int *row, int *col)
+{
+    if (*col < 0 || *col > 1) *col = 0;
+    if (*row < 0) *row = 0;
+    if (*row >= g->n) *row = g->n - 1;
+    for (int d = 0; d < g->n; d++)
+        for (int s = -1; s <= 1; s += 2) {
+            int r = *row + d * s;
+            if (r >= 0 && r < g->n && g->id[r][*col] >= 0) { *row = r; return; }
+        }
+}
+
+/* the setting a row's label shows, shortened where the column's heading already says it (RHYTHM A: "Steps") */
+static const char *grid_label(int id, const float *p)
+{
+    const char *l = param_label(id, p);
+    if (!strncmp(l, "Rhythm ", 7)) return l + 7;
+    if (!strncmp(l, "Stutter ", 8)) return l + 8;
+    if (!strncmp(l, "Vocode ", 7)) return l + 7;
+    return l;
+}
+
+static void draw_tabs(void)
+{
+    for (int i = 0, x = 12; i < TAB_COUNT; x += 14 + (int)strlen(tab_names[i]) * FONT_W + 12, i++) {
+        int sel = ui.tab == i;
+        if (sel) disc(x, 16, 7, C_LEAF);
+        else circle(x, 16, 7, C_DIM);
+        text(x + 14, 7, tab_names[i], sel ? C_TEXT : C_DIM, 0);
+    }
+}
+
+static void draw_radio_page(void)
+{
+    int rows = 13;
+    char b[160];
+    snprintf(b, sizeof b, "%d stations", stations.count);
+    text(24, 38, b, C_DIM, 0);
+    text_right(624, 38, "A/B to voice  Y add  X del  L2 kind  R2 scan", C_PANEL2, 0);
+    if (stations.count == 0) { text_center(320, 180, "no stations yet - Y adds a URL, R2 scans the directory", C_DIM, 0); return; }
+    if (ui.radio_sel >= stations.count) ui.radio_sel = stations.count - 1;
+    if (ui.radio_sel < ui.radio_scroll) ui.radio_scroll = ui.radio_sel;
+    if (ui.radio_sel >= ui.radio_scroll + rows) ui.radio_scroll = ui.radio_sel - rows + 1;
+    for (int r = 0; r < rows && ui.radio_scroll + r < stations.count; r++) {
+        int i = ui.radio_scroll + r;
+        int y = 62 + r * 22;
+        Station *s = &stations.items[i];
+        if (i == ui.radio_sel) fill(8, y - 2, 624, 22, ui.confirm_delete ? RGB(80, 34, 24) : C_SEL);
+        disc(24, y + 8, 5, cat_col(s->cat));
+        text(40, y, s->name, i == ui.radio_sel ? C_TEXT : C_DIM, 48);
+        for (int o = 0; o < 2; o++)
+            if (station_param(o) == i) {
+                disc(584 + o * 26, y + 8, 9, osc_col(o));
+                text(580 + o * 26, y, o ? "B" : "A", C_BG, 0);
+            }
+    }
+    Station *s = &stations.items[ui.radio_sel];
+    if (ui.confirm_delete) text(24, 352, "press X again to let this station go", C_RUST, 0);
+    else {
+        snprintf(b, sizeof b, "%s  %s", category_names[s->cat], s->url);
+        text(24, 352, b, C_PANEL2, 60);
+    }
+}
+
+/* where a value sits between its parameter's ends, 0..1 (log parameters on a log scale) */
+static float param_frac(int id, float v)
+{
+    const ParamInfo *pi = &param_info[id];
+    float f = pi->log ? logf(v / pi->min) / logf(pi->max / pi->min) : (v - pi->min) / (pi->max - pi->min);
+    return f < 0 ? 0 : f > 1 ? 1 : f;
+}
+
+static void draw_param_row(int id, int x, int y, int knob_x, int val_x, int val_chars, int selected)
+{
+    const ParamInfo *pi = &param_info[id];
+    const float *p = synth_params(syn);
+    text(x, y, grid_label(id, p), selected ? C_TEXT : C_DIM, (knob_x - x - 12) / FONT_W);
+    int ky = y + 8;
+    char val[128];
+    if (!strcmp(pi->unit, "station")) {
+        int idx = (int)p[id], o = id == P_A_STATION ? 0 : 1;
+        snprintf(val, sizeof val, "%s", idx >= 0 && idx < stations.count ? stations.items[idx].name : "no station");
+        if (ui.pending_station[o] >= -1) strcat(val, " ...");
+        disc(knob_x, ky, 6, state_col(o));
+        text(val_x, y, val, selected ? C_TEXT : C_DIM, val_chars);
+        return;
+    }
+    param_format_ctx(id, p, val, sizeof val);
+    Uint32 kc = selected ? C_LEAF : C_DIM;
+    if (id >= P_A_STATION && id <= P_B_STUT_CHANCE) kc = selected ? osc_col(id >= P_B_STATION) : C_DIM;
+    if (pi->choices) {
+        int n = (int)pi->max + 1, v = (int)p[id];
+        circle(knob_x, ky, 8, C_PANEL2); /* choices: a dot orbiting to its position */
+        int dx, dy;
+        polar(knob_x, ky, 8, (float)v / n, &dx, &dy);
+        disc(dx, dy, 3, kc);
+    } else {
+        knob(knob_x, ky, 9, param_frac(id, p[id]), pi->min < 0 && !pi->log, kc);
+    }
+    text(val_x, y, val, selected ? C_TEXT : C_DIM, val_chars);
+}
+
+#define GRID_VISIBLE 14
+#define GRID_COL_W 316
+static void draw_param_page(void)
+{
+    Grid g;
+    build_grid(ui.tab, &g);
+    int *sel = &ui.sel[ui.tab], *col = &ui.col[ui.tab], *scroll = &ui.scroll[ui.tab];
+    grid_fix_sel(&g, sel, col);
+    if (*sel < *scroll + 1) *scroll = *sel - 1; /* (its heading in view too) */
+    if (*sel >= *scroll + GRID_VISIBLE - 1) *scroll = *sel - GRID_VISIBLE + 2;
+    if (*scroll > g.n - GRID_VISIBLE) *scroll = g.n - GRID_VISIBLE;
+    if (*scroll < 0) *scroll = 0;
+    const float *p = synth_params(syn);
+    for (int r = 0; r < GRID_VISIBLE && *scroll + r < g.n; r++) {
+        int i = *scroll + r, y = 40 + r * 22;
+        for (int c = 0; c < 2; c++) {
+            int x0 = 4 + c * GRID_COL_W, x = x0 + 12, id = g.id[i][c];
+            if (id == CELL_EMPTY) continue;
+            if (id == ROW_HEADER) {
+                const char *h = g.hdr[i][c];
+                int tw = (int)strlen(h) * FONT_W;
+                text(x, y + 2, h, C_LEAF, 0);
+                fill(x + tw + (tw ? 10 : 0), y + 11, x0 + GRID_COL_W - 8 - (x + tw + (tw ? 10 : 0)), 1, C_PANEL2);
+                if (!strncmp(h, "LFO ", 4)) { /* the LFO moving, live: a dot riding a short track */
+                    int o = h[4] == 'B', k = h[5] == '2', w = 40, cx = x0 + GRID_COL_W - 16 - w;
+                    int on = (int)synth_get_param(syn, LFO_PARAM(o, k, DEST)) != LFO_OFF &&
+                             synth_get_param(syn, LFO_PARAM(o, k, DEPTH)) > 0.001f;
+                    fill(cx - w - 6, y + 4, 2 * w + 12, 15, C_BG);
+                    fill(cx - w, y + 11, 2 * w, 1, on ? C_DIM : C_PANEL2);
+                    disc(cx + (int)(synth_lfo_value(syn, o, k) * w), y + 11, 4, on ? osc_col(o) : C_PANEL2);
+                }
+                continue;
+            }
+            int on = i == *sel && c == *col;
+            if (on) fill(x0, y - 2, GRID_COL_W - 4, 22, C_SEL);
+            draw_param_row(id, x, y, x0 + 150, x0 + 163, (x0 + GRID_COL_W - 6 - (x0 + 163)) / FONT_W, on);
+        }
+    }
+    fill(4 + GRID_COL_W - 2, 40, 1, GRID_VISIBLE * 22 - 4, C_PANEL); /* between the columns */
+    if (g.n > GRID_VISIBLE) { /* the page at the right edge: what's on screen, a tick for each section, the one you're in lit */
+        int top = 40, h = GRID_VISIBLE * 22 - 4, cur = -1;
+        for (int r = 0; r <= *sel; r++)
+            if (g.id[r][*col] == ROW_HEADER) cur = r;
+        fill(636, top, 1, h, C_PANEL);
+        fill(635, top + *scroll * h / g.n, 3, GRID_VISIBLE * h / g.n, C_PANEL2);
+        for (int r = 0; r < g.n; r++)
+            if (g.id[r][0] == ROW_HEADER || g.id[r][1] == ROW_HEADER)
+                fill(632, top + r * h / g.n, 8, 2, r == cur ? C_LEAF : C_DIM);
+    }
+    /* the selected setting in full, as the columns cut long names and values short */
+    int id = g.id[*sel][*col];
+    if (id >= 0) {
+        char val[160], b[200];
+        if (!strcmp(param_info[id].unit, "station")) {
+            int idx = (int)p[id];
+            snprintf(val, sizeof val, "%s", idx >= 0 && idx < stations.count ? stations.items[idx].name : "no station");
+        } else
+            param_format_ctx(id, p, val, sizeof val);
+        snprintf(b, sizeof b, "%s: %s", param_label(id, p), val);
+        text(16, 40 + GRID_VISIBLE * 22 + 2, b, C_TEXT, 61);
+    }
+}
+
+/* ------------------------------------------------------------------ MIX page: a fader for every level */
+
+const char *const mix_group_names[MG_COUNT] = {"VOICE A", "VOICE B", "EFFECTS", "MASTER"};
+const MixStrip mix_strips[] = { /* in Left / Right order */
+    {P_A_LEVEL, MIX_A, MG_A, 0, 0, -1, "level"},           {P_A_DRIVE, -1, MG_A, 0, 1, -1, "drive"},
+    {P_B_LEVEL, MIX_B, MG_B, 1, 0, -1, "level"},           {P_B_DRIVE, -1, MG_B, 1, 1, -1, "drive"},
+    {P_CROSS_LEVEL, MIX_CROSS, MG_FX, 2, 0, 0, "cross"},  {P_SHAPE_LEVEL, MIX_SHAPE, MG_FX, 3, 0, 2, "shape"},
+    {P_ECHO_LEVEL, MIX_ECHO, MG_FX, 4, 0, 3, "echo"},     {P_SPACE_LEVEL, MIX_SPACE, MG_FX, 5, 0, 4, "space"},
+    {P_LIMIT, MIX_LIMIT, MG_MASTER, 6, 0, -1, "limit"},    {P_LIM_RELEASE, -1, MG_MASTER, 6, 1, -1, "rel"},
+    {P_VOLUME, MIX_OUT, MG_MASTER, 7, 0, -1, "volume"},    {P_LIM_CEILING, -1, MG_MASTER, 7, 1, -1, "ceil"},
+    {P_AUTO_LEVEL, -1, MG_MASTER, 8, 0, -1, "auto"},
+};
+#define MIX_W 62      /* strip width; the two voice strips are wider */
+#define MIX_W_VOICE 88
+#define MIX_TOP 84
+#define MIX_BOT 236
+#define MIX_KNOB_Y 288
+
+static int mix_strip_x(int strip) { return 15 + (strip < 2 ? strip * MIX_W_VOICE : 2 * MIX_W_VOICE + (strip - 2) * MIX_W); }
+static int mix_strip_w(int strip) { return strip < 2 ? MIX_W_VOICE : MIX_W; }
+
+static Uint32 mix_group_col(int g) { return g == MG_A ? C_LEAF : g == MG_B ? C_AMBER : g == MG_FX ? C_WATER : C_TEXT; }
+
+
+
+/* short value for under a control: the full one without its " dB" (shown in full for the selected control) */
+static void mix_short_value(int id, char *b, int n)
+{
+    param_format_ctx(id, synth_params(syn), b, n);
+    size_t len = strlen(b);
+    if (len > 3 && !strcmp(b + len - 3, " dB")) b[len - 3] = 0;
+}
+
+static void draw_mix_fader(const MixStrip *m, int cx, int sel, const float *p)
+{
+    Uint32 col = mix_group_col(m->group);
+    int h = MIX_BOT - MIX_TOP;
+    int tx = cx - 6; /* the track, with the meter to its right */
+    fill(tx - 1, MIX_TOP, 3, h, C_PANEL2);
+    float f = param_frac(m->id, p[m->id]);
+    int ty = MIX_BOT - (int)(f * h);
+    int muted = (m->id == P_A_LEVEL || m->id == P_B_LEVEL) && voice_muted(m->id == P_B_LEVEL);
+    fill(tx - 1, ty, 3, MIX_BOT - ty, muted ? C_RUST : sel ? col : mix_col(C_PANEL2, col, 0.6f));
+    float unity = !strcmp(param_info[m->id].unit, "lvl") ? param_frac(m->id, 1.0f) :
+                  m->id == P_VOLUME ? param_frac(m->id, 0.0f) : -1;
+    if (unity >= 0) { int uy = MIX_BOT - (int)(unity * h); fill(tx - 9, uy, 4, 1, C_DIM); }
+    fill(tx - 11, ty - 4, 23, 9, sel ? C_TEXT : C_DIM); /* thumb */
+    fill(tx - 9, ty, 19, 1, C_BG);
+    if (m->meter >= 0) {
+        float mv = synth_mix_meter(syn, m->meter);
+        int mx = cx + 10;
+        fill(mx, MIX_TOP, 5, h, C_PANEL);
+        if (m->meter == MIX_LIMIT) { /* gain reduction grows down from the top */
+            int gh = (int)(fminf(mv * 2.0f, 1.0f) * h);
+            fill(mx, MIX_TOP, 5, gh, C_RUST);
+        } else {
+            float db = 20.0f * log10f(mv + 1e-6f), mf = (db + 48.0f) / 48.0f; /* -48 .. 0 dB */
+            mf = mf < 0 ? 0 : mf > 1 ? 1 : mf;
+            int mh = (int)(mf * h);
+            fill(mx, MIX_BOT - mh, 5, mh, db > -1.0f ? C_RUST : db > -9.0f ? C_AMBER : col);
+        }
+    }
+    char v[24];
+    mix_short_value(m->id, v, sizeof v);
+    text_center(cx, MIX_BOT + 8, muted ? "muted" : v, muted ? C_RUST : sel ? C_TEXT : C_DIM, 7);
+}
+
+static void draw_mix_knob(const MixStrip *m, int cx, int sel, const float *p)
+{
+    Uint32 col = mix_group_col(m->group);
+    int w = mix_strip_w(m->strip);
+    if (sel) fill(cx - w / 2 + 2, MIX_KNOB_Y - 26, w - 4, 66, C_SEL);
+    text_center(cx, MIX_KNOB_Y - 24, m->name, sel ? C_TEXT : C_DIM, 7);
+    knob(cx, MIX_KNOB_Y + 4, 13, param_frac(m->id, p[m->id]), 0, sel ? col : C_DIM);
+    char v[24];
+    mix_short_value(m->id, v, sizeof v);
+    text_center(cx, MIX_KNOB_Y + 20, v, sel ? C_TEXT : C_DIM, 7);
+}
+
+static void draw_mix_page(void)
+{
+    const float *p = synth_params(syn);
+    if (ui.sel[TAB_MIX] < 0 || ui.sel[TAB_MIX] >= MIX_N) ui.sel[TAB_MIX] = 0;
+    /* group headings over their strips */
+    for (int g = 0; g < MG_COUNT; g++) {
+        int first = -1, last = -1;
+        for (int i = 0; i < MIX_N; i++)
+            if (mix_strips[i].group == g) { if (first < 0) first = mix_strips[i].strip; last = mix_strips[i].strip; }
+        int x0 = mix_strip_x(first) + 4, x1 = mix_strip_x(last) + mix_strip_w(last) - 4;
+        Uint32 col = mix_group_col(g);
+        text_center((x0 + x1) / 2, 36, mix_group_names[g], mix_col(C_DIM, col, 0.6f), 0);
+        fill(x0, 58, x1 - x0, 1, mix_col(C_PANEL2, col, 0.4f));
+    }
+    const MixStrip *cur = &mix_strips[ui.sel[TAB_MIX]];
+    for (int i = 0; i < MIX_N; i++) { /* the selected fader's strip is lit */
+        const MixStrip *m = &mix_strips[i];
+        if (m->knob) continue;
+        int x = mix_strip_x(m->strip), w = mix_strip_w(m->strip), cx = x + w / 2, sel = m == cur;
+        if (sel) fill(x + 2, 62, w - 4, MIX_BOT - 62 + 30, C_SEL);
+        text_center(cx, 62, m->name, sel ? C_TEXT : C_DIM, 7);
+        draw_mix_fader(m, cx, sel, p);
+    }
+    for (int i = 0; i < MIX_N; i++)
+        if (mix_strips[i].knob)
+            draw_mix_knob(&mix_strips[i], mix_strip_x(mix_strips[i].strip) + mix_strip_w(mix_strips[i].strip) / 2,
+                          &mix_strips[i] == cur, p);
+    char full[64], line_[160];
+    param_format_ctx(cur->id, p, full, sizeof full);
+    snprintf(line_, sizeof line_, "%s %s  %s", mix_group_names[cur->group], param_info[cur->id].label, full);
+    char *val = strstr(line_, full);
+    for (char *c = line_; *c && c < val; c++) *c = (char)tolower((unsigned char)*c); /* names in lower case */
+    text(24, 340, line_, C_TEXT, 36);
+    text_right(624, 340, "A mute  B fine", C_PANEL2, 0);
+}
+
+/* the parameter selected on a list page (VOICES, RHYTHM, ENGINE), or -1 */
+static const char *const ar_names[AR_COUNT] = {"DEVICES", "Output", "Input", "Out Channels", "In Channels",
+                                               "Multichannel", "Buffer", "Latency Test", "LIVE INPUT", "Voice A Input",
+                                               "Voice B Input", "In Gain", "In Channels Used", "Hum Filter", "Low Cut",
+                                               "Noise Gate", "CLOCK OUT AND MIDI CLOCK", "", "", "", "", "", "", "",
+                                               "", "", "MIDI AND LOG", "MIDI Map", "Log"};
+/* the clock-out and MIDI-clock rows are settings (settings.cfg, MIDI learn aside): AR_OUTPUT .. AR_MIDI_OUT_DIV */
+_Static_assert(AR_MIDI_OUT_DIV - AR_OUTPUT == P_MIDI_OUT_DIV - P_OUTPUT, "AUDIO's clock rows follow the params");
+int ar_param(int r) { return r >= AR_OUTPUT && r <= AR_MIDI_OUT_DIV ? P_OUTPUT + (r - AR_OUTPUT) : -1; }
+const char *ar_name(int r) { return ar_param(r) >= 0 ? param_label(ar_param(r), synth_params(syn)) : ar_names[r]; }
+#define AR_VISIBLE 16 /* rows on screen at once: the page scrolls to keep the selected one in view */
+int ar_header(int r) { return r == AR_H_DEV || r == AR_H_LIVE || r == AR_H_CLOCK || r == AR_H_MORE; }
+static float in_meter; /* the live input's peak as shown, decaying */
+
+static void audio_row_value(int r, char *v, int n)
+{
+    UaStatus a;
+    if (use_bio) ua_status(&a);
+    else memset(&a, 0, sizeof a);
+    float ms = 0.f;
+    if (ar_param(r) >= 0) { param_format_ctx(ar_param(r), synth_params(syn), v, n); return; }
+    switch (r) {
+    case AR_OUT:
+    case AR_IN: {
+        if (!use_bio) { snprintf(v, n, "%s", r == AR_IN ? "none (RS_AUDIO_PATH=sdl)" : adev_name[0] ? adev_name : "speaker / headphones"); break; }
+        int au = r == AR_IN ? a.in_auto : a.out_auto;
+        const char *nm = r == AR_IN ? a.in_name : a.out_name;
+        snprintf(v, n, "%s%s", au ? "AUTO: " : "", nm[0] ? nm : "none");
+        break;
+    }
+    case AR_OUTPAIR:
+    case AR_INPAIR: {
+        int ch = r == AR_INPAIR ? a.in_ch : a.out_ch, pr = r == AR_INPAIR ? a.in_pair : a.out_pair;
+        if (!use_bio || ch <= 0) snprintf(v, n, "-");
+        else snprintf(v, n, "%d-%d of %d%s", pr * 2 + 1, pr * 2 + 2, ch, mc_on ? " (latency test)" : "");
+        break;
+    }
+    case AR_MC: { /* on: the lanes this interface has channels for, and those it hasn't */
+        if (!mc_on) { snprintf(v, n, "OFF: the mix on Out Channels"); break; }
+        if (!use_bio) { snprintf(v, n, "ON (not on the SDL path)"); break; }
+        static const char *const lane[RT_LANES] = {"mix", "A", "B", "morph"};
+        Route rt;
+        rt_build(&rt, 1, 0, 0, in_choice);
+        unsigned m = rt_lanes_live(&rt, a.out_ch);
+        int k = snprintf(v, n, "ON:");
+        for (int l = 0; l < RT_LANES && k < n; l++)
+            if (m & 1u << l) k += snprintf(v + k, n - k, " %d-%d %s", l * 2 + 1, l * 2 + 2, lane[l]);
+        for (int l = 0, first = 1; l < RT_LANES && k < n; l++)
+            if (!(m & 1u << l)) k += snprintf(v + k, n - k, "%s%s", first ? "; no ch for " : ", ", lane[l]), first = 0;
+        break;
+    }
+    case AR_IN_A:
+    case AR_IN_B: {
+        int o = r == AR_IN_B, c = in_choice[o];
+        char nm[8];
+        if (!mc_on) snprintf(v, n, "the In Channels pair (multichannel off)");
+        else if (use_bio && a.in_name[0] && !rt_input_fits(c, a.in_ch)) snprintf(v, n, "%s%s  not on this interface", rt_input_name(c, nm, sizeof nm), rt_input_is_mono(c) ? " (mono)" : "");
+        else snprintf(v, n, "%s%s", rt_input_name(c, nm, sizeof nm), rt_input_is_mono(c) ? " (mono, to both sides)" : "");
+        break;
+    }
+    case AR_BUFFER:
+        if (!use_bio) snprintf(v, n, "%d frames (RS_BUFFER)", audio_buffer);
+        else snprintf(v, n, "%s%d frames, ~%.0f ms", a.buffer_auto ? "AUTO " : "", a.buffer, a.latency_ms);
+        break;
+    case AR_LATENCY: {
+        int lt = use_bio ? ua_latency_result(&ms) : 0;
+        if (!use_bio) snprintf(v, n, "-");
+        else if (lt == 2) snprintf(v, n, "%.1f ms round trip", ms);
+        else snprintf(v, n, "%s", lt == 1 ? "listening..." : lt == -1 ? "nothing came back" : "A: out to in, by a cable");
+        break;
+    }
+    case AR_GAIN: snprintf(v, n, "%+d dB", in_set.gain_db); break;
+    case AR_INMODE: snprintf(v, n, "%s", in_mode_names[in_set.mode]); break;
+    case AR_HUM: snprintf(v, n, "%s%s", in_hum_names[in_set.hum], in_set.hum ? " + 3 harmonics" : ""); break;
+    case AR_LOWCUT:
+        if (in_set.lowcut) snprintf(v, n, "%.0f Hz", in_lowcut_hz[in_set.lowcut]);
+        else snprintf(v, n, "OFF");
+        break;
+    case AR_GATE:
+        if (in_set.gate) snprintf(v, n, "below %.0f dB", in_gate_db[in_set.gate]);
+        else snprintf(v, n, "OFF");
+        break;
+    case AR_MIDIMAP: snprintf(v, n, "%d CCs%s  (A: RadioScan's)", midimap_count(), access(midimap_path, F_OK) ? "" : ", learned"); break;
+    case AR_LOG: {
+        static const char *const lv[] = {"OFF", "BASIC (every 10 s)", "DETAIL (every second)"};
+        snprintf(v, n, "%s", lv[perf_level() < 0 ? 0 : perf_level() > 2 ? 2 : perf_level()]);
+        break;
+    }
+    default: v[0] = 0;
+    }
+}
+
+static void draw_audio_page(void)
+{
+    int *sel = &ui.sel[TAB_AUDIO];
+    if (*sel <= 0 || *sel >= AR_COUNT || ar_header(*sel)) *sel = AR_OUT;
+    char v[160];
+    static int top; /* the first row on screen */
+    if (*sel - 1 < top) top = *sel - 1 < 0 ? 0 : *sel - 1; /* (its heading too, at the top) */
+    if (*sel >= top + AR_VISIBLE) top = *sel - AR_VISIBLE + 1;
+    if (top > AR_COUNT - AR_VISIBLE) top = AR_COUNT - AR_VISIBLE;
+    if (top < 0) top = 0;
+    for (int r = top; r < top + AR_VISIBLE && r < AR_COUNT; r++) {
+        int y = 38 + (r - top) * 18;
+        if (ar_header(r)) {
+            text(24, y + 1, ar_names[r], C_LEAF, 0);
+            fill(24 + (int)strlen(ar_names[r]) * FONT_W + 10, y + 10, 596 - (int)strlen(ar_names[r]) * FONT_W, 1, C_PANEL2);
+            continue;
+        }
+        if (r == *sel) fill(14, y - 1, 626, 18, C_SEL);
+        text(34, y, ar_name(r), r == *sel ? C_TEXT : C_DIM, 20);
+        audio_row_value(r, v, sizeof v);
+        text(244, y, v, r == *sel ? C_TEXT : C_DIM, 38);
+    }
+    /* the live input's meter, beside its heading: the level after its stage, -60 .. 0 dB, red at the top */
+    float pk = in_peak;
+    in_peak = 0;
+    in_meter = fmaxf(pk, in_meter * 0.85f);
+    float db = 20.0f * log10f(fmaxf(in_meter, 1e-4f));
+    int mx = 420, my = 38 + (AR_H_LIVE - top) * 18 + 3, mw = 200, w = (int)((db + 60.0f) / 60.0f * mw);
+    if (AR_H_LIVE >= top && AR_H_LIVE < top + AR_VISIBLE) {
+        fill(mx - 2, my - 2, mw + 4, 14, C_BG);
+        fill(mx, my, mw, 10, C_PANEL);
+        if (w > 0) fill(mx, my, w > mw ? mw : w, 10, db > -3.0f ? C_RUST : db > -12.0f ? C_AMBER : C_LEAF);
+    }
+    /* more rows above or below: a mark at the right edge */
+    if (top > 0) fill(632, 40, 4, 12, C_PANEL2);
+    if (top + AR_VISIBLE < AR_COUNT) fill(632, 38 + (AR_VISIBLE - 1) * 18 + 2, 4, 12, C_PANEL2);
+    /* what the hardware runs */
+    char b[200];
+    if (use_bio) {
+        UaStatus a;
+        ua_status(&a);
+        /* the path, the interface's own format or ALSA converting the rate, brickio's newer USB driver or the
+         * kernel's own (the hardware's format and period are in log.txt) */
+        snprintf(b, sizeof b, "%s%s  driver %s  RT %s  dropouts %u%s",
+                 a.duplex ? (a.have_input ? "DUPLEX" : "PLAYBACK") : a.direct_out ? "DIRECT" : "SHARED",
+                 a.resampling ? " RESAMPLED" : a.native ? " NATIVE" : "", kd_loaded() ? "NEW" : "BUILT-IN",
+                 a.rt > 0 ? "on" : a.rt < 0 ? "REFUSED" : "-", a.dropouts, a.in_clips ? "  INPUT CLIPS" : "");
+        text(24, 38 + AR_VISIBLE * 18 + 2, b, C_PANEL2, 61);
+        if (link_audio) {
+            char nm[64] = "";
+            int on = midi_link_audio_peer(nm, sizeof nm);
+            snprintf(b, sizeof b, "BRICK LINK: %s", on ? nm : "no leading Brick sending");
+            text(24, 38 + AR_VISIBLE * 18 + 20, b, C_PANEL2, 61);
+        } else if (!a.in_name[0])
+            text(24, 38 + AR_VISIBLE * 18 + 20, "no input: plug a USB audio interface into the top port", C_PANEL2, 61);
+    } else
+        text(24, 38 + AR_VISIBLE * 18 + 2, "the SDL path (RS_AUDIO_PATH=sdl): no input, no device choice", C_PANEL2, 61);
+}
+
+/* the AUDIO page's rows, changed with left / right (A on LATENCY TEST and MIDI MAP) */
+void audio_adjust(int r, int dir)
+{
+    int live_changed = 1;
+    if (ar_param(r) >= 0) { adjust_param(ar_param(r), dir); return; }
+    switch (r) {
+    case AR_OUT: if (use_bio) ua_cycle_device(0, dir); live_changed = 0; break;
+    case AR_IN: if (use_bio) ua_cycle_device(1, dir); live_changed = 0; break;
+    case AR_OUTPAIR: if (use_bio) ua_cycle_pair(0, dir); live_changed = 0; break;
+    case AR_INPAIR: if (use_bio) ua_cycle_pair(1, dir); live_changed = 0; break;
+    case AR_BUFFER: if (use_bio) ua_cycle_buffer(dir); live_changed = 0; break;
+    case AR_MC:
+        mc_on = !mc_on, live_changed = 0, ui.dirty_settings = 1;
+        ev("multichannel %s", mc_on ? "on" : "off");
+        route_update();
+        break;
+    case AR_IN_A:
+    case AR_IN_B: {
+        int o = r == AR_IN_B;
+        live_changed = 0;
+        if (!mc_on) { toast("each voice's input: turn Multichannel on"); break; }
+        in_choice[o] = (in_choice[o] + dir + RT_INPUTS) % RT_INPUTS;
+        ui.dirty_settings = 1;
+        route_update();
+        break;
+    }
+    case AR_GAIN: in_set.gain_db = in_set.gain_db + dir * (ui.held[B_L2] ? 1 : 3); if (ui.held[B_L2]) pn_use(&ui.nav, PN_L2); break;
+    case AR_INMODE: in_set.mode = (in_set.mode + dir + IN_MODES) % IN_MODES; break;
+    case AR_HUM: in_set.hum = (in_set.hum + dir + 3) % 3; break;
+    case AR_LOWCUT: in_set.lowcut = in_set.lowcut + dir < 0 ? 0 : in_set.lowcut + dir >= IN_LOWCUTS ? IN_LOWCUTS - 1 : in_set.lowcut + dir; break;
+    case AR_GATE: in_set.gate = in_set.gate + dir < 0 ? 0 : in_set.gate + dir >= IN_GATES ? IN_GATES - 1 : in_set.gate + dir; break;
+    case AR_LOG: perf_set_level((perf_level() + dir + 3) % 3); perf_log("LOG", "level %d", perf_level()); live_changed = 0; break;
+    default: live_changed = 0;
+    }
+    if (live_changed) {
+        in_set.gain_db = in_set.gain_db < -24 ? -24 : in_set.gain_db > 24 ? 24 : in_set.gain_db;
+        live_apply();
+        ui.dirty_settings = 1;
+    }
+}
+
+void audio_press_a(int r)
+{
+    if (r == AR_LATENCY && use_bio) { ua_latency_test(); toast("latency test: a cable from the output to the input"); }
+    else if (r == AR_MIDIMAP) { midimap_reset(); toast("MIDI map: RadioScan's own (docs/MIDI.md)"); }
+    else audio_adjust(r, 1);
+}
+
+/* ------------------------------------------------------------------ the audio pop-up (brickio's uapanel): hold MENU
+ * over any page. brickio's rows (devices, buffer, latency test, audio mode, driver), then the live input's stage as
+ * the AUDIO page has it */
+static void pop_value(char *b, int n, void *ud) { audio_row_value((int)(intptr_t)ud, b, n); }
+static void pop_adjust(int dir, void *ud) { audio_adjust((int)(intptr_t)ud, dir); }
+/* folded (brickio 0.7.3): each voice's input under MULTICHANNEL (one press: OFF or ON), the input's stage under IN
+ * GAIN; A on either shows them */
+#define POP(l, r, f) {l, pop_value, pop_adjust, NULL, (void *)(intptr_t)(r), f}
+static const UapRow pop_rows[] = {
+    POP("MULTICHANNEL", AR_MC, UAP_ROW_FOLD),
+    POP("VOICE A IN", AR_IN_A, UAP_ROW_DETAIL),
+    POP("VOICE B IN", AR_IN_B, UAP_ROW_DETAIL),
+    POP("IN GAIN", AR_GAIN, UAP_ROW_FOLD),
+    POP("IN CH USED", AR_INMODE, UAP_ROW_DETAIL),
+    POP("HUM FILTER", AR_HUM, UAP_ROW_DETAIL),
+    POP("LOW CUT", AR_LOWCUT, UAP_ROW_DETAIL),
+    POP("NOISE GATE", AR_GATE, UAP_ROW_DETAIL),
+};
+#undef POP
+static void pop_fill(int x, int y, int w, int h, unsigned rgb, void *ud) { (void)ud; fill(x, y, w, h, rgb); }
+static void pop_text(int x, int y, const char *t, unsigned rgb, void *ud) { (void)ud; text(x, y, t, rgb, 0); }
+void pop_draw(void)
+{
+    static int set;
+    if (!set) set = 1, uap_set_title("RadioScan"), uap_set_rows("LIVE INPUT", pop_rows, (int)(sizeof pop_rows / sizeof pop_rows[0]));
+    UapDraw d = {pop_fill, pop_text, FONT_W, FONT_H + 2, 0, C_BG, C_PANEL2, C_LEAF, C_TEXT, C_DIM, C_SEL, C_AMBER, C_RUST,
+                 NULL};
+    uap_draw(&d, 0, 0, SCREEN_W, SCREEN_H);
+}
+/* a button while it's open: everything but START (a tap still starts and stops) */
+int pop_button(int b)
+{
+    static const int map[B_COUNT] = {[B_UP] = UAP_UP + 1, [B_DOWN] = UAP_DOWN + 1, [B_LEFT] = UAP_LEFT + 1,
+                                     [B_RIGHT] = UAP_RIGHT + 1, [B_A] = UAP_A + 1, [B_B] = UAP_B + 1, [B_X] = UAP_X + 1,
+                                     [B_Y] = UAP_Y + 1, [B_L1] = UAP_L1 + 1, [B_R1] = UAP_R1 + 1};
+    if (!uap_is_open() || b == B_START) return 0;
+    if (map[b]) uap_button(map[b] - 1);
+    return 1;
+}
+
+int selected_param(void)
+{
+    if (ui.tab == TAB_RADIO || ui.tab == TAB_MIX || ui.tab == TAB_AUDIO) return -1;
+    Grid g;
+    build_grid(ui.tab, &g);
+    int row = ui.sel[ui.tab], col = ui.col[ui.tab];
+    grid_fix_sel(&g, &row, &col);
+    return g.n ? g.id[row][col] : -1;
+}
+
+/* the setting MIDI LEARN would take: the selected one on a settings page or MIX, else -1 */
+int learn_target(void)
+{
+    if (ui.screen != SCR_EDIT || ui.overlay != OV_NONE) return -1;
+    if (ui.tab == TAB_MIX) return mix_strips[ui.sel[TAB_MIX]].id;
+    return selected_param();
+}
+
+/* which of the five stages the selected setting acts on (-1: a voice or nothing) */
+static int selected_stage(void)
+{
+    if (ui.tab == TAB_MIX) return mix_strips[ui.sel[TAB_MIX]].stage;
+    if (ui.tab != TAB_ENGINE && ui.tab != TAB_CROSS) return -1;
+    int id = selected_param();
+    if (id >= P_VOCODE && id <= P_CONVERSE) return 0;
+    if (id == P_TONE || id == P_RESO || id == P_LOW || id == P_HIGH) return 1;
+    if (id == P_DRIVE || id == P_FOLD || id == P_CRUSH) return 2;
+    if (id == P_ECHO) return 3;
+    if (id == P_SPACE || id == P_WIDTH || id == P_VOLUME) return 4;
+    return -1;
+}
+
+void draw_edit(void)
+{
+    fill(0, 0, SCREEN_W, SCREEN_H, C_BG);
+    draw_tabs();
+    if (ui.tab == TAB_RADIO) draw_radio_page();
+    else if (ui.tab == TAB_MIX) draw_mix_page();
+    else if (ui.tab == TAB_AUDIO) draw_audio_page();
+    else draw_param_page();
+
+    /* the two voices, then the five stages, with the stage being edited ringed */
+    for (int o = 0; o < 2; o++) {
+        int cx = 30 + o * 64;
+        disc(cx, 402, 26, C_PANEL);
+        circle(cx, 402, 26, osc_col(o));
+        draw_bloom(cx, 402, 6, 24, 30, o ? TAP_B : TAP_A, osc_col(o), 0);
+    }
+    draw_stages(168, 402, 64, 12, 26, selected_stage(), 0);
+    draw_beat(440, 456);
+    /* MIDI: the selected setting's CC, and MIDI LEARN */
+    int lid = learn_target();
+    if (lid >= 0) {
+        char b[32];
+        int cc = midimap_cc_of(lid);
+        if (learn_id >= 0) snprintf(b, sizeof b, "LEARN: move a CC");
+        else if (cc >= 0) snprintf(b, sizeof b, "MIDI CC %d", cc);
+        else snprintf(b, sizeof b, "MIDI: no CC");
+        text(462, 382, b, learn_id >= 0 ? C_AMBER : C_DIM, 17);
+        text(462, 402, learn_id >= 0 ? "R2 cancel X none" : "R2 MIDI learn", C_PANEL2, 17);
+    }
+    if (raw_on) text(16, 456, "L1/R1 page  START+L1/R1 to RAW (the engine isn't heard)", C_PANEL2, 0);
+    else text(16, 456, ui.tab == TAB_MIX ? "L1/R1 page  Y reset  R2 MIDI learn"
+                       : ui.tab == TAB_AUDIO ? "X/B set  A test  MENU pop-up"
+                                             : "X/B set  L2 fine  Y dice", C_PANEL2, 0);
+}
+
