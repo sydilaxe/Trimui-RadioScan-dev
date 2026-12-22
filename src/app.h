@@ -147,8 +147,8 @@ typedef struct {
     int in_ch;
     float *out;       /* out_ch interleaved, zeroed */
     int out_ch;
-    Route r;
-    unsigned lanes;   /* the lanes with a channel on this interface (route.h's rt_lanes_live) */
+    UarPlan pl;       /* the routing on this interface, this callback */
+    unsigned lanes;   /* the lanes out on a channel of their own (route.h's rt_lanes_live) */
 } McIo;
 
 #define RGB(r, g, b) ((Uint32)(((r) << 16) | ((g) << 8) | (b)))
@@ -178,7 +178,7 @@ enum { MG_A, MG_B, MG_FX, MG_MASTER, MG_COUNT };
  * As TrimFX's SETUP: the output and input (AUTO, USB first, or a device), the channel pair of a multichannel
  * interface each way, the buffer and a measured round trip (brickio's); the live input's stage (gain, channels, hum
  * filter, low cut, gate) with its meter; the MIDI map and the log. A line of what the hardware runs under them. */
-enum { AR_H_DEV, AR_OUT, AR_IN, AR_OUTPAIR, AR_INPAIR, AR_MC, AR_BUFFER, AR_LATENCY, AR_H_LIVE, AR_IN_A, AR_IN_B,
+enum { AR_H_DEV, AR_OUT, AR_IN, AR_OUTPAIR, AR_INPAIR, AR_MC, AR_BUFFER, AR_LATENCY, AR_H_LIVE,
        AR_GAIN, AR_INMODE, AR_HUM, AR_LOWCUT, AR_GATE, AR_H_CLOCK, AR_OUTPUT, AR_CLK_SIDE, AR_CLK_PPQN, AR_CLK_PULSE,
        AR_MIDI, AR_MIDI_START, AR_MIDI_START_OUT, AR_MIDI_IN_DIV, AR_MIDI_OUT_DIV, AR_H_REC, AR_REC, AR_REC_STEMS,
        AR_REC_STATION, AR_H_MORE, AR_MIDIMAP, AR_LOG, AR_COUNT };
@@ -281,6 +281,8 @@ void audio_adjust(int r, int dir);
 void audio_press_a(int r);
 void pop_draw(void);
 int pop_button(int b);
+void rpage_draw(void);
+int rpage_button(int b);
 int selected_param(void);
 int learn_target(void);
 void draw_edit(void);
@@ -319,7 +321,9 @@ extern int audio_open_ok, audio_buffer, audio_latency;
 extern char adev_name[128];
 extern pthread_mutex_t dev_mx;
 extern float bufA[4096], bufB[4096], bufO[4096], bufN[4096], bufIn[4096], bufIn2[4096];
-extern int mc_on, in_choice[2];
+extern UarRouting routing;
+extern UarPage rpage;
+extern int lg_mc, lg_in[2];
 extern const char *const in_mode_names[IN_MODES];
 extern const char *const in_hum_names[3];
 extern const float in_lowcut_hz[5];
@@ -346,6 +350,7 @@ void make_sound(const float *in, float *outf, int16_t *outs, int frames, const M
 void audio_cb(void *ud, Uint8 *stream, int len);
 void bio_process_mc(const float *in, int in_ch, float *out, int out_ch, int frames, int have_input, void *ud);
 void route_update(void);
+void routing_load(void);
 void ev_flush(void);
 void ev(const char *fmt, ...);
 void audio_report(Uint32 now);

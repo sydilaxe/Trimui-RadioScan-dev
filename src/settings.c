@@ -43,9 +43,6 @@ void write_settings(int background)
     if (n < cap) n += snprintf(save_buf + n, cap - n, "raw=%d\nraw_xf=%g\nraw_fade=%d\n", raw_on, raw_xf, ui.raw_fade);
     if (n < cap) n += snprintf(save_buf + n, cap - n, "in_gain=%d\nin_mode=%d\nin_hum=%d\nin_lowcut=%d\nin_gate=%d\nlive_stations=%d\n",
                                in_set.gain_db, in_set.mode, in_set.hum, in_set.lowcut, in_set.gate, live_stations);
-    char ia[8], ib[8];
-    if (n < cap) n += snprintf(save_buf + n, cap - n, "multichannel=%d\nin_a=%s\nin_b=%s\n", mc_on,
-                               rt_input_name(in_choice[0], ia, sizeof ia), rt_input_name(in_choice[1], ib, sizeof ib));
     /* where you were: PLAY or EDIT, the page (by name), the ring, and each page's row and column */
     if (n < cap) n += snprintf(save_buf + n, cap - n, "screen=%s\ntab=%s\ncell=%d\n", ui.screen == SCR_EDIT ? "edit" : "play",
                                tab_names[ui.tab], ui.cell);
@@ -68,7 +65,7 @@ void save_settings(void) /* now, on this thread (on quit): after any save still 
 int load_settings(void)
 {
     FILE *f = fopen(settings_path, "r");
-    if (!f) return -1;
+    if (!f) { routing_load(); return -1; }
     char line_[1024];
     int version = 0;
     while (fgets(line_, sizeof line_, f))
@@ -93,7 +90,7 @@ int load_settings(void)
         if (!strcmp(line_, "in_lowcut")) { in_set.lowcut = atoi(v); continue; }
         if (!strcmp(line_, "in_gate")) { in_set.gate = atoi(v); continue; }
         if (!strcmp(line_, "live_stations")) { live_stations = atoi(v); continue; }
-        if (!strcmp(line_, "multichannel")) { mc_on = atoi(v) != 0; continue; }
+        if (!strcmp(line_, "multichannel")) { lg_mc = atoi(v) != 0; continue; } /* (before routing.txt) */
         if (!strcmp(line_, "screen")) { if (!strcmp(v, "edit")) ui.screen = SCR_EDIT; continue; }
         if (!strcmp(line_, "cell")) { int c = atoi(v); if (c >= 0 && c < SEQ_COUNT) ui.cell = c; continue; }
         if (!strcmp(line_, "tab")) {
@@ -110,11 +107,7 @@ int load_settings(void)
                 }
             continue;
         }
-        if (!strcmp(line_, "in_a") || !strcmp(line_, "in_b")) {
-            int c = rt_input_parse(v);
-            in_choice[line_[3] == 'b'] = c < 0 ? 0 : c;
-            continue;
-        }
+        if (!strcmp(line_, "in_a") || !strcmp(line_, "in_b")) { lg_in[line_[3] == 'b'] = rt_input_parse(v); continue; }
         if ((line_[0] == 'a' || line_[0] == 'b') && !strcmp(line_ + 1, "_url")) {
             int idx = stations_find_url(&stations, v); /* URL wins over a stale index */
             synth_set_param(syn, P_A_STATION + (line_[0] - 'a') * OSC_STRIDE, (float)idx);
@@ -132,6 +125,7 @@ int load_settings(void)
     if (in_set.hum < 0 || in_set.hum > 2) in_set.hum = 0;
     if (in_set.lowcut < 0 || in_set.lowcut >= IN_LOWCUTS) in_set.lowcut = 1;
     if (in_set.gate < 0 || in_set.gate >= IN_GATES) in_set.gate = 0;
+    routing_load();
     return 0;
 }
 
