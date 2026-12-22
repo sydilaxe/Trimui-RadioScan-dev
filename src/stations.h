@@ -28,9 +28,9 @@ typedef struct {
     int count;
 } StationList;
 
-int stations_load(StationList *l, const char *path);
+int stations_load(StationList *l, const char *path);   /* returns count, -1 if file missing */
 /* swap stations i and j (moving one up or down the list) */
-void stations_swap(StationList *l, int i, int j);   /* returns count, -1 if file missing */
+void stations_swap(StationList *l, int i, int j);
 int stations_save(const StationList *l, const char *path);
 int stations_add(StationList *l, const char *name, const char *url, int cat); /* index, or -1 */
 int category_from_text(const char *s);     /* "voice"/"music"/"sound" (or genre tags) -> CAT_* */

@@ -7,6 +7,9 @@
  * the morph's (0-3) */
 enum { SZ_SCENES, SZ_STEPS, SZ_SETTINGS, SZ_MORPH };
 enum { MO_FROM, MO_TO, MO_AMOUNT, MO_CC, MORPH_N };
+static const char *const set_names[] = {"CHANGE", "GLIDE", "LOOP", "SEQUENCE"};
+static const char *const morph_names[MORPH_N] = {"MORPH FROM", "MORPH TO", "MORPH", "MORPH CC"};
+
 static int zone, at;
 static int confirm = -1, confirm_what; /* X (save over) or Y (clear) pressed once on scene `confirm` */
 enum { SET_CHANGE, SET_GLIDE, SET_LOOP, SET_PLAY, SETTINGS_N };
@@ -21,6 +24,14 @@ enum { SET_CHANGE, SET_GLIDE, SET_LOOP, SET_PLAY, SETTINGS_N };
 #define ST_H 38
 #define SET_Y 260
 #define MORPH_Y 302
+
+/* a setting's tile along the bottom: its name, and its value (NULL: the caller draws it) */
+static void tile(int x, int y, const char *name, const char *value, int sel)
+{
+    fill(x, y, SC_W, 36, sel ? C_SEL : C_PANEL);
+    text(x + 8, y + 1, name, C_DIM, 0);
+    if (value) text(x + 8, y + 18, value, sel ? C_TEXT : C_DIM, 14);
+}
 
 int scenes_selected(void) { return zone == SZ_SCENES ? at : -1; }
 
@@ -186,13 +197,12 @@ void scenes_help(char *name, int nn, char *what, int nw)
         else snprintf(name, nn, "STEP %d: empty", at + 1);
         snprintf(what, nw, "The sequence plays its steps in turn, each scene for its bars, then loops if LOOP is on.");
     } else if (zone == SZ_SETTINGS) {
-        static const char *const n[SETTINGS_N] = {"CHANGE", "GLIDE", "LOOP", "SEQUENCE"};
         static const char *const w[SETTINGS_N] = {
             "When a recalled scene comes in: at once, on the next beat, bar or second bar.",
             "How long the settings take to glide to a scene's: none, or a beat to four bars.",
             "The sequence goes round again at its end, or stops.",
             "A: play the sequence from its first step, or stop it."};
-        snprintf(name, nn, "%s", n[at]);
+        snprintf(name, nn, "%s", set_names[at]);
         snprintf(what, nw, "%s", w[at]);
     } else {
         snprintf(name, nn, "MORPH: scene %d to scene %d, %.0f%%", scn.morph_from + 1, scn.morph_to + 1, morph_amt * 100);
@@ -258,38 +268,32 @@ void draw_scenes_page(void)
     fill(104 + (int)strlen(b) * FONT_W + 10, SEQ_LABEL_Y + 9, 528 - (int)strlen(b) * FONT_W, 1, C_PANEL2);
     for (int i = 0; i < SEQ_STEPS; i++) step_box(i, SC_X + (i % 8) * (ST_W + 4), ST_Y + (i / 8) * (ST_H + 4));
 
-    static const char *const set_names[SETTINGS_N] = {"CHANGE", "GLIDE", "LOOP", "SEQUENCE"};
     for (int i = 0; i < SETTINGS_N; i++) {
-        int x = SC_X + i * (SC_W + 6), sel = zone == SZ_SETTINGS && at == i;
-        fill(x, SET_Y, SC_W, 36, sel ? C_SEL : C_PANEL);
-        text(x + 8, SET_Y + 1, set_names[i], C_DIM, 0);
         const char *v = i == SET_CHANGE ? scene_change_names[scn.change] : i == SET_GLIDE ? scene_glide_names[scn.glide]
                         : i == SET_LOOP ? (scn.loop ? "ON" : "OFF") : seq_on ? "PLAYING" : "STOPPED";
-        text(x + 8, SET_Y + 18, v, sel ? C_TEXT : C_DIM, 14);
+        tile(SC_X + i * (SC_W + 6), SET_Y, set_names[i], v, zone == SZ_SETTINGS && at == i);
     }
-    static const char *const morph_names[MORPH_N] = {"MORPH FROM", "MORPH TO", "MORPH", "MORPH CC"};
     int ready = morph_ready();
     for (int i = 0; i < MORPH_N; i++) {
         int x = SC_X + i * (SC_W + 6), sel = zone == SZ_MORPH && at == i;
-        fill(x, MORPH_Y, SC_W, 36, sel ? C_SEL : C_PANEL);
-        text(x + 8, MORPH_Y + 1, morph_names[i], C_DIM, 0);
         char v[32];
-        if (i == MO_FROM || i == MO_TO) {
-            int k = i == MO_FROM ? scn.morph_from : scn.morph_to;
-            if (scenes[k].used) snprintf(v, sizeof v, "%d %s", k + 1, scenes[k].name);
-            else snprintf(v, sizeof v, "%d (empty)", k + 1);
-            text(x + 8, MORPH_Y + 18, v, sel ? C_TEXT : C_DIM, 14);
-        } else if (i == MO_AMOUNT) {
+        if (i == MO_AMOUNT) {
             int w = SC_W - 16;
+            tile(x, MORPH_Y, morph_names[i], ready ? NULL : "two scenes", sel);
             fill(x + 8, MORPH_Y + 25, w, 2, C_PANEL2);
             if (ready) disc(x + 8 + (int)(morph_amt * w), MORPH_Y + 26, 6, sel ? C_LEAF : C_DIM);
-            else text(x + 8, MORPH_Y + 18, "two scenes", C_PANEL2, 14);
-        } else {
+            continue;
+        }
+        if (i == MO_CC) {
             if (scn.morph_cc < 0) snprintf(v, sizeof v, "OFF");
             else snprintf(v, sizeof v, "CC %d%s", scn.morph_cc,
                           midi_map[scn.morph_cc] >= 0 ? " (a setting's)" : scn.morph_cc == 1 ? " (mod)" : "");
-            text(x + 8, MORPH_Y + 18, v, sel ? C_TEXT : C_DIM, 14);
+        } else {
+            int k = i == MO_FROM ? scn.morph_from : scn.morph_to;
+            if (scenes[k].used) snprintf(v, sizeof v, "%d %s", k + 1, scenes[k].name);
+            else snprintf(v, sizeof v, "%d (empty)", k + 1);
         }
+        tile(x, MORPH_Y, morph_names[i], v, sel);
     }
     const char *hint = zone == SZ_SCENES ? "A recall  X save  Y clear  B name" :
                        zone == SZ_STEPS ? "X/B scene  L2+X/B bars  A play from here  Y take out" :

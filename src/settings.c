@@ -60,6 +60,7 @@ void write_settings(int background)
 
 void save_settings(void) /* now, on this thread (on quit): after any save still writing */
 {
+    stations_flush(0);
     while (save_busy) SDL_Delay(5);
     write_settings(0);
 }
@@ -141,6 +142,14 @@ void save_stations(void)
     if (stations_save(&stations, stations_path)) toast("Could not save stations.txt");
 }
 
+/* stations.txt saved once the changes stop (a held L2 + down moves a station many places), or on the way out */
+static Uint32 stations_due;
+void save_stations_soon(void) { stations_due = (SDL_GetTicks() + 1500) | 1; }
+void stations_flush(Uint32 now)
+{
+    if (stations_due && (!now || (int)(now - stations_due) >= 0)) stations_due = 0, save_stations();
+}
+
 int station_param(int o) { return (int)synth_get_param(syn, P_A_STATION + o * OSC_STRIDE); }
 
 /* once a frame: a station heard playing keeps what it turned out to be (an AAC station behind an .mp3-looking URL,
@@ -179,10 +188,10 @@ int move_station(int idx, int d)
         synth_set_param(syn, P_A_STATION + o * OSC_STRIDE, (float)MAP(cur));
         ui.tuned[o] = MAP(ui.tuned[o]);
         hop_to[o] = MAP(hop_to[o]);
-        if (ui.pending_station[o] >= 0) ui.pending_station[o] = MAP(ui.pending_station[o]);
+        ui.pending_station[o] = MAP(ui.pending_station[o]);
     }
 #undef MAP
-    save_stations();
+    save_stations_soon();
     ui.dirty_settings = 1;
     return j;
 }

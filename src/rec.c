@@ -66,9 +66,9 @@ static void wav_header(FILE *f, long frames)
 /* audio thread: this block's mix (clamped, as heard) and the stems (NULL where not made) */
 static void back_feed(const float *const *src, int n)
 {
-    unsigned w = bw;
-    for (int i = 0; i < n; i++) {
-        int16_t *d = back + (size_t)((w + i) % back_len) * back_ch;
+    unsigned w = bw, j = w % back_len;
+    for (int i = 0; i < n; i++, j = j + 1 == back_len ? 0 : j + 1) {
+        int16_t *d = back + (size_t)j * back_ch;
         for (int k = 0; k < back_ch / 2; k++) {
             const float *s = src[k];
             for (int c = 0; c < 2; c++) {
@@ -90,7 +90,8 @@ void rec_feed(const float *mix, const float *a, const float *b, const float *x, 
         if (back_on && !back_cut) back_feed(src, n); /* until a recording's first block takes over */
         return;
     }
-    if (!back_cut) { /* the recording's first block: what's in the back ring ends here */
+    if (!back_cut) { /* the recording's first block: what's in the back ring ends here, and all of it is taken */
+        back_take = back_on ? back_n : 0;
         __atomic_store_n(&back_end, bw, __ATOMIC_RELEASE);
         __atomic_store_n(&back_cut, 1, __ATOMIC_RELEASE);
     }
@@ -146,8 +147,8 @@ static void write_back(void)
         for (int k = 0; k < rec_ch / 2; k++) {
             if (!rec_f[k]) continue;
             unsigned char *o = buf;
-            for (unsigned i = 0; i < n; i++) {
-                const int16_t *s = back + (size_t)((r + i) % back_len) * back_ch;
+            for (unsigned i = 0, at = r % back_len; i < n; i++, at = at + 1 == back_len ? 0 : at + 1) {
+                const int16_t *s = back + (size_t)at * back_ch;
                 for (int c = 0; c < 2; c++) {
                     int q = k * 2 < back_ch ? s[k * 2 + c] * 256 : 0;
                     *o++ = (unsigned char)q, *o++ = (unsigned char)(q >> 8), *o++ = (unsigned char)(q >> 16);
@@ -206,18 +207,18 @@ int rec_start(void)
         wav_header(rec_f[k], 0);
     }
     rw = rr = 0, rec_lost = 0, rec_frames_written = 0, rec_stopping = rec_finished = 0;
-    back_cut = 0;
-    back_take = back_on ? (back_n + 16384 > back_len ? (back_len > 16384 ? back_len - 16384 : 0) : back_n) : 0; /* the audio thread adds a block or two before it sees rec_on (back_end says where): room left for them */
+    back_take = 0; /* the audio thread sets it with back_end, on the recording's first block */
+    unsigned back_had = back_on ? back_n : 0;
     if (pthread_create(&rec_thread, NULL, writer, NULL) != 0) {
         for (int k = 0; k < REC_FILES; k++) if (rec_f[k]) fclose(rec_f[k]), rec_f[k] = NULL;
         toast("could not start recording");
         return -1;
     }
     rec_thread_live = 1;
-    rec_started = SDL_GetTicks() - back_take * 1000ull / audio_rate;
+    rec_started = SDL_GetTicks() - back_had * 1000ull / audio_rate;
     __atomic_store_n(&rec_on, 1, __ATOMIC_RELEASE);
-    ev("REC   recording %s%s, from %.1f s back", rec_name, rec_stems ? " with stems" : "", (double)back_take / audio_rate);
-    if (back_take) toast("recording %s%s, from %.0f s back", rec_name, rec_stems ? " + stems" : "", (double)back_take / audio_rate);
+    ev("REC   recording %s%s, from %.1f s back", rec_name, rec_stems ? " with stems" : "", (double)back_had / audio_rate);
+    if (back_had) toast("recording %s%s, from %.0f s back", rec_name, rec_stems ? " + stems" : "", (double)back_had / audio_rate);
     else toast("recording %s%s", rec_name, rec_stems ? " + stems" : "");
     return 0;
 }

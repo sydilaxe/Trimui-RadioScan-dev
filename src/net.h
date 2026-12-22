@@ -34,6 +34,9 @@ int http_open(HttpConn *c, const char *url, int want_icy, char *err, size_t errl
 /* Read up to n body bytes. Returns >0 bytes, 0 at EOF, -1 on error/abort. Timeouts after 15 s of silence. */
 int http_read(HttpConn *c, void *dst, int n);
 void http_close(HttpConn *c);
+/* The rest of an open connection's body into a malloc'd NUL-terminated buffer (max_bytes at most): its length, or -1
+ * (out of memory, or a read error before any byte). *broken: a read error (or an abort) cut it short. */
+long http_read_all(HttpConn *c, char **out, long max_bytes, int *broken);
 /* Fetch a whole (small) body into a malloc'd NUL-terminated buffer. Returns length or -1. */
 long http_fetch(const char *url, char **out, long max_bytes, char *err, size_t errlen);
 /* Percent-encode s into dst. */

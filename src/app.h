@@ -378,16 +378,10 @@ void write_settings(int background);
 void save_settings(void);
 int load_settings(void);
 void save_stations(void);
-void learn_formats(void);
-int move_station(int idx, int d);
-/* Station Lost on HOP: the station after cur in the scan pool that isn't dead, *skip past the ones tried before */
-int lost_hop_next(int cur, int *skip);       /* one place up (-1) or down (+1); returns where it is now */
-
-/* src/check.c: the station check */
-void check_toggle(void);
-void check_tick(Uint32 now);
-int check_running(void);
-void check_status(char *b, int n); /* a station heard playing keeps its format */
+void save_stations_soon(void);       /* once the changes stop */
+void stations_flush(Uint32 now);     /* a save that's due (0: now) */
+void learn_formats(void);            /* a station heard playing keeps its format */
+int move_station(int idx, int d);    /* one place up (-1) or down (+1); returns where it is now */
 int station_param(int o);
 void scan_cancel(int o);
 void tune_now(int o, int idx);
@@ -397,7 +391,15 @@ int first_of_kind(int cat, int fallback);
 void delete_station(int idx);
 void start_scan(int kind, const char *query, int cat);
 
+/* src/check.c: the station check */
+void check_toggle(void);
+void check_tick(Uint32 now);
+int check_running(void);
+void check_status(char *b, int n);
+
 /* ------------------------------------------------------------------ src/logic.c: tempo, Wi-Fi sync, radio scan, the sticks and lights, the log */
+/* Station Lost on HOP: the station after cur in the scan pool that isn't dead, *skip past the ones tried before */
+int lost_hop_next(int cur, int *skip);
 
 extern const SyncClock sync_clock;
 extern const MidiClock midi_clock;

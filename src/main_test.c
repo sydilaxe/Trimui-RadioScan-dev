@@ -1462,6 +1462,11 @@ static void ts_pkt(unsigned char *k, int pid, int pusi, const unsigned char *pay
     memcpy(k + 188 - n, pay, n);
 }
 
+static int rd24s(const unsigned char *p) /* a 24-bit little-endian sample */
+{
+    int v = p[0] | p[1] << 8 | p[2] << 16;
+    return v & 0x800000 ? v - 0x1000000 : v;
+}
 static int ft_check(const char *what, int ok) { printf("featuretest %s: %d\n", what, ok); return ok; }
 static void ft_run_to(double pos) /* the synth on to the 16th `pos`, the main thread's scenes_update between blocks */
 {
@@ -1633,8 +1638,7 @@ int feature_test(void)
         unsigned char h[44 + 6 * 3];
         if (fread(h, 1, sizeof h, f) == sizeof h) {
             int rate = h[24] | h[25] << 8 | h[26] << 16;
-            int s = h[44 + 6 * 2 + 3] | h[44 + 6 * 2 + 4] << 8 | h[44 + 6 * 2 + 5] << 16; /* frame 2, right */
-            if (s & 0x800000) s -= 0x1000000;
+            int s = rd24s(h + 44 + 6 * 2 + 3); /* frame 2, right */
             float wantv = -0.5f * sinf(5 * 0.01f);
             first = rate == 48000 && h[34] == 24 && fabsf(s / 8388607.0f - wantv) < 1e-5f;
         }
@@ -1678,9 +1682,7 @@ int feature_test(void)
         fclose(f);
         long frames = ((long)got - 44) / 6;
         for (long k = 0; k < frames; k += 997) {
-            const unsigned char *q = wbuf + 44 + k * 6;
-            int v = q[0] | q[1] << 8 | q[2] << 16;
-            if (v & 0x800000) v -= 0x1000000;
+            int v = rd24s(wbuf + 44 + k * 6);
             if (fabsf(v / 8388607.0f - ((float)(k % 1000) / 1000.0f - 0.5f)) > 1.0f / 16000) bok = 0;
         }
     } else bok = 0;
@@ -1702,8 +1704,8 @@ int feature_test(void)
     synth_set_param(syn, P_TONE, 0.4f), undo_watch(3000); /* after a rest */
     synth_set_param(syn, P_RESO, 0.7f), undo_watch(3100); /* another setting */
     int three = undo_count() == u0 + 3;
-    for (int k = 0; k < 6; k++) synth_set_param(syn, P_ECHO_LEVEL + 0 * k, 0.1f * k), synth_set_param(syn, P_LOW + k % 2, (float)k);
-    synth_set_param(syn, P_FOLD, 0.9f), synth_set_param(syn, P_CRUSH, 0.9f), synth_set_param(syn, P_SPACE, 0.9f);
+    synth_set_param(syn, P_FOLD, 0.9f), synth_set_param(syn, P_CRUSH, 0.9f), synth_set_param(syn, P_SPACE, 0.9f),
+        synth_set_param(syn, P_ECHO_LEVEL, 0.5f);
     undo_watch(3200); /* many at once */
     int bulk = undo_count() == u0 + 3;
     undo_do();
@@ -1904,9 +1906,8 @@ int feature_test(void)
          * bytes over two packets, and a null packet */
         static unsigned char tsb[188 * 6];
         unsigned char pat[] = {0, 0x00, 0xB0, 0x0D, 0, 1, 0xC1, 0, 0, 0, 1, 0xE1, 0x00, 0, 0, 0, 0};
-        unsigned char pmt[] = {0, 0x02, 0xB0, 0x17, 0, 1, 0xC1, 0, 0, 0xE1, 0x01, 0xF0, 0, 0x1B, 0xE1, 0x00, 0xF0, 0,
+        unsigned char pmt[] = {0, 0x02, 0xB0, 0x17, 0, 1, 0xC1, 0, 0, 0xE1, 0x01, 0xF0, 0, 0x1B, 0xE1, 0x02, 0xF0, 0,
                                0x0F, 0xE1, 0x01, 0xF0, 0, 0, 0, 0, 0};
-        pmt[15] = 0x02; /* the video on 0x102 */
         unsigned char pes[14 + 300];
         memcpy(pes, "\x00\x00\x01\xC0\x00\x00\x80\x80\x05\x21\x00\x01\x00\x01", 14);
         for (int i = 0; i < 300; i++) pes[14 + i] = (unsigned char)(i * 7 + 1);

@@ -77,12 +77,10 @@ static void build_view(RadioView *v)
         return;
     }
     int kinds = ui.radio_view == RV_KIND;
-    int order[16], norder = 0;
-    if (kinds) for (int k = 0; k < (int)(sizeof kind_order / sizeof kind_order[0]); k++) order[norder++] = kind_order[k];
-    else for (int k = 0; k < (int)(sizeof fmt_order / sizeof fmt_order[0]); k++) order[norder++] = fmt_order[k];
-    order[norder++] = KEY_DEAD;
-    for (int k = 0; k < norder; k++) {
-        int key = order[k], first = 1;
+    const int *order = kinds ? kind_order : fmt_order;
+    int norder = kinds ? (int)(sizeof kind_order / sizeof kind_order[0]) : (int)(sizeof fmt_order / sizeof fmt_order[0]);
+    for (int k = 0; k <= norder; k++) { /* then the dead, whatever they are */
+        int key = k < norder ? order[k] : KEY_DEAD, first = 1;
         for (int i = 0; i < stations.count; i++) {
             if (group_key(&stations.items[i]) != key) continue;
             if (first) {
@@ -192,7 +190,6 @@ static char find_last[64];
 
 void radio_find_open(void)
 {
-    pn_use(&ui.nav, PN_L2);
     find_from = stations.count ? (ui.radio_sel + 1) % stations.count : 0;
     open_keyboard(KB_FIND, find_last);
 }

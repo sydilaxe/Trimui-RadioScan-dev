@@ -126,13 +126,12 @@ def crc32_mpeg(data):
 
 def ts_packet(pid, payload, pusi, cc):
     """one 188-byte packet; a short payload is padded with adaptation-field stuffing"""
-    room = 184
-    if len(payload) < room:
-        af_len = room - len(payload) - 1
-        af = bytes([af_len]) + (b"\x00" + b"\xff" * (af_len - 1) if af_len > 0 else b"")
-        head = bytes([0x47, (0x40 if pusi else 0) | (pid >> 8), pid & 0xFF, 0x30 | (cc & 15)])
-        return head + af + payload
-    return bytes([0x47, (0x40 if pusi else 0) | (pid >> 8), pid & 0xFF, 0x10 | (cc & 15)]) + payload[:184]
+    short = len(payload) < 184
+    head = bytes([0x47, (0x40 if pusi else 0) | (pid >> 8), pid & 0xFF, (0x30 if short else 0x10) | (cc & 15)])
+    if not short:
+        return head + payload[:184]
+    af_len = 183 - len(payload)
+    return head + bytes([af_len]) + (b"\x00" + b"\xff" * (af_len - 1) if af_len > 0 else b"") + payload
 
 
 def psi(table):
@@ -174,7 +173,7 @@ def hls_live_seq():
 LONG_FIRST = []  # /hls/long.m3u8: the first segment asked for, and how far it was from the live end
 
 
-def hls_body(path, host):
+def hls_body(path):
     """(body bytes, content type) for /hls/..., or None"""
     kinds = {"aac": "music.aac", "mp3": "music.mp3", "packed": "music.aac", "enc": "music.aac", "long": "music.aac"}
     if path == "/hls/long-start":  # "live" if the player started near the live end of the long list
@@ -200,7 +199,7 @@ def hls_body(path, host):
         back = 1200 if kind == "long" else 4  # long: 40 minutes of segments, a list over 16 KB
         body = f"#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:{SEG_SEC}\n#EXT-X-MEDIA-SEQUENCE:{now - back}\n"
         if kind == "enc":
-            body += f'#EXT-X-KEY:METHOD=AES-128,URI="/hls/key"\n'
+            body += '#EXT-X-KEY:METHOD=AES-128,URI="/hls/key"\n'
         for k in range(now - back, now + 1):
             body += f"#EXTINF:{SEG_SEC}.0,\n{kind}/{k}.{'aac' if kind == 'packed' else 'ts'}\n"
         return body.encode(), "application/vnd.apple.mpegurl"
@@ -230,6 +229,13 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, *a):
         pass
 
+    def send_body(self, body, ctype):
+        self.send_response(200)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
     def do_GET(self):
         path = self.path.split("?")[0]
         if path == "/redirect":
@@ -240,22 +246,14 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/list.pls":
             host = self.headers.get("Host")
             body = f"[playlist]\nNumberOfEntries=1\nFile1=http://{host}/speech.mp3\nTitle1=Speech\n".encode()
-            self.send_response(200)
-            self.send_header("Content-Type", "audio/x-scpls")
-            self.end_headers()
-            self.wfile.write(body)
+            self.send_body(body, "audio/x-scpls")
             return
         if path.startswith("/hls/"):
-            got = hls_body(path, self.headers.get("Host"))
+            got = hls_body(path)
             if not got:
                 self.send_error(404)
                 return
-            body, ctype = got
-            self.send_response(200)
-            self.send_header("Content-Type", ctype)
-            self.send_header("Content-Length", str(len(body)))
-            self.end_headers()
-            self.wfile.write(body)
+            self.send_body(*got)
             return
         if path.startswith("/json/stations/search"):
             host = self.headers.get("Host")

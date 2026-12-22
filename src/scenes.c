@@ -84,9 +84,9 @@ static void stack_push(Snap *st, char (*what)[32], int *n, const Snap *s, const 
 
 /* the single-setting watcher's state (below): the settings as they were last seen, and the step it has open */
 static float shadow[P_COUNT];
+#define OPEN_MORPH P_COUNT /* open_id while the morph is being played: its moves are one step */
 static int shadow_ok, sync_pending, open_id = -1;
 static Uint32 open_last;
-static int morph_live; /* the sound is the morph's (since its last move): its next move needs no undo step */
 
 /* before something changes a lot at once (the dice, a clean slate, a scene): how it was, to go back to */
 void undo_push(const char *what)
@@ -96,7 +96,6 @@ void undo_push(const char *what)
     stack_push(undo_st, undo_what, &undo_n, &s, what);
     redo_n = 0;
     sync_pending = 1, open_id = -1; /* the change that follows is this step's, not one of the watcher's */
-    morph_live = 0;
 }
 
 void undo_sync(void) { sync_pending = 1, open_id = -1; }
@@ -133,7 +132,6 @@ void undo_watch(Uint32 now)
         stack_push(undo_st, undo_what, &undo_n, &s, what);
         redo_n = 0;
         open_id = id;
-        morph_live = 0;
     }
     open_last = now;
     memcpy(shadow, p, sizeof shadow);
@@ -148,7 +146,6 @@ void undo_do(void)
     Snap now;
     snap_take(&now);
     undo_n--;
-    morph_live = 0;
     stack_push(redo_st, redo_what, &redo_n, &now, undo_what[undo_n]);
     snap_apply(&undo_st[undo_n]);
     toast("undone: %s", undo_what[undo_n]);
@@ -160,7 +157,6 @@ void redo_do(void)
     Snap now;
     snap_take(&now);
     redo_n--;
-    morph_live = 0;
     stack_push(undo_st, undo_what, &undo_n, &now, redo_what[redo_n]);
     snap_apply(&redo_st[redo_n]);
     toast("redone: %s", redo_what[redo_n]);
@@ -283,8 +279,6 @@ void seq_stop(void)
     toast("sequence stopped (the sound stays as it is)");
 }
 
-/* once a frame: a pending scene arriving, and the sequence's next step sent a beat before its bar line, so the synth
- * begins it on the line itself */
 /* ------------------------------------------------------------------ the scene morph
  * Between two scenes (the SCENES page's MORPH row): at 0 the sound is the first, at 1 the second, and in between
  * each setting is on its way from one to the other (a rate or a size in even steps of its curve, a count rounded); a
@@ -304,9 +298,8 @@ int morph_ready(void)
 
 void morph_set(float a)
 {
-    a = a < 0 ? 0 : a > 1 ? 1 : a;
-    if (a != morph_amt || !morph_moved) morph_moved = 1;
-    morph_amt = a;
+    morph_amt = a < 0 ? 0 : a > 1 ? 1 : a;
+    morph_moved = 1;
 }
 
 static void morph_apply(void)
@@ -314,7 +307,7 @@ static void morph_apply(void)
     if (!morph_moved) return;
     morph_moved = 0;
     if (!morph_ready()) return;
-    if (!morph_live) undo_push("the morph"); /* the sound before the morph took over can come back */
+    if (open_id != OPEN_MORPH) undo_push("the morph"); /* the sound before the morph took over can come back */
     float t = morph_amt;
     int near = t < 0.5f ? 0 : 1;
     const Snap *a = &scenes[scn.morph_from], *b = &scenes[scn.morph_to], *n = near ? b : a;
@@ -324,24 +317,21 @@ static void morph_apply(void)
         const ParamInfo *pi = &param_info[i];
         if (x == y) v = x;
         else if (pi->choices) v = n->p[i];
-        else if (pi->log && x > 0 && y > 0) v = x * powf(y / x, t);
         else {
-            v = x + (y - x) * t;
-            if (pi->step >= 1.0f) v = roundf(v);
+            v = param_lerp(i, x, y, t);
+            if (pi->step >= 1.0f && !pi->log) v = roundf(v);
         }
         if (v != synth_get_param(syn, i)) synth_set_param(syn, i, v);
     }
-    for (int o = 0; o < 2; o++) { /* the station over the half-way point */
-        int idx = n->url[o][0] ? stations_find_url(&stations, n->url[o]) : -1;
-        int cur = hop_to[o] >= 0 ? hop_to[o] : station_param(o);
-        if (idx >= 0 && idx != cur) hop_request(o, idx);
-    }
+    snap_stations(n, 0); /* the stations of the scene it's nearer, as hops */
     snap_pitch(n);
     undo_sync(); /* played on, not a step of each move */
-    morph_live = 1;
+    open_id = OPEN_MORPH;
     ui.dirty_settings = 1;
 }
 
+/* once a frame: the morph, a pending scene arriving, and the sequence's next step sent a beat before its bar line, so the synth
+ * begins it on the line itself */
 void scenes_update(void)
 {
     morph_apply();

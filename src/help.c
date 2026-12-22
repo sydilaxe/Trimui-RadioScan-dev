@@ -347,10 +347,8 @@ void help_open(void)
 {
     help_n = help_top = 0;
     context();
-    char here[40];
-    static char here_head[48];
-    snprintf(here, sizeof here, "#BUTTONS ON %s", sel_where);
-    snprintf(here_head, sizeof here_head, "%s", here);
+    static char here_head[48]; /* kept: help_lines points at it */
+    snprintf(here_head, sizeof here_head, "#BUTTONS ON %s", sel_where);
     if (play_popup_open()) help_add(here_head, help_popup), help_add("#ON PLAY", help_play);
     else if (ui.screen == SCR_PLAY) help_add(here_head, help_play);
     else if (ui.screen == SCR_RAW) help_add(here_head, help_raw);

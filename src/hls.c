@@ -149,9 +149,7 @@ int hls_parse(const char *body, const char *base, HlsList *l)
             dur = 0;
         }
     }
-    if (l->master && best_score >= 0 && best_score < 600000000L && audio_uri[0]) /* only pictures: the audio's own */
-        snprintf(l->variant, sizeof l->variant, "%s", audio_uri);
-    else if (l->master && !l->variant[0] && audio_uri[0])
+    if (l->master && audio_uri[0] && (!l->variant[0] || best_score < 600000000L)) /* only pictures: the audio's own */
         snprintf(l->variant, sizeof l->variant, "%s", audio_uri);
     if (l->target <= 0) l->target = 6;
     return 0;

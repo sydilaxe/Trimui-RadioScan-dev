@@ -361,6 +361,7 @@ void logic_update(Uint32 now)
     lost_hop(now);
     undo_watch(now);
     check_tick(now);
+    stations_flush(now);
     rstick_apply();
     raw_update(now);
     audio_watch(now);

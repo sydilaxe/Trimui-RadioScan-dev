@@ -591,6 +591,11 @@ void synth_schedule_cancel(Synth *s) { s->sch_state = 0; }
 int synth_scheduled(const Synth *s) { return s->sch_state; }
 
 /* the scheduled scene, once a block: whole numbers and choices switch where it begins, the rest glide */
+float param_lerp(int id, float a, float b, float t)
+{
+    return param_info[id].log && a > 0 && b > 0 ? a * powf(b / a, t) : a + (b - a) * t;
+}
+
 static void schedule_tick(Synth *s)
 {
     if (!s->sch_state) return;
@@ -611,11 +616,7 @@ static void schedule_tick(Synth *s)
     double t = s->clock_on ? (pos - s->sch_at) / s->sch_len : 1.0; /* stopped: the rest of the glide at once */
     if (t >= 1) t = 1, s->sch_state = 0;
     for (int i = 0; i < P_COUNT; i++)
-        if (s->sch_mask[i]) {
-            const ParamInfo *pi = &param_info[i];
-            float a = s->sch_from[i], b = s->sch_to[i];
-            s->u[i] = pi->log && a > 0 && b > 0 ? a * powf(b / a, (float)t) : a + (b - a) * (float)t;
-        }
+        if (s->sch_mask[i]) s->u[i] = param_lerp(i, s->sch_from[i], s->sch_to[i], (float)t);
 }
 float synth_get_param(const Synth *s, int id) { return s->u[id]; }
 const float *synth_params(const Synth *s) { return s->u; }
