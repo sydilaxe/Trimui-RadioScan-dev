@@ -286,7 +286,8 @@ void draw_scenes_page(void)
             else text(x + 8, MORPH_Y + 18, "two scenes", C_PANEL2, 14);
         } else {
             if (scn.morph_cc < 0) snprintf(v, sizeof v, "OFF");
-            else snprintf(v, sizeof v, "CC %d%s", scn.morph_cc, scn.morph_cc == 1 ? " (mod)" : "");
+            else snprintf(v, sizeof v, "CC %d%s", scn.morph_cc,
+                          midi_map[scn.morph_cc] >= 0 ? " (a setting's)" : scn.morph_cc == 1 ? " (mod)" : "");
             text(x + 8, MORPH_Y + 18, v, sel ? C_TEXT : C_DIM, 14);
         }
     }

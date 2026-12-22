@@ -86,6 +86,7 @@ static void stack_push(Snap *st, char (*what)[32], int *n, const Snap *s, const 
 static float shadow[P_COUNT];
 static int shadow_ok, sync_pending, open_id = -1;
 static Uint32 open_last;
+static int morph_live; /* the sound is the morph's (since its last move): its next move needs no undo step */
 
 /* before something changes a lot at once (the dice, a clean slate, a scene): how it was, to go back to */
 void undo_push(const char *what)
@@ -95,6 +96,7 @@ void undo_push(const char *what)
     stack_push(undo_st, undo_what, &undo_n, &s, what);
     redo_n = 0;
     sync_pending = 1, open_id = -1; /* the change that follows is this step's, not one of the watcher's */
+    morph_live = 0;
 }
 
 void undo_sync(void) { sync_pending = 1, open_id = -1; }
@@ -107,6 +109,10 @@ void undo_sync(void) { sync_pending = 1, open_id = -1; }
 void undo_watch(Uint32 now)
 {
     const float *p = synth_params(syn);
+    static int was_scheduled;
+    int sched = synth_scheduled(syn) != 0;
+    if (sched || was_scheduled) sync_pending = 1; /* a scene coming in or gliding (its recall is its own step) */
+    was_scheduled = sched;
     if (!shadow_ok || sync_pending) {
         memcpy(shadow, p, sizeof shadow);
         shadow_ok = 1, sync_pending = 0;
@@ -127,6 +133,7 @@ void undo_watch(Uint32 now)
         stack_push(undo_st, undo_what, &undo_n, &s, what);
         redo_n = 0;
         open_id = id;
+        morph_live = 0;
     }
     open_last = now;
     memcpy(shadow, p, sizeof shadow);
@@ -141,6 +148,7 @@ void undo_do(void)
     Snap now;
     snap_take(&now);
     undo_n--;
+    morph_live = 0;
     stack_push(redo_st, redo_what, &redo_n, &now, undo_what[undo_n]);
     snap_apply(&undo_st[undo_n]);
     toast("undone: %s", undo_what[undo_n]);
@@ -152,6 +160,7 @@ void redo_do(void)
     Snap now;
     snap_take(&now);
     redo_n--;
+    morph_live = 0;
     stack_push(undo_st, undo_what, &undo_n, &now, redo_what[redo_n]);
     snap_apply(&redo_st[redo_n]);
     toast("redone: %s", redo_what[redo_n]);
@@ -281,8 +290,9 @@ void seq_stop(void)
  * each setting is on its way from one to the other (a rate or a size in even steps of its curve, a count rounded); a
  * choice, the octave and each voice's station change over at the half-way point (the station as a hop, in time by
  * Station Hop). A MIDI CC plays it (the mod wheel, CC 1, by default), the Brick Pro's right stick across nudges it on
- * the SCENES page, and so do X / B on its row. It is played, not stored: no undo steps, and settings.cfg keeps
- * whatever it last made. */
+ * the SCENES page, and so do X / B on its row. It is played, not stored: its first move after anything else is one
+ * undo step (the sound before it), its moves after that none; settings.cfg keeps whatever it last made. A CC that a
+ * setting has learned stays the setting's. */
 float morph_amt;
 static int morph_moved; /* played since it was last applied (it does nothing until it's moved) */
 
@@ -304,6 +314,7 @@ static void morph_apply(void)
     if (!morph_moved) return;
     morph_moved = 0;
     if (!morph_ready()) return;
+    if (!morph_live) undo_push("the morph"); /* the sound before the morph took over can come back */
     float t = morph_amt;
     int near = t < 0.5f ? 0 : 1;
     const Snap *a = &scenes[scn.morph_from], *b = &scenes[scn.morph_to], *n = near ? b : a;
@@ -326,7 +337,8 @@ static void morph_apply(void)
         if (idx >= 0 && idx != cur) hop_request(o, idx);
     }
     snap_pitch(n);
-    undo_sync(); /* played, not a step */
+    undo_sync(); /* played on, not a step of each move */
+    morph_live = 1;
     ui.dirty_settings = 1;
 }
 

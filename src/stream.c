@@ -55,6 +55,7 @@ struct Stream {
     volatile int live;                /* STREAM_LIVE_*: a live feed instead of the ring (see stream.h) */
     /* reconnecting: a station that played and then dropped is tried again, 1, 2, 4, 8 then every 15 s */
     volatile int played;              /* this request has played (since stream_play) */
+    volatile int work_gen;            /* the request the worker is on: an older one's news doesn't count as played */
     volatile int drops;               /* tries since it last played for 20 s */
     volatile unsigned playing_since;  /* ms (now_ms) it last began playing */
     char lost_why[96];
@@ -105,7 +106,7 @@ static void set_status(Stream *s, StreamState st, const char *fmt, ...)
         pthread_mutex_unlock(&s->mtx);
         return;
     }
-    if (st == ST_PLAYING && s->state != ST_PLAYING) s->played = 1, s->playing_since = now_ms();
+    if (st == ST_PLAYING && s->state != ST_PLAYING && s->work_gen == s->generation) s->played = 1, s->playing_since = now_ms();
     s->state = st;
     va_start(ap, fmt);
     vsnprintf(s->status_msg, sizeof s->status_msg, fmt, ap);
@@ -277,7 +278,13 @@ static void play_hls(Stream *s, const char *url, const char *first_body, int gen
     char err[160], list_url[1024];
     snprintf(list_url, sizeof list_url, "%s", url);
     HlsList *l = malloc(sizeof *l);
-    char *body = strdup(first_body);
+    char *body = NULL;
+    if (first_body) body = strdup(first_body);
+    else if (fetch_all(s, list_url, gen, (unsigned char **)&body, 1 << 20, err, sizeof err) < 0) {
+        free(l);
+        if (gen == s->generation) set_status(s, ST_ERROR, "%s", err);
+        return;
+    }
     if (!l || !body) {
         free(l), free(body);
         set_status(s, ST_ERROR, "Out of memory");
@@ -370,7 +377,7 @@ static void play_hls(Stream *s, const char *url, const char *first_body, int gen
             break;
         }
         if (l->endlist && (!l->nseg || next > l->seg[l->nseg - 1].seq)) {
-            set_status(s, ST_ERROR, "Stream ended");
+            set_status(s, ST_ERROR, "Stream ended (not live)"); /* a recording's list: played to its end, once */
             break;
         }
         /* a live list: look again in half a segment (sooner after nothing new or a failure) */
@@ -423,7 +430,7 @@ static void play_url(Stream *s, const char *start_url, int gen)
         http_close(&c);
         if (pl == 2 || !strncmp(body, "#EXTM3U\n#EXT-X-", 15) || strstr(body, "#EXT-X-TARGETDURATION") ||
             strstr(body, "#EXT-X-STREAM-INF")) {
-            play_hls(s, url, body, gen);
+            play_hls(s, url, len < (int)sizeof body - 1 ? body : NULL, gen); /* a long list: read again, whole */
             return;
         }
         char next[1024];
@@ -636,6 +643,7 @@ static void *worker_main(void *arg)
         char url[1024];
         snprintf(url, sizeof url, "%s", s->req_url);
         int gen = s->generation;
+        s->work_gen = gen;
         pthread_mutex_unlock(&s->mtx);
 
         unsigned tried = now_ms();
@@ -645,6 +653,17 @@ static void *worker_main(void *arg)
         /* retry after drop-outs while the same request is still wanted: a station that played comes back sooner and
          * says so; one that never played is tried every 3 s (and shows its error, so a scan skips it) */
         int wait = 3000;
+        pthread_mutex_lock(&s->mtx);
+        int permanent = s->state == ST_ERROR &&
+                        (strstr(s->status_msg, "not supported") || strstr(s->status_msg, "Unsupported") ||
+                         strstr(s->status_msg, "No MP3") || strstr(s->status_msg, "WAV") ||
+                         strstr(s->status_msg, "(not live)"));
+        if (permanent && gen == s->generation) s->want_play = 0; /* don't hammer the server (or re-read a bad file) */
+        pthread_mutex_unlock(&s->mtx);
+        if (permanent) {
+            pthread_mutex_lock(&s->mtx);
+            continue;
+        }
         if (s->played && gen == s->generation && !s->quit) {
             unsigned since = s->playing_since, now = now_ms();
             if ((int)(since - tried) >= 0 && now - since > 20000) s->drops = 0; /* it played a while this time */
@@ -660,10 +679,6 @@ static void *worker_main(void *arg)
         for (int i = 0; i < wait / 100 && gen == s->generation && !s->quit; i++) msleep(100);
         pthread_mutex_lock(&s->mtx);
         if (gen != s->generation) continue; /* a new request arrived meanwhile */
-        if (s->state == ST_ERROR && (strstr(s->status_msg, "not supported") || strstr(s->status_msg, "Unsupported") ||
-                                     strstr(s->status_msg, "No MP3") ||
-                                     strstr(s->status_msg, "WAV")))
-            s->want_play = 0; /* permanent failure: don't hammer the server (or re-read a bad file) */
     }
     pthread_mutex_unlock(&s->mtx);
     return NULL;
@@ -817,6 +832,6 @@ void stream_title(Stream *s, char *buf, int n)
 int stream_src_rate(Stream *s) { return s->src_rate; }
 int stream_bitrate(Stream *s) { return s->bitrate; }
 const char *stream_codec(Stream *s) { return s->state == ST_PLAYING && !s->live ? s->codec : ""; }
-int stream_drops(Stream *s) { return s->played ? s->drops : 0; }
+int stream_drops(Stream *s) { return s->played && s->state != ST_PLAYING ? s->drops : 0; }
 
 float stream_buffer_seconds(Stream *s) { return s->live ? 10.0f : (float)ring_avail(s) / (float)s->src_rate; }

@@ -1718,7 +1718,7 @@ int feature_test(void)
     ok &= ft_check("undo: a setting moving is one step, a rest or another setting a new one, many at once none; undo / redo",
                    one && three && bulk && ur && ut && u_0 && rd);
 
-    /* the scene morph: settings on their way, a choice and the station over half-way, no undo steps */
+    /* the scene morph: settings on their way, a choice and the station over half-way; an undo step for its first move */
     synth_set_param(syn, P_TONE, -0.5f), synth_set_param(syn, P_A_MODE, OSC_LIVE), synth_set_param(syn, P_A_GATE_STEPS, 4);
     scene_save(4);
     synth_set_param(syn, P_TONE, 0.5f), synth_set_param(syn, P_A_MODE, OSC_WAVE), synth_set_param(syn, P_A_GATE_STEPS, 12);
@@ -1736,10 +1736,56 @@ int feature_test(void)
     undo_watch(4200);
     int mo2 = fabsf(synth_get_param(syn, P_TONE) - 0.25f) < 1e-5f && synth_get_param(syn, P_A_MODE) == OSC_WAVE &&
              synth_get_param(syn, P_A_GATE_STEPS) == 10;
-    ok &= ft_check("scene morph: a quarter and three quarters of the way, a choice over half-way, no undo steps",
-                   morph_ready() && mo1 && mo2 && undo_count() == mu);
+    int mu1 = undo_count() == mu + 1; /* its first move: the sound before it */
+    synth_set_param(syn, P_RESO, 0.3f), undo_watch(4300); /* a hand edit in between */
+    morph_set(0.5f), scenes_update(), undo_watch(4400);
+    ok &= ft_check("scene morph: a quarter and three quarters of the way, a choice over half-way; one undo step for its "
+                   "first move, another after an edit",
+                   morph_ready() && mo1 && mo2 && mu1 && undo_count() == mu + 3);
     scn.morph_from = 0, scn.morph_to = 1;
     scene_clear(4), scene_clear(5);
+
+    /* a scene gliding in is its recall's (or none), not the watcher's: no step, redo kept */
+    {
+        undo_sync(), undo_watch(5000);
+        synth_set_param(syn, P_TONE, 0.1f), undo_watch(5100);
+        undo_do(), undo_watch(5200); /* a redo to keep */
+        int u1 = undo_count(), r1 = redo_count();
+        static float to[P_COUNT];
+        static unsigned char mask[P_COUNT];
+        memcpy(to, synth_params(syn), sizeof to);
+        to[P_TONE] = 0.9f, mask[P_TONE] = 1;
+        audio_lock();
+        synth_schedule(syn, synth_position(syn), to, mask, 16);
+        audio_unlock();
+        static float z[512 * 2], o[512 * 2];
+        Uint32 t = 5300;
+        for (int k = 0; k < 400 && synth_scheduled(syn); k++) synth_process(syn, z, z, o, 512), undo_watch(t += 20);
+        synth_process(syn, z, z, o, 512), undo_watch(t += 20), undo_watch(t += 20);
+        ok &= ft_check("undo: a scene gliding in makes no steps and keeps redo",
+                       fabsf(synth_get_param(syn, P_TONE) - 0.9f) < 1e-4f && undo_count() == u1 && redo_count() == r1);
+        mask[P_TONE] = 0;
+    }
+
+    /* the morph's CC is a setting's if the setting learned it */
+    {
+        scene_save(4), synth_set_param(syn, P_TONE, -0.9f), scene_save(5);
+        scn.morph_from = 4, scn.morph_to = 5, scn.morph_cc = 1;
+        short was = midi_map[1];
+        midi_map[1] = P_RESO;
+        synth_set_param(syn, P_RESO, 0.3f);
+        float amt = morph_amt;
+        unsigned char cc1[] = {0xb0, 1, 100};
+        midi_feed(cc1, 3), midi_drain();
+        int mapped = morph_amt == amt && synth_get_param(syn, P_RESO) != 0.3f;
+        midi_map[1] = -1;
+        midi_feed(cc1, 3), midi_drain();
+        int morphs = fabsf(morph_amt - 100 / 127.0f) < 1e-5f;
+        midi_map[1] = was;
+        ok &= ft_check("scene morph CC: a setting that learned the CC keeps it; else the CC morphs", mapped && morphs);
+        scn.morph_from = 0, scn.morph_to = 1;
+        scene_clear(4), scene_clear(5);
+    }
 
     /* PLAY's pop-up: every ring and stage opens on a setting that X changes; A closes */
     int pop = 1;

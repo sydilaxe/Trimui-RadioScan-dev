@@ -407,7 +407,9 @@ fine steps; A jumps to the other end), and **MORPH CC** the MIDI CC that plays i
 by default; OFF for none). On the Brick Pro, the right stick across moves it while the SCENES page is up (as far and
 as fast as it's pushed; it stays where it's left). Each setting is on its way from one scene's value to the other's
 (a rate or size in even steps of its curve, a count rounded); a choice, the octave and each voice's station change
-over at half-way (the station as a hop). The morph is played, not stored: it makes no undo steps.
+over at half-way (the station as a hop). The morph is played, not stored: its first move is one undo step (MENU + L1
+brings back the sound from before it), and its moves after that make none until something else changes. A CC that a
+setting has learned (MIDI learn) stays that setting's: the morph's CC only plays the morph while no setting has it.
 
 **Undo (MENU + L1 / R1):** 32 steps back. A setting you change, on any page, in a pop-up, with PLAY's gestures or a
 MIDI CC, is a step: moving it on (a held button, a knob turned) stays one step until it rests for 1.5 s or you move

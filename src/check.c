@@ -37,10 +37,22 @@ static void slot_free(int k)
     slot[k].idx = -1;
 }
 
+/* a check stream's worker can be stuck in a lookup or a connect for seconds: it is let go in a thread of its own,
+ * never waited for on the main thread */
+static void *reap(void *s)
+{
+    stream_destroy(s);
+    return NULL;
+}
+
 static void stop_all(void)
 {
     for (int k = 0; k < CHECK_SLOTS; k++) {
-        if (slot[k].s) stream_destroy(slot[k].s);
+        if (slot[k].s) {
+            pthread_t t;
+            stream_stop(slot[k].s);
+            if (pthread_create(&t, NULL, reap, slot[k].s) == 0) pthread_detach(t); /* else kept: a leak, not a wait */
+        }
         slot[k].s = NULL, slot[k].idx = -1;
     }
     running = 0;

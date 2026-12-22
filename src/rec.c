@@ -40,7 +40,7 @@ static char rec_name[64];        /* RS_<date>_<time> */
 static Uint32 rec_started;
 
 int rec_active(void) { return rec_on || rec_thread_live; }
-int rec_wants_stems(void) { return (rec_on && rec_ch > 2) || (back_on && back_ch > 2 && !rec_thread_live); }
+int rec_wants_stems(void) { return (rec_on && rec_ch > 2) || (back_on && back_ch > 2 && !back_cut); }
 float rec_seconds(void) { return rec_active() ? (SDL_GetTicks() - rec_started) / 1000.0f : 0; }
 
 static void wav_header(FILE *f, long frames)
@@ -87,7 +87,7 @@ void rec_feed(const float *mix, const float *a, const float *b, const float *x, 
     const float *src[REC_FILES] = {mix, a, b, x};
     int on = __atomic_load_n(&rec_on, __ATOMIC_ACQUIRE);
     if (!on) {
-        if (back_on && !rec_thread_live) back_feed(src, n);
+        if (back_on && !back_cut) back_feed(src, n); /* until a recording's first block takes over */
         return;
     }
     if (!back_cut) { /* the recording's first block: what's in the back ring ends here */
@@ -243,6 +243,7 @@ void rec_poll(void)
     pthread_join(rec_thread, NULL);
     rec_thread_live = 0;
     back_n = 0; /* what it held is in the recording: it fills again from now */
+    __atomic_store_n(&back_cut, 0, __ATOMIC_RELEASE);
     rec_back_setup();
     float secs = (float)rec_frames_written / audio_rate;
     ev("REC   saved %s, %.1f s%s", rec_name, secs, rec_lost ? " (frames lost: the card was too slow)" : "");
@@ -273,8 +274,9 @@ void rec_back_setup(void)
     unsigned len = (unsigned)(rec_back_secs[rec_back < 0 || rec_back >= REC_BACKS ? 0 : rec_back] * audio_rate);
     int ch = rec_stems ? 8 : 2;
     if (len == back_len && ch == back_ch && (back != NULL) == (len > 0)) return;
+    audio_lock(); /* no callback is filling it */
     __atomic_store_n(&back_on, 0, __ATOMIC_RELEASE);
-    SDL_Delay(30); /* a callback filling it has finished */
+    audio_unlock();
     free(back);
     back = NULL, back_len = 0, back_n = 0, bw = 0;
     if (!len) return;

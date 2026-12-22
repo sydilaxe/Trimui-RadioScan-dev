@@ -138,7 +138,7 @@ static int midi_cc(int ch, int cc, int v)
         learn_id = -1;
         return 1;
     }
-    if (cc == scn.morph_cc && morph_ready()) { /* the scene morph's CC (the mod wheel unless the SCENES page says) */
+    if (cc == scn.morph_cc && midi_map[cc] < 0 && morph_ready()) { /* the scene morph's CC (the mod wheel unless the SCENES page says) */
         morph_set(v / 127.0f);
         return 1;
     }

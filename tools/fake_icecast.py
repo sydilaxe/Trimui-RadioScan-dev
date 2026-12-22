@@ -12,6 +12,7 @@ Endpoints:  /speech.mp3  /music.mp3  /drop.mp3 (4 s, then drops)  /redirect  /li
             Vorbis and Ogg Opus without, as Icecast serves them; looped, so each loop is a new chained Ogg stream)
             /hls/master.m3u8 (variants: picks /hls/aac.m3u8)  /hls/aac.m3u8 /hls/mp3.m3u8 (live, MPEG-TS)
             /hls/packed.m3u8 (live, packed AAC with ID3)  /hls/enc.m3u8 (live, TS, AES-128)  /hls/vod.m3u8 (ENDLIST)
+            /hls/long.m3u8 (live, a list over 16 KB; /hls/long-start says if play began at its live end)
 """
 import argparse
 import json
@@ -170,9 +171,16 @@ def hls_live_seq():
     return 100 + int((time.time() - HLS_T0) / SEG_SEC)
 
 
+LONG_FIRST = []  # /hls/long.m3u8: the first segment asked for, and how far it was from the live end
+
+
 def hls_body(path, host):
     """(body bytes, content type) for /hls/..., or None"""
-    kinds = {"aac": "music.aac", "mp3": "music.mp3", "packed": "music.aac", "enc": "music.aac"}
+    kinds = {"aac": "music.aac", "mp3": "music.mp3", "packed": "music.aac", "enc": "music.aac", "long": "music.aac"}
+    if path == "/hls/long-start":  # "live" if the player started near the live end of the long list
+        if not LONG_FIRST:
+            return b"none", "text/plain"
+        return (b"live" if LONG_FIRST[0] <= 4 else f"behind {LONG_FIRST[0]}".encode()), "text/plain"
     if path == "/hls/master.m3u8":
         return ("#EXTM3U\n"
                 '#EXT-X-STREAM-INF:BANDWIDTH=48000,CODECS="mp4a.40.5"\nlo/aac.m3u8\n'
@@ -189,16 +197,19 @@ def hls_body(path, host):
         if kinds[kind] not in STREAMS:
             return None
         now = hls_live_seq()
-        body = f"#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:{SEG_SEC}\n#EXT-X-MEDIA-SEQUENCE:{now - 4}\n"
+        back = 1200 if kind == "long" else 4  # long: 40 minutes of segments, a list over 16 KB
+        body = f"#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:{SEG_SEC}\n#EXT-X-MEDIA-SEQUENCE:{now - back}\n"
         if kind == "enc":
             body += f'#EXT-X-KEY:METHOD=AES-128,URI="/hls/key"\n'
-        for k in range(now - 4, now + 1):
+        for k in range(now - back, now + 1):
             body += f"#EXTINF:{SEG_SEC}.0,\n{kind}/{k}.{'aac' if kind == 'packed' else 'ts'}\n"
         return body.encode(), "application/vnd.apple.mpegurl"
     if path == "/hls/key":
         return HLS_KEY, "application/octet-stream"
     if len(parts) == 4 and parts[2] in kinds and kinds[parts[2]] in STREAMS:
         kind, k = parts[2], int(parts[3].split(".")[0])
+        if kind == "long" and not LONG_FIRST:
+            LONG_FIRST.append(hls_live_seq() - k)
         audio = seg_audio(kinds[kind], k)
         if kind == "packed":
             tag = b"com.apple.streaming.transportStreamTimestamp\x00" + (k * SEG_SEC * 90000).to_bytes(8, "big")

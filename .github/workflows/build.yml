@@ -158,6 +158,15 @@ jobs:
             grep -q "OSC A: Playing HLS" t/hls.txt
             grep -q "OSC A: station format HLS" t/hls.txt
           done
+          # a live list over 16 KB is read whole and played from its live end; a recording's list plays once
+          printf 'Long|http://127.0.0.1:8765/hls/long.m3u8|music\n' > t/stations.txt
+          RADIOSCAN_DIR=t ./build/desktop/radioscan --render 4 t/hls.wav 2>&1 | tee t/hls.txt
+          grep -q "OSC A: Playing HLS" t/hls.txt
+          test "$(curl -s http://127.0.0.1:8765/hls/long-start)" = live
+          printf 'VOD|http://127.0.0.1:8765/hls/vod.m3u8|music\n' > t/stations.txt
+          RS_RENDER_STATUS=1 RADIOSCAN_DIR=t ./build/desktop/radioscan --render 12 t/vod.wav 2>&1 | tee t/vod.txt
+          grep -q "OSC A at .*: Stream ended (not live)" t/vod.txt
+          if grep -q "OSC A at .*: Reconnecting" t/vod.txt; then exit 1; fi
           # a station that drops is reconnected, sooner then later, playing on into what it had buffered
           printf 'Drop|http://127.0.0.1:8765/drop.mp3|music\n' > t/stations.txt
           RS_RENDER_STATUS=1 RADIOSCAN_DIR=t ./build/desktop/radioscan --render 10 t/drop.wav 2>&1 | tee t/drop.txt
