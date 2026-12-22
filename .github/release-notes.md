@@ -13,6 +13,8 @@ curl -fsSL https://raw.githubusercontent.com/sydilaxe/Trimui-RadioScan-dev/main/
 
 RadioScan checks for new releases when it starts and offers to update itself.
 
+**iPad over USB (brickio)**: plug the Brick's bottom USB-C port into an iPad, then set **IPAD USB** in the audio pop-up to RECORD (iPad apps such as AUM or GarageBand record the Brick's output) or SAMPLE (the iPad's audio comes in as the Brick's input). MIDI runs both ways in either setting. One audio direction at a time is the Brick's hardware limit. OFF gives the port back. Tested on the Brick Pro.
+
 **Controls shared with the other apps** (brickio 0.7.5's `padnav`): the buttons do what they did; the timing of a
 held button is now the same in every app. On the settings pages the D-pad walks at a steady pace and X / B speed up
 the longer they're held; hold L2 for fine steps; a lone tap of L2 grabs, of START starts and stops.

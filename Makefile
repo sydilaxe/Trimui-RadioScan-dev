@@ -144,7 +144,7 @@ build/trimui build/trimui/mbedtls build/trimui/bio build/desktop build/desktop/m
 package: build/RadioScan-mustardos.muxapp
 
 MUX := mustardos
-build/RadioScan-mustardos.muxapp: build/trimui/$(APP) $(shell find $(APPDIR) $(MUX) -type f) $(BIO)/kmod/snd-usb-audio-bk.ko
+build/RadioScan-mustardos.muxapp: build/trimui/$(APP) $(shell find $(APPDIR) $(MUX) -type f) $(BIO)/kmod/snd-usb-audio-bk.ko $(BIO)/kmod/usb_f_uac2_bk.ko $(BIO)/kmod/usb_f_midi_bk.ko
 	rm -rf build/mux $@
 	mkdir -p build/mux/RadioScan
 	cp -r $(APPDIR)/. build/mux/RadioScan/
@@ -156,7 +156,7 @@ build/RadioScan-mustardos.muxapp: build/trimui/$(APP) $(shell find $(APPDIR) $(M
 	cp LICENSE build/mux/RadioScan/LICENSE.txt # RadioScan: GPL-3.0-or-later
 	cp $(FAAD_DIR)/COPYING build/mux/RadioScan/LICENSE-faad2.txt
 	cp $(OPUS_DIR)/COPYING build/mux/RadioScan/LICENSE-opus.txt
-	cp $(BIO)/kmod/snd-usb-audio-bk.ko $(BIO)/kmod/bk-usb-audio.sh build/mux/RadioScan/ # brickio's newer USB audio driver
+	cp $(BIO)/kmod/snd-usb-audio-bk.ko $(BIO)/kmod/usb_f_uac2_bk.ko $(BIO)/kmod/usb_f_midi_bk.ko $(BIO)/kmod/bk-usb-audio.sh build/mux/RadioScan/ # brickio's newer USB audio driver
 	echo $(VERSION) > build/mux/RadioScan/VERSION # read by install.sh to tell whether the TrimUI is up to date
 	chmod +x build/mux/RadioScan/launch.sh build/mux/RadioScan/sysinfo.sh build/mux/RadioScan/$(APP) \
 		build/mux/RadioScan/mux_launch.sh build/mux/RadioScan/wake_screen.sh build/mux/RadioScan/bk-usb-audio.sh
