@@ -315,6 +315,7 @@ void logic_update(Uint32 now)
     update_watch(now);
     scenes_update(); /* a scene arriving, the sequence's next step */
     rec_poll();      /* a finished recording */
+    learn_formats(); /* what a station turned out to be (MP3, AAC, OGG) */
     radio_scan(now); /* in RAW only the left stick's sweep */
     rstick_apply();
     raw_update(now);

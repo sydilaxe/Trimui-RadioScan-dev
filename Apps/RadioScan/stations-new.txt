@@ -1,0 +1,21 @@
+# Stations added since earlier versions. stations.txt is yours and an update never replaces it, so RadioScan adds
+# these to it once (each set once, kept in stations-added.txt): a station you let go of stays gone.
+# set=1
+
+# ---- AAC ----
+SomaFM Groove Salad (AAC)|http://ice1.somafm.com/groovesalad-128-aac|music
+SomaFM Drone Zone (HE-AAC)|http://ice1.somafm.com/dronezone-64-aac|sound
+SomaFM Deep Space One (AAC)|http://ice1.somafm.com/deepspaceone-128-aac|sound
+SomaFM Mission Control (AAC)|http://ice1.somafm.com/missioncontrol-128-aac|voice
+Radio Paradise Main Mix (AAC)|http://stream.radioparadise.com/aac-128|music
+FIP (AAC)|http://icecast.radiofrance.fr/fip-hifi.aac|music
+France Culture (AAC)|http://icecast.radiofrance.fr/franceculture-hifi.aac|voice
+Deutschlandfunk (AAC)|https://st01.sslstream.dlf.de/dlf/01/high/aac/stream.aac|voice
+Radio Swiss Jazz (AAC+)|http://stream.srg-ssr.ch/m/rsj/aacp_96|music
+
+# ---- Ogg ----
+Nightride FM (Ogg)|https://stream.nightride.fm/nightride.ogg|music
+Chillsynth (Ogg)|https://stream.nightride.fm/chillsynth.ogg|music
+Darksynth (Ogg)|https://stream.nightride.fm/darksynth.ogg|music
+Nightwave Plaza (Ogg)|https://radio.plaza.one/ogg|music
+Deutschlandfunk (Opus)|https://st01.sslstream.dlf.de/dlf/01/high/opus/stream.opus|voice

@@ -265,7 +265,7 @@ the selected one (hold L2 for fine steps), Y rolls the dice on its section (MENU
 | Button | Action |
 |---|---|
 | L1 / R1 | previous / next page |
-| D-pad | move round the page: up / down a setting, left / right the other column |
+| D-pad | move round the page: up / down a setting, left / right the other column (RADIO: up / down a station, left / right a group, L2 + left / right the view) |
 | X / B | the selected setting up / down (held: it keeps going); hold L2 for fine steps |
 | tap L2 | grab a fresh slice for the voice of the selected setting (both when it isn't a voice setting) |
 | Y | roll the dice on the selected section (one column's: voice A's or voice B's) |
@@ -329,11 +329,22 @@ hum filter, low cut, gate), and A again hides it. The
 other choices are kept in `audio.txt` for the next time; `RS_TUNE`, `RS_DRIVER` and `RS_BUFFER` in
 `launch.sh` still win. A tap of MENU is still the first half of quitting, now when it's let go.
 
-**RADIO page:** A sends the selected station to voice A and B sends it to voice B. Y adds a URL, X deletes
-(press twice), L2 sets the station's kind (voice / music / sound), R2 scans the directory, and SELECT makes it a
+**RADIO page:** the list can be shown three ways, changed with **L2 + left / right** and kept in `settings.cfg`:
+**AS LISTED** (the order in `stations.txt`; left / right move a page), **BY KIND** (VOICE, MUSIC, SOUND, OTHER) and
+**BY FORMAT** (MP3, AAC, OGG, NOT HEARD YET, FILES for `.wav` files, LIVE for the input and the Brick link). Grouped,
+each group has a heading, the line under the page's title lists the groups with how many stations each has (the one
+you're in lit), and **left / right jump to the previous / next group**. Up / down go through the stations past the
+headings. A station's format is what its URL says (`.aac`, `-aac`, `aacp`, `.ogg`, `opus`, `mp3`) until it plays,
+then what it turned out to be, kept in `stations.txt` as `|aac`, `|ogg` or `|mp3` when the URL doesn't say; the
+directory scan's stations come with the directory's word for it. A sends the selected station to voice A and B
+sends it to voice B. Y adds a URL, X deletes
+(press twice), a tap of L2 sets the station's kind (voice / music / sound), R2 scans the directory, and SELECT makes it a
 favourite or not (an amber `*` beside it; kept in `stations.txt` as `Name|URL|category|fav`). **MOD → RADIO SCAN → Scan Among**
 FAVOURITES keeps radio scan and the station hops (R2 + SELECT) to the favourites; ALL STATIONS uses them all.
-Stations can be MP3, AAC (HE-AAC included) or Ogg Vorbis / Opus: the format is told from the stream itself, and
+The list comes with AAC and Ogg stations as well as MP3 (SomaFM, Radio Paradise, FIP, France Culture, Radio Swiss
+Jazz and Deutschlandfunk in AAC; Nightride FM's channels, Nightwave Plaza and Deutschlandfunk in Ogg). As an update
+never replaces your `stations.txt`, stations added in a new version come in `stations-new.txt` and join your list
+once (`stations-added.txt` remembers which set it was, so one you let go of stays gone). Stations can be MP3, AAC (HE-AAC included) or Ogg Vorbis / Opus: the format is told from the stream itself, and
 the status under a voice says which (`Playing AAC`) until a song title comes in (ICY titles, or an Ogg song's
 ARTIST and TITLE). The directory scan lists stations in all of them.
 

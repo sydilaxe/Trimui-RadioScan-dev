@@ -54,7 +54,7 @@ jobs:
           # (the self-updater needs the CA bundle for HTTPS, and VERSION for install.sh)
           m=build/RadioScan-mustardos.muxapp
           ls -l $m
-          for f in radioscan launch.sh mux_launch.sh wake_screen.sh sysinfo.sh glyph/radioscan.svg cacert.pem stations.txt; do
+          for f in radioscan launch.sh mux_launch.sh wake_screen.sh sysinfo.sh glyph/radioscan.svg cacert.pem stations.txt stations-new.txt; do
             unzip -l $m | grep -q "RadioScan/$f$" || { echo "::error::$m has no $f"; exit 1; }
           done
           test "$(unzip -p $m RadioScan/VERSION)" = "$(make -s version "$@")"
@@ -146,6 +146,11 @@ jobs:
           RADIOSCAN_DIR=t ./build/desktop/radioscan --render 3 t/codec2.wav 2>&1 | tee t/codec2.txt
           grep -q "OSC A: Playing OPUS" t/codec2.txt
           grep -q "OSC A: voice sense .* (music)" t/codec2.txt
+          # a station whose URL says nothing, from a server that says MP3, heard as AAC and kept as one
+          printf 'Plain|http://127.0.0.1:8765/plain|music\n' > t/stations.txt
+          RADIOSCAN_DIR=t ./build/desktop/radioscan --render 2 t/codec3.wav 2>&1 | tee t/codec3.txt
+          grep -q "OSC A: station format AAC" t/codec3.txt
+          grep -qx 'Plain|http://127.0.0.1:8765/plain|music|aac' t/stations.txt
       - name: WAV file voices (24-bit mono from the wav folder, float stereo by absolute path, a bad file)
         run: |
           mkdir -p w/wav
@@ -180,6 +185,7 @@ jobs:
           cmp u/wav/README.txt rel/RadioScan/wav/README.txt   # files in the wav folder come along too
           cmp u/snd-usb-audio-bk.ko rel/RadioScan/snd-usb-audio-bk.ko   # brickio's USB audio driver comes along
           cmp u/LICENSE-faad2.txt rel/RadioScan/LICENSE-faad2.txt   # the licenses come along
+          cmp u/stations-new.txt rel/RadioScan/stations-new.txt   # new stations come along, to join the user's list
           test "$(cat u/VERSION)" = 9.9.9
           test "$(cat u/stations.txt)" = 'Mine|http://example.com/mine|music'   # the user's stations are kept
           if ls u/*.new 2>/dev/null; then echo "::error::.new files were left behind"; exit 1; fi

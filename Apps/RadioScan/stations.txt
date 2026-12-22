@@ -45,3 +45,21 @@ KEXP Seattle|https://kexp-mp3-128.streamguys1.com/kexp128.mp3|music
 WFMU Freeform|http://stream0.wfmu.org/freeform-128k|music
 Nightride FM|https://stream.nightride.fm/nightride.mp3|music
 SLAY Radio (C64 remixes)|http://relay3.slayradio.org:8000/|music
+
+# ---- AAC ----
+SomaFM Groove Salad (AAC)|http://ice1.somafm.com/groovesalad-128-aac|music
+SomaFM Drone Zone (HE-AAC)|http://ice1.somafm.com/dronezone-64-aac|sound
+SomaFM Deep Space One (AAC)|http://ice1.somafm.com/deepspaceone-128-aac|sound
+SomaFM Mission Control (AAC)|http://ice1.somafm.com/missioncontrol-128-aac|voice
+Radio Paradise Main Mix (AAC)|http://stream.radioparadise.com/aac-128|music
+FIP (AAC)|http://icecast.radiofrance.fr/fip-hifi.aac|music
+France Culture (AAC)|http://icecast.radiofrance.fr/franceculture-hifi.aac|voice
+Deutschlandfunk (AAC)|https://st01.sslstream.dlf.de/dlf/01/high/aac/stream.aac|voice
+Radio Swiss Jazz (AAC+)|http://stream.srg-ssr.ch/m/rsj/aacp_96|music
+
+# ---- Ogg ----
+Nightride FM (Ogg)|https://stream.nightride.fm/nightride.ogg|music
+Chillsynth (Ogg)|https://stream.nightride.fm/chillsynth.ogg|music
+Darksynth (Ogg)|https://stream.nightride.fm/darksynth.ogg|music
+Nightwave Plaza (Ogg)|https://radio.plaza.one/ogg|music
+Deutschlandfunk (Opus)|https://st01.sslstream.dlf.de/dlf/01/high/opus/stream.opus|voice

@@ -62,12 +62,15 @@ static const char *const help_edit[] = {
 
 static const char *const help_radio[] = {
     "# RADIO",
+    "up / down      the stations",
+    "left / right   the next group (as listed: a page)",
+    "L2 + left/rt   the view: as listed, by kind, by format",
     "A / B          the station to voice A / B",
     "               (on the next beat or bar: RHYTHM's Station Hop)",
     "SELECT         favourite or not (radio scan can keep to them)",
     "Y              add a URL",
     "X twice        let the station go",
-    "L2             its kind: voice / music / sound",
+    "tap L2         its kind: voice / music / sound",
     "R2             scan the directory",
     NULL};
 

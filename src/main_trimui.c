@@ -433,6 +433,16 @@ void init_common(void)
         stations_add(&stations, "SomaFM Mission Control", "http://ice1.somafm.com/missioncontrol-128-mp3", CAT_VOICE);
         stations_add(&stations, "SomaFM Groove Salad", "http://ice1.somafm.com/groovesalad-128-mp3", CAT_MUSIC);
     }
+    { /* stations shipped since this stations.txt was made (updates never replace it): added once */
+        char add[PATH_MAX + 32], done[PATH_MAX + 32];
+        snprintf(add, sizeof add, "%s/stations-new.txt", app_dir);
+        snprintf(done, sizeof done, "%s/stations-added.txt", app_dir);
+        int n = stations_merge_new(&stations, add, done);
+        if (n) {
+            fprintf(stderr, "radioscan: added %d new station%s from stations-new.txt\n", n, n == 1 ? "" : "s");
+            stations_save(&stations, stations_path);
+        }
+    }
     /* .wav files dropped into the app's wav folder join the list as stations */
     char wav_dir[PATH_MAX + 16];
     snprintf(wav_dir, sizeof wav_dir, "%s/wav", app_dir);
@@ -645,6 +655,8 @@ int main(int argc, char **argv)
         if (!strcmp(shot_view, "playmod")) { ui.screen = SCR_PLAY; ui.held[B_R2] = 1; ui.held[B_UP] = 0; }
         if (!strcmp(shot_view, "edit")) ui.tab = shot_tab;
         if (!strcmp(shot_view, "radio")) ui.tab = TAB_RADIO;
+        if (!strcmp(shot_view, "radiokind")) ui.tab = TAB_RADIO, ui.radio_view = RV_KIND, ui.radio_sel = 20, ui.radio_scroll = 0;
+        if (!strcmp(shot_view, "radiofmt")) ui.tab = TAB_RADIO, ui.radio_view = RV_FORMAT, ui.radio_sel = stations.count > 40 ? 40 : 0, ui.radio_scroll = 0;
         if (!strcmp(shot_view, "rhythm")) ui.tab = TAB_RHYTHM;
         if (!strcmp(shot_view, "rhythmx")) { ui.tab = TAB_RHYTHM; ui.sel[TAB_RHYTHM] = 99; }
         if (!strcmp(shot_view, "clock")) { /* AUDIO at CLOCK OUT, in mono + clock */

@@ -103,39 +103,6 @@ static void draw_tabs(void)
     }
 }
 
-static void draw_radio_page(void)
-{
-    int rows = 13;
-    char b[160];
-    snprintf(b, sizeof b, "%d stations", stations.count);
-    text(24, 38, b, C_DIM, 0);
-    text_right(624, 38, "A/B to voice  Y add  X del  L2 kind  R2 scan", C_PANEL2, 0);
-    if (stations.count == 0) { text_center(320, 180, "no stations yet - Y adds a URL, R2 scans the directory", C_DIM, 0); return; }
-    if (ui.radio_sel >= stations.count) ui.radio_sel = stations.count - 1;
-    if (ui.radio_sel < ui.radio_scroll) ui.radio_scroll = ui.radio_sel;
-    if (ui.radio_sel >= ui.radio_scroll + rows) ui.radio_scroll = ui.radio_sel - rows + 1;
-    for (int r = 0; r < rows && ui.radio_scroll + r < stations.count; r++) {
-        int i = ui.radio_scroll + r;
-        int y = 62 + r * 22;
-        Station *s = &stations.items[i];
-        if (i == ui.radio_sel) fill(8, y - 2, 624, 22, ui.confirm_delete ? RGB(80, 34, 24) : C_SEL);
-        disc(24, y + 8, 5, cat_col(s->cat));
-        text(40, y, s->name, i == ui.radio_sel ? C_TEXT : C_DIM, 46);
-        if (s->fav) text(556, y, "*", C_AMBER, 0); /* a favourite (SELECT) */
-        for (int o = 0; o < 2; o++)
-            if (station_param(o) == i) {
-                disc(584 + o * 26, y + 8, 9, osc_col(o));
-                text(580 + o * 26, y, o ? "B" : "A", C_BG, 0);
-            }
-    }
-    Station *s = &stations.items[ui.radio_sel];
-    if (ui.confirm_delete) text(24, 352, "press X again to let this station go", C_RUST, 0);
-    else {
-        snprintf(b, sizeof b, "%s  %s", category_names[s->cat], s->url);
-        text(24, 352, b, C_PANEL2, 60);
-    }
-}
-
 /* where a value sits between its parameter's ends, 0..1 (log parameters on a log scale) */
 static float param_frac(int id, float v)
 {
@@ -665,7 +632,7 @@ void draw_edit(void)
     else text(16, 456, ui.tab == TAB_MIX ? "L1/R1 page  Y reset  R2 MIDI learn"
                        : ui.tab == TAB_AUDIO ? "X/B set  A test  MENU pop-up"
                        : ui.tab == TAB_SCENES ? "L1/R1 page  MENU+L1 undo"
-                       : ui.tab == TAB_RADIO ? "SELECT favourite  MENU+Y keys"
+                       : ui.tab == TAB_RADIO ? "</> group  L2+</> view  SELECT fav"
                                              : "X/B set  L2 fine  Y dice", C_PANEL2, 0);
 }
 
