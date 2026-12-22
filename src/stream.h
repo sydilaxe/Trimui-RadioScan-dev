@@ -21,6 +21,7 @@ void stream_status(Stream *s, char *buf, int n);   /* human-readable status line
 void stream_title(Stream *s, char *buf, int n);    /* ICY StreamTitle (now playing) */
 int stream_src_rate(Stream *s);
 int stream_bitrate(Stream *s);
+const char *stream_codec(Stream *s); /* "MP3", "AAC", "HE-AAC", "VORBIS", "OPUS" while a stream plays, else "" */
 float stream_buffer_seconds(Stream *s);
 
 /* local files: file://name.wav is relative to the root (the app folder), file:///abs/path.wav is absolute */

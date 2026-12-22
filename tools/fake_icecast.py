@@ -8,7 +8,7 @@ a fake radio-browser directory and (optionally) HTTPS with a throwaway CA.
   python3 tools/fake_icecast.py --port 8765 [--tls-port 8766 --certdir DIR]
 
 Endpoints:  /speech.mp3  /music.mp3  /redirect  /list.pls  /json/stations/search?...
-            /music.aac  /music.ogg  /music.opus  (with ffmpeg on the path: AAC in ADTS with ICY metadata, and Ogg
+            /music.aac  /music.ogg  /music.opus  /plain (with ffmpeg on the path: AAC in ADTS with ICY metadata, and Ogg
             Vorbis and Ogg Opus without, as Icecast serves them; looped, so each loop is a new chained Ogg stream)
 """
 import argparse
@@ -155,7 +155,7 @@ class Handler(BaseHTTPRequestHandler):
         ext = name.rsplit(".", 1)[-1]
         icy = self.headers.get("Icy-MetaData") == "1" and ext in ("mp3", "aac")
         self.send_response(200)
-        self.send_header("Content-Type", CTYPES[ext])
+        self.send_header("Content-Type", CTYPES.get(ext, "audio/mpeg"))  # /plain: AAC sent as audio/mpeg
         self.send_header("icy-name", name)
         self.send_header("icy-br", "128")
         if icy:
@@ -222,6 +222,8 @@ def main():
         data = encode_ffmpeg(music_like(10), ext)
         if data:
             STREAMS["music." + ext] = data
+    if "music.aac" in STREAMS:  # a URL that says nothing, from a server that says MP3: RadioScan has to hear it's AAC
+        STREAMS["plain"] = STREAMS["music.aac"]
     srv = Server(("127.0.0.1", a.port), Handler)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     if a.tls_port:

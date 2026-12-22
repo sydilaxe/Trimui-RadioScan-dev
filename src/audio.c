@@ -457,8 +457,6 @@ void routing_load(void)
 }
 
 /* ------------------------------------------------------------------ event log
-
-/* ------------------------------------------------------------------ event log
  * What the player does (button presses with the screen they were on, settings as they settle, stations starting
  * and failing) and every late audio buffer, each with a time stamp, so a dropout can be matched to the action that
  * caused it. Kept in memory and written to log.txt in one go every 10 s and on quit: no SD card write per press. */

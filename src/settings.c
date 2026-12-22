@@ -44,6 +44,7 @@ void write_settings(int background)
     if (n < cap) n += snprintf(save_buf + n, cap - n, "in_gain=%d\nin_mode=%d\nin_hum=%d\nin_lowcut=%d\nin_gate=%d\nlive_stations=%d\n",
                                in_set.gain_db, in_set.mode, in_set.hum, in_set.lowcut, in_set.gate, live_stations);
     /* where you were: PLAY or EDIT, the page (by name), the ring, and each page's row and column */
+    if (n < cap) n += snprintf(save_buf + n, cap - n, "radio_view=%d\n", ui.radio_view);
     if (n < cap) n += snprintf(save_buf + n, cap - n, "screen=%s\ntab=%s\ncell=%d\n", ui.screen == SCR_EDIT ? "edit" : "play",
                                tab_names[ui.tab], ui.cell);
     for (int t = 0; t < TAB_COUNT && n < cap; t++)
@@ -92,6 +93,7 @@ int load_settings(void)
         if (!strcmp(line_, "live_stations")) { live_stations = atoi(v); continue; }
         if (!strcmp(line_, "multichannel")) { lg_mc = atoi(v) != 0; continue; } /* (before routing.txt) */
         if (!strcmp(line_, "screen")) { if (!strcmp(v, "edit")) ui.screen = SCR_EDIT; continue; }
+        if (!strcmp(line_, "radio_view")) { int r = atoi(v); if (r >= 0 && r < RV_COUNT) ui.radio_view = r; continue; }
         if (!strcmp(line_, "cell")) { int c = atoi(v); if (c >= 0 && c < SEQ_COUNT) ui.cell = c; continue; }
         if (!strcmp(line_, "tab")) {
             for (int t = 0; t < TAB_COUNT; t++) if (!strcmp(v, tab_names[t])) ui.tab = t;
@@ -135,6 +137,21 @@ void save_stations(void)
 }
 
 int station_param(int o) { return (int)synth_get_param(syn, P_A_STATION + o * OSC_STRIDE); }
+
+/* once a frame: a station heard playing keeps what it turned out to be (an AAC station behind an .mp3-looking URL,
+ * a URL that says nothing), for the RADIO page's FORMAT groups and stations.txt */
+void learn_formats(void)
+{
+    for (int o = 0; o < 2; o++) {
+        int idx = ui.tuned[o];
+        if (idx < 0 || idx >= stations.count) continue;
+        int f = sfmt_from_codec(stream_codec(st[o]));
+        Station *s = &stations.items[idx];
+        if (!f || station_format(s) == f) continue;
+        s->fmt = f;
+        save_stations();
+    }
+}
 
 /* stop a radio-scan switch in progress (a station chosen by hand wins) */
 void scan_cancel(int o)

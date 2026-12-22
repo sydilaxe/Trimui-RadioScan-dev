@@ -79,6 +79,7 @@ typedef struct {
     int tab;
     int sel[TAB_COUNT], scroll[TAB_COUNT], col[TAB_COUNT]; /* col: the settings pages' column (0 left, 1 right) */
     int radio_sel, radio_scroll;
+    int radio_view;           /* RV_*: the RADIO page AS LISTED, BY KIND or BY FORMAT */
     int confirm_delete;
     int octave;
     int held[B_COUNT];
@@ -375,6 +376,7 @@ void write_settings(int background);
 void save_settings(void);
 int load_settings(void);
 void save_stations(void);
+void learn_formats(void); /* a station heard playing keeps its format */
 int station_param(int o);
 void scan_cancel(int o);
 void tune_now(int o, int idx);
@@ -470,6 +472,17 @@ float seq_progress(void);
 void scenes_update(void);
 void scenes_save(void);
 void scenes_load(const char *dir);
+
+/* ------------------------------------------------------------------ src/page_radio.c: the RADIO page */
+
+enum { RV_LIST, RV_KIND, RV_FORMAT, RV_COUNT };
+extern const char *const radio_view_names[RV_COUNT];
+void draw_radio_page(void);
+void radio_nav(int b);
+void radio_set_view(int view);
+void radio_kind_cycle(void);
+int radio_view_row(int r);  /* for the tests: line r of the view, a station or -1 - g for group g's heading */
+int radio_view_groups(void);
 
 /* ------------------------------------------------------------------ src/page_scenes.c: the SCENES page */
 

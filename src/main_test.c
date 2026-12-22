@@ -57,6 +57,12 @@ int offline_render(int argc, char **argv)
         if (ready) break;
         SDL_Delay(100);
     }
+    learn_formats(); /* what each station turned out to be */
+    for (int o = 0; o < 2; o++) {
+        int idx = ui.tuned[o];
+        if (idx >= 0 && idx < stations.count)
+            fprintf(stderr, "OSC %c: station format %s\n", 'A' + o, sfmt_names[station_format(&stations.items[idx])]);
+    }
     for (int o = 0; o < 2; o++) {
         char m[160];
         stream_status(st[o], m, sizeof m);
@@ -1635,6 +1641,101 @@ int feature_test(void)
     }
     ui.stage = -1;
     ok &= ft_check("PLAY pop-ups: each ring's and stage's settings, X sets, A closes", pop);
+
+    /* the station list's formats: from the URL, then as heard; kept in stations.txt only when the URL doesn't say */
+    int uf = station_url_format("http://ice1.somafm.com/groovesalad-128-aac") == SFMT_AAC &&
+             station_url_format("http://stream.srg-ssr.ch/m/rsj/aacp_96") == SFMT_AAC &&
+             station_url_format("https://stream.nightride.fm/nightride.ogg") == SFMT_OGG &&
+             station_url_format("https://x/dlf/01/high/opus/stream.opus") == SFMT_OGG &&
+             station_url_format("https://x/dlf/01/128/mp3/stream.mp3") == SFMT_MP3 &&
+             station_url_format("http://stream0.wfmu.org/freeform-128k") == SFMT_UNKNOWN &&
+             station_url_format("file://wav/a.wav") == SFMT_FILE && station_url_format("input://") == SFMT_LIVE &&
+             sfmt_from_codec("HE-AAC") == SFMT_AAC && sfmt_from_codec("OPUS") == SFMT_OGG && sfmt_from_codec("AAC+") == SFMT_AAC;
+    ok &= ft_check("formats: from a URL and from a codec's name", uf);
+    stations.count = 0;
+    stations_add(&stations, "v mp3", "http://a/talk.mp3", CAT_VOICE);       /* 0 */
+    stations_add(&stations, "m aac", "http://a/music-aac", CAT_MUSIC);      /* 1 */
+    stations_add(&stations, "m ?", "http://a/music", CAT_MUSIC);            /* 2: heard as Ogg */
+    stations_add(&stations, "s ogg", "http://a/drone.ogg", CAT_SOUND);      /* 3 */
+    stations_add(&stations, "v ?", "http://a/news", CAT_VOICE);             /* 4: heard as AAC, a favourite */
+    stations_add(&stations, "input", "input://", CAT_ANY);                  /* 5 */
+    stations.items[2].fmt = SFMT_OGG, stations.items[4].fmt = SFMT_AAC, stations.items[4].fav = 1;
+    stations.items[1].fmt = SFMT_AAC; /* as the URL says: not written */
+    stations_save(&stations, stations_path);
+    stations_load(&back, stations_path);
+    FILE *sf = fopen(stations_path, "r");
+    char sbuf[4096] = "";
+    if (sf) { size_t k = fread(sbuf, 1, sizeof sbuf - 1, sf); sbuf[k] = 0; fclose(sf); }
+    ok &= ft_check("stations.txt keeps a heard format (and fav) only where the URL doesn't say it",
+                   back.count == 5 /* input:// isn't kept: it's added at each start */ && station_format(&back.items[2]) == SFMT_OGG && station_format(&back.items[4]) == SFMT_AAC &&
+                   back.items[4].fav && station_format(&back.items[1]) == SFMT_AAC && strstr(sbuf, "|music|ogg\n") &&
+                   strstr(sbuf, "|voice|fav|aac\n") && strstr(sbuf, "http://a/music-aac|music\n"));
+
+    /* the RADIO page's views: headings, groups, left / right a group, up / down past the headings, L2 + left / right */
+    memset(ui.held, 0, sizeof ui.held);
+    ui.screen = SCR_EDIT, ui.tab = TAB_RADIO, ui.overlay = OV_NONE, ui.radio_view = RV_LIST, ui.radio_sel = 0;
+    int list = radio_view_groups() == 0 && radio_view_row(0) == 0 && radio_view_row(5) == 5;
+    ui.held[B_L2] = 1;
+    PnAction pa;
+    pn_button(&ui.nav, PN_L2, 1, 1000, &pa);
+    radio_nav(B_RIGHT);
+    int to_kind = ui.radio_view == RV_KIND;
+    ui.held[B_L2] = 0;
+    int l2tap = pn_button(&ui.nav, PN_L2, 0, 1100, &pa) && pa.kind == PN_TAP; /* used as a modifier: not a tap */
+    /* BY KIND: VOICE (0, 4), MUSIC (1, 2), SOUND (3), OTHER (5) */
+    int kind = radio_view_groups() == 4 && radio_view_row(0) == -1 && radio_view_row(1) == 0 && radio_view_row(2) == 4 &&
+               radio_view_row(3) == -2 && radio_view_row(4) == 1 && radio_view_row(8) == -4 && radio_view_row(9) == 5;
+    ui.radio_sel = 4;
+    radio_nav(B_DOWN);
+    int past = ui.radio_sel == 1; /* over MUSIC's heading */
+    radio_nav(B_RIGHT);
+    int jump = ui.radio_sel == 3; /* SOUND's first */
+    radio_nav(B_RIGHT), radio_nav(B_RIGHT);
+    int round = ui.radio_sel == 0; /* OTHER, then round to VOICE */
+    radio_nav(B_LEFT);
+    int back1 = ui.radio_sel == 5;
+    radio_nav(B_UP);
+    int up = ui.radio_sel == 3; /* over OTHER's heading, back into SOUND */
+    ok &= ft_check("RADIO: L2 + right to BY KIND (not a tap of L2); groups with headings; up / down past them; "
+                   "left / right a group, round", list && to_kind && !l2tap && kind && past && jump && round && back1 && up);
+    ui.radio_view = RV_FORMAT;
+    /* BY FORMAT: MP3 (0), AAC (1, 4), OGG (2, 3), LIVE (5) */
+    int fmtv = radio_view_groups() == 4 && radio_view_row(1) == 0 && radio_view_row(3) == 1 && radio_view_row(4) == 4 &&
+               radio_view_row(6) == 2 && radio_view_row(7) == 3 && radio_view_row(9) == 5;
+    ui.radio_sel = 0;
+    radio_nav(B_RIGHT);
+    int fj = ui.radio_sel == 1;
+    ok &= ft_check("RADIO BY FORMAT: MP3, AAC, OGG and LIVE groups, a heard format counted where it was heard", fmtv && fj);
+    int cat0 = stations.items[1].cat;
+    on_press(B_L2); /* the press alone no longer changes the kind */
+    int kind_kept = stations.items[1].cat == cat0;
+    on_release(B_L2, 1);
+    ok &= ft_check("RADIO: a tap of L2 changes the station's kind (on release), and BY FORMAT keeps it in place",
+                   kind_kept && stations.items[1].cat == (cat0 + 1) % 4 && ui.radio_sel == 1);
+    ui.radio_view = RV_LIST;
+
+    /* stations shipped after stations.txt was made: added once a set, a station let go of stays gone */
+    char np[PATH_MAX + 32], dp[PATH_MAX + 32];
+    snprintf(np, sizeof np, "%s/stations-new.txt", dir);
+    snprintf(dp, sizeof dp, "%s/stations-added.txt", dir);
+    FILE *nf = fopen(np, "w");
+    if (nf) {
+        fprintf(nf, "# set=1\nNew AAC|http://n/new-aac|music\nAlready|http://a/talk.mp3|voice\nNew Ogg|https://n/x.ogg|sound\n");
+        fclose(nf);
+    }
+    int c0 = stations.count;
+    int m1 = stations_merge_new(&stations, np, dp);
+    int got_new = stations.count == c0 + 2 && stations_find_url(&stations, "http://n/new-aac") >= 0 &&
+                  station_format(&stations.items[stations_find_url(&stations, "https://n/x.ogg")]) == SFMT_OGG;
+    stations_remove(&stations, stations_find_url(&stations, "http://n/new-aac"));
+    int m2 = stations_merge_new(&stations, np, dp);
+    if ((nf = fopen(np, "w"))) {
+        fprintf(nf, "# set=2\nNew AAC|http://n/new-aac|music\nNewer|http://n/newer.mp3|music\n");
+        fclose(nf);
+    }
+    int m3 = stations_merge_new(&stations, np, dp);
+    ok &= ft_check("stations-new.txt: its new stations once; a set again adds nothing (one let go stays gone); the next set adds",
+                   m1 == 2 && got_new && m2 == 0 && m3 == 2);
 
     /* help and quitting */
     ui.running = 1;

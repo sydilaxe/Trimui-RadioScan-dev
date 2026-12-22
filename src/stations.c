@@ -49,7 +49,7 @@ int stations_load(StationList *l, const char *path)
         else { url = line; name = NULL; } /* bare URL line */
         char *bar2 = strchr(url, '|'), *bar3 = NULL;
         if (bar2) { *bar2 = 0; cat = bar2 + 1; bar3 = strchr(cat, '|'); }
-        if (bar3) *bar3 = 0; /* the fourth field: fav */
+        if (bar3) *bar3 = 0; /* after the category: fav and the format, as words */
         trim(url);
         if (strncasecmp(url, "http://", 7) && strncasecmp(url, "https://", 8) && strncasecmp(url, "file://", 7)) continue;
         Station *s = &l->items[l->count++];
@@ -58,7 +58,14 @@ int stations_load(StationList *l, const char *path)
         if (!s->name[0]) station_default_name(url, s->name, sizeof s->name);
         snprintf(s->url, sizeof s->url, "%s", url);
         s->cat = cat ? category_from_text(cat) : CAT_ANY;
-        if (bar3) { trim(bar3 + 1); s->fav = !strcasecmp(bar3 + 1, "fav"); }
+        for (char *w = bar3 ? bar3 + 1 : NULL; w;) {
+            char *next = strchr(w, '|');
+            if (next) *next++ = 0;
+            trim(w);
+            if (!strcasecmp(w, "fav")) s->fav = 1;
+            else if (sfmt_from_codec(w)) s->fmt = sfmt_from_codec(w);
+            w = next;
+        }
     }
     fclose(f);
     return l->count;
@@ -70,18 +77,80 @@ int stations_save(const StationList *l, const char *path)
     snprintf(tmp, sizeof tmp, "%s.tmp", path);
     FILE *f = fopen(tmp, "w");
     if (!f) return -1;
-    fprintf(f, "# RadioScan stations: one per line as  Name|URL|category  (and |fav after it for a favourite)\n"
+    fprintf(f, "# RadioScan stations: one per line as  Name|URL|category  (then |fav for a favourite, |mp3 |aac |ogg: its format)\n"
                "# category is voice (talk, news, spoken word), music, or sound (nature, drones, scanners).\n"
                "# MP3, AAC and Ogg (Vorbis or Opus) streams over http:// or https://; .pls and .m3u playlist links also work.\n"
                "# A .wav file plays (looped) like a station: file://wav/name.wav is in the app folder, file:///path is absolute.\n"
                "# .wav files put in the app's wav folder are added here by themselves.\n"
                "# Edit this file on the SD card, or add stations in the app (RADIO page: Y = type URL, R2 = scan).\n\n");
     static const char *const cn[] = {"", "voice", "music", "sound"};
-    for (int i = 0; i < l->count; i++)
-        fprintf(f, "%s|%s%s%s%s\n", l->items[i].name, l->items[i].url, l->items[i].cat || l->items[i].fav ? "|" : "",
-                cn[l->items[i].cat & 3], l->items[i].fav ? "|fav" : "");
+    static const char *const fw[SFMT_COUNT] = {"", "mp3", "aac", "ogg", "", ""};
+    for (int i = 0; i < l->count; i++) {
+        const Station *s = &l->items[i];
+        /* the format only when it was heard (or told) and the URL doesn't say it already */
+        const char *fmt = s->fmt && s->fmt != station_url_format(s->url) ? fw[s->fmt] : "";
+        fprintf(f, "%s|%s%s%s%s%s%s\n", s->name, s->url, s->cat || s->fav || fmt[0] ? "|" : "", cn[s->cat & 3],
+                s->fav ? "|fav" : "", fmt[0] ? "|" : "", fmt);
+    }
     fclose(f);
     return rename(tmp, path);
+}
+
+const char *const sfmt_names[SFMT_COUNT] = {"?", "MP3", "AAC", "OGG", "WAV", "LIVE"};
+
+int sfmt_from_codec(const char *c)
+{
+    if (!c || !c[0]) return SFMT_UNKNOWN;
+    if (!strcasecmp(c, "MP3")) return SFMT_MP3;
+    if (strcasestr(c, "AAC")) return SFMT_AAC; /* AAC, AAC+, HE-AAC */
+    if (!strcasecmp(c, "OGG") || !strcasecmp(c, "VORBIS") || !strcasecmp(c, "OPUS")) return SFMT_OGG;
+    return SFMT_UNKNOWN;
+}
+
+int station_url_format(const char *url)
+{
+    if (!strncasecmp(url, "file://", 7)) return SFMT_FILE;
+    if (!strncasecmp(url, "input://", 8) || !strncasecmp(url, "link://", 7)) return SFMT_LIVE;
+    if (strcasestr(url, "ogg") || strcasestr(url, "opus") || strcasestr(url, "vorbis")) return SFMT_OGG;
+    if (strcasestr(url, "aac")) return SFMT_AAC; /* .aac, -aac, aacp_96, /aac/ */
+    if (strcasestr(url, "mp3")) return SFMT_MP3;
+    return SFMT_UNKNOWN;
+}
+
+int station_format(const Station *s)
+{
+    int u = station_url_format(s->url);
+    return u == SFMT_FILE || u == SFMT_LIVE ? u : s->fmt ? s->fmt : u;
+}
+
+int stations_merge_new(StationList *l, const char *path, const char *done_path)
+{
+    FILE *f = fopen(path, "r");
+    if (!f) return 0;
+    int set = 0;
+    char line[256];
+    while (fgets(line, sizeof line, f))
+        if (sscanf(line, "# set=%d", &set) == 1) break;
+    fclose(f);
+    int done = 0;
+    if ((f = fopen(done_path, "r"))) {
+        if (fscanf(f, "%d", &done) != 1) done = 0;
+        fclose(f);
+    }
+    if (set <= done) return 0;
+    static StationList add;
+    int added = 0;
+    if (stations_load(&add, path) > 0)
+        for (int i = 0; i < add.count && l->count < MAX_STATIONS; i++) {
+            if (stations_find_url(l, add.items[i].url) >= 0) continue;
+            l->items[l->count++] = add.items[i];
+            added++;
+        }
+    if ((f = fopen(done_path, "w"))) {
+        fprintf(f, "%d\n", set);
+        fclose(f);
+    }
+    return added;
 }
 
 int stations_find_url(const StationList *l, const char *url)
@@ -277,6 +346,7 @@ static int parse_stations(const char *json, StationList *out)
         snprintf(s->name, sizeof s->name, "%s", name);
         snprintf(s->url, sizeof s->url, "%s", u);
         s->cat = category_from_text(tags);
+        s->fmt = sfmt_from_codec(codec); /* the directory's word for it, until it's heard */
         char *comma2 = strchr(tags, ',');
         if (comma2) *comma2 = 0;
         snprintf(s->info, sizeof s->info, "%s%s%s %dk", cc, cc[0] && tags[0] ? " " : "", tags, br);

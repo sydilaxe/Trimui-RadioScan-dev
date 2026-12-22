@@ -491,6 +491,7 @@ void stream_play(Stream *s, const char *url)
     pthread_mutex_lock(&s->mtx);
     snprintf(s->req_url, sizeof s->req_url, "%s", url);
     s->generation++;
+    s->codec[0] = 0;
     if (live) { /* no worker: the audio thread reads the feed itself, from the next block on */
         s->want_play = 0;
         s->title[0] = 0;
@@ -602,4 +603,5 @@ void stream_title(Stream *s, char *buf, int n)
 
 int stream_src_rate(Stream *s) { return s->src_rate; }
 int stream_bitrate(Stream *s) { return s->bitrate; }
+const char *stream_codec(Stream *s) { return s->state == ST_PLAYING && !s->live ? s->codec : ""; }
 float stream_buffer_seconds(Stream *s) { return s->live ? 10.0f : (float)ring_avail(s) / (float)s->src_rate; }

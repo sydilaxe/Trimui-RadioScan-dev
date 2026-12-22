@@ -702,15 +702,7 @@ void edit_nav(int b)
         if (b == B_UP || b == B_DOWN) adjust_param(mix_strips[ui.sel[TAB_MIX]].id, b == B_UP ? 1 : -1);
         return;
     }
-    if (ui.tab == TAB_RADIO) {
-        int n = stations.count;
-        if (b == B_UP && n) ui.radio_sel = (ui.radio_sel + n - 1) % n;
-        if (b == B_DOWN && n) ui.radio_sel = (ui.radio_sel + 1) % n;
-        if (b == B_LEFT) ui.radio_sel = ui.radio_sel >= 13 ? ui.radio_sel - 13 : 0;
-        if (b == B_RIGHT && n) ui.radio_sel = ui.radio_sel + 13 < n ? ui.radio_sel + 13 : n - 1;
-        ui.confirm_delete = 0;
-        return;
-    }
+    if (ui.tab == TAB_RADIO) { radio_nav(b); return; } /* page_radio.c: stations, groups, the view */
     /* the settings pages: the d-pad moves around the two columns (X / B change the setting, in on_press) */
     Grid g;
     build_grid(ui.tab, &g);
@@ -919,11 +911,6 @@ void on_press(int b)
         }
         if (b == B_Y) open_keyboard(KB_ADD_URL, "http://");
         if (b == B_R2) ui.overlay = OV_SCANMENU;
-        if (b == B_L2 && s) {
-            s->cat = (s->cat + 1) % 4;
-            save_stations();
-            toast("%s is %s", s->name, s->cat ? category_names[s->cat] : "uncategorised");
-        }
         if (b == B_X && s) {
             if (ui.confirm_delete) {
                 char name[96];
@@ -978,6 +965,8 @@ void on_release(int b, int tap)
     if (ui.screen == SCR_PLAY && ui.overlay == OV_NONE && b == B_L2 && tap) do_grab(play_voice()); /* a tap of L2 */
     if (ui.screen == SCR_EDIT && ui.overlay == OV_NONE && b == B_L2 && tap && ui.tab != TAB_RADIO && ui.tab != TAB_AUDIO)
         do_grab(edit_voice()); /* a tap of L2 on EDIT: a fresh slice */
+    if (ui.screen == SCR_EDIT && ui.overlay == OV_NONE && b == B_L2 && tap && ui.tab == TAB_RADIO)
+        radio_kind_cycle(); /* a tap of L2 on RADIO: the station's kind (held, L2 + left / right: the view) */
 }
 
 _Static_assert((int)B_UP == (int)PN_UP && (int)B_A == (int)PN_A && (int)B_L2 == (int)PN_L2 && (int)B_START == (int)PN_START &&
