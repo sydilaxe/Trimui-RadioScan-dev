@@ -96,7 +96,8 @@ station lists from the Miyoo load as they are.
   3. **Scan** the free [radio-browser.info](https://www.radio-browser.info) directory by genre, by name or at
      random, then audition results on either voice and save them (RADIO page, **R2**).
 
-  HTTPS works through a built-in mbedTLS, along with ICY song titles, redirects and `.pls` / `.m3u` playlists.
+  HTTPS works through a built-in mbedTLS, along with ICY song titles, redirects, `.pls` / `.m3u` playlists and HLS
+  (`.m3u8`).
 - **WAV files.** A `.wav` file can stand in for a radio station on either voice. Copy files into the app's `wav`
   folder (`MUOS/application/RadioScan/wav/`) and they join the station list the next time RadioScan starts, named after the file
   (kind: sound). Pick one on the RADIO page with A or B like any station; a voice can play a station and the other a
@@ -248,9 +249,9 @@ shows its pattern briefly, like `A  E(5,8) >2  1/8`.
 | START + L1 / R1 | previous / next page (any screen): R1 goes to EDIT's RADIO page, L1 to AUDIO |
 | hold MENU + START | clean slate (any screen): both voices plain LIVE feeds, no effects |
 | hold MENU + SELECT | RAW in / out (any screen): the two stations untouched, with a crossfader |
-| hold MENU + L1 / R1 | undo / redo (any screen): the dice, F1 / F2, a clean slate, a scene, a new pattern |
+| hold MENU + L1 / R1 | undo / redo (any screen): a setting you changed, the dice, F1 / F2, a clean slate, a scene, a new pattern |
 | hold MENU + A | record the output (any screen; see [Recording](#recording)); again to stop |
-| hold MENU + Y | the controls for the screen you're on (any screen): up / down scroll, any other button closes |
+| hold MENU + Y | help for the screen you're on (any screen): what's selected and what it does, then the buttons; up / down scroll, any other button closes |
 | hold MENU | the audio pop-up (any screen; see below) |
 | tap MENU | quit: it asks first (A leaves; B, X, Y or MENU stay). A tap counts as it's let go |
 
@@ -276,7 +277,7 @@ the selected one (hold L2 for fine steps), Y rolls the dice on its section (MENU
 | START + L1 / R1 | previous / next page, PLAY included (R1 on AUDIO or L1 on RADIO goes to PLAY) |
 | R2 | MIDI learn on the selected setting (VOICES, RHYTHM, CROSS, ENGINE, MOD and MIX): move a knob and it's that setting's CC; R2 again cancels, X while learning leaves the setting with no CC |
 | hold MENU + START | clean slate (see below) |
-| hold MENU + L1 / R1, A, Y | undo / redo, record, the controls, as on PLAY |
+| hold MENU + L1 / R1, A, Y | undo / redo, record, help, as on PLAY |
 | hold MENU | the audio pop-up (see below) |
 
 **VOICES, RHYTHM, CROSS, ENGINE and MOD** are in two columns. On VOICES, RHYTHM and MOD voice A is on the left and
@@ -299,7 +300,7 @@ how much it is turning the sound down. An effect's return level sets how loud it
 the ENGINE page still sets its character (echo feedback, reverb length, how hard the folder works).
 
 **AUDIO page:** the sound devices and the live input, as TrimFX's SETUP. Up / Down choose a row, Left / Right
-change it, A runs the latency test or puts the MIDI map back. **Output** and **Input**: AUTO (a USB interface
+change it, A runs a row's action (the latency test, record, the station check, the MIDI map back). **Output** and **Input**: AUTO (a USB interface
 first, else the speaker and no input) or a device by name, kept across restarts and hot-plugs in `audio.txt`.
 **Out / In Channels**: the pair of a multichannel interface (1-2, 3-4...). **Routing** (OFF by default, see
 [Routing](#routing)): Left / Right choose a preset (OFF, STEMS), A opens the routing page, where voice A, voice B
@@ -309,7 +310,9 @@ output to the input, A measures the round trip. Then the live input (see [Live i
 (-24 to +24 dB, hold L2 for 1 dB steps), **In Channels Used** (STEREO, LEFT ONLY, RIGHT ONLY or MONO), **Hum Filter**, **Low Cut** and
 **Noise Gate**, with a meter beside the heading. **CLOCK OUT AND MIDI CLOCK**: Output, Clock On, PPQN and Pulse Width
 (see [Clock out](#clock-out-mono--clock)), then MIDI Clock, Start/Stop, Start Out, In Div and Out Div (see
-[USB MIDI](#usb-midi)). X / B change a row too, as Right / Left. **MIDI Map** shows how many CCs are mapped (A: RadioScan's own
+[USB MIDI](#usb-midi)). **RECORDING**: Record (A), Rec Stems, Rec As Station and Record Back (see
+[Recording](#recording)). **STATIONS**: Check Stations (A: try every station, see the RADIO page) and Station Lost
+(WAIT or HOP, see "When a station drops"). X / B change a row too, as Right / Left. **MIDI Map** shows how many CCs are mapped (A: RadioScan's own
 again) and **Log** sets `log.txt`'s level. Lines under the rows say what runs: DUPLEX or DIRECT, the hardware's
 format, real-time priority, dropouts, and the Brick leading over the link. The page scrolls: a mark at the right
 edge shows there are rows above or below.
@@ -329,13 +332,18 @@ hum filter, low cut, gate), and A again hides it. The
 other choices are kept in `audio.txt` for the next time; `RS_TUNE`, `RS_DRIVER` and `RS_BUFFER` in
 `launch.sh` still win. A tap of MENU is still the first half of quitting, now when it's let go.
 
-**RADIO page:** the list can be shown three ways, changed with **L2 + left / right** and kept in `settings.cfg`:
-**AS LISTED** (the order in `stations.txt`; left / right move a page), **BY KIND** (VOICE, MUSIC, SOUND, OTHER) and
-**BY FORMAT** (MP3, AAC, OGG, NOT HEARD YET, FILES for `.wav` files, LIVE for the input and the Brick link). Grouped,
+**RADIO page:** the list can be shown four ways, changed with **L2 + left / right** and kept in `settings.cfg`:
+**AS LISTED** (the order in `stations.txt`; left / right move a page), **BY KIND** (VOICE, MUSIC, SOUND, OTHER),
+**BY FORMAT** (MP3, AAC, OGG, HLS, NOT HEARD YET, FILES for `.wav` files, LIVE for the input and the Brick link) and
+**RECENT** (the last ten stations the voices played, newest first, kept in `settings.cfg`). Stations the last check
+found dead (below) are in a **DEAD** group of their own at the end of BY KIND and BY FORMAT, marked DEAD. Grouped,
 each group has a heading, the line under the page's title lists the groups with how many stations each has (the one
 you're in lit), and **left / right jump to the previous / next group**. Up / down go through the stations past the
-headings. A station's format is what its URL says (`.aac`, `-aac`, `aacp`, `.ogg`, `opus`, `mp3`) until it plays,
-then what it turned out to be, kept in `stations.txt` as `|aac`, `|ogg` or `|mp3` when the URL doesn't say; the
+headings. **L2 + up / down** moves the selected station up or down the list itself (AS LISTED; the voices keep
+their stations). **L2 + Y** finds a station: type part of its name and the list follows as you type; START closes
+the keyboard, and L2 + Y, START again finds the next. **L2 + X** checks every station (again: stop; see below).
+A station's format is what its URL says (`.m3u8`, `.aac`, `-aac`, `aacp`, `.ogg`, `opus`, `mp3`) until it plays,
+then what it turned out to be, kept in `stations.txt` as `|aac`, `|ogg`, `|mp3` or `|hls` when the URL doesn't say; the
 directory scan's stations come with the directory's word for it. A sends the selected station to voice A and B
 sends it to voice B. Y adds a URL, X deletes
 (press twice), a tap of L2 sets the station's kind (voice / music / sound), R2 scans the directory, and SELECT makes it a
@@ -347,6 +355,24 @@ never replaces your `stations.txt`, stations added in a new version come in `sta
 once (`stations-added.txt` remembers which set it was, so one you let go of stays gone). Stations can be MP3, AAC (HE-AAC included) or Ogg Vorbis / Opus: the format is told from the stream itself, and
 the status under a voice says which (`Playing AAC`) until a song title comes in (ICY titles, or an Ogg song's
 ARTIST and TITLE). The directory scan lists stations in all of them.
+
+**HLS (`.m3u8`):** the way many big broadcasters stream now. A master playlist's audio variant is chosen (the one
+nearest 128 kbps without pictures, or its audio rendition), and a live list's segments are played one after another
+from three back from the live end, the list read again as it grows: MPEG-TS with AAC or MP3 in it, packed AAC or MP3
+(with their ID3 tags), plain or AES-128 encrypted. The status reads `Playing HLS AAC`. fMP4 segments and DRM (SAMPLE-AES
+and the like) aren't played and say so.
+
+**When a station drops:** a station that was playing and lost its connection (or whose server ended the stream) is
+connected again by itself, after 1, 2, 4 and 8 s and then every 15 s, saying `Reconnecting in ...` under the voice,
+while what it had buffered (up to six seconds) plays on. **AUDIO → Station Lost** decides what happens if it doesn't
+come back: **WAIT** for it (the default), or **HOP** on to the next station of the scan pool that isn't marked dead
+after three tries (about 7 s), as a station hop (in time by Station Hop), and the one after if that won't play.
+
+**Checking the stations (AUDIO → Check Stations, or L2 + X on RADIO):** every station is tried in the background,
+three at a time, while the voices play on: one that gets as far as playing is alive (and its format is noted), one
+that fails or stays silent for 15 s is marked DEAD (`|dead` in `stations.txt`, the DEAD group on RADIO, `DEAD` on its
+line). A `.wav` file is alive if it's there; INPUT and BRICK LINK aren't tried. A dead station that plays later (or
+at the next check) is cleared. The RADIO page's top line shows the progress, and `log.txt` why each one failed.
 
 **Station Hop (RHYTHM, under Wi-Fi Sync):** AT ONCE, NEXT BEAT, NEXT BAR or NEXT 2 BARS. Set to a line, a station
 chosen by hand (the RADIO page, a hop, a scene) connects in the background while the old one plays on, then crossfades
@@ -375,9 +401,25 @@ line, choices and stations switch on it), **LOOP** (the sequence goes round, or 
 **SEQUENCE** (A plays or stops it). The sequence starts on the next bar line and plays each step for its bars; a
 start from the downbeat starts it again from step 1. Each recall can be undone (MENU + L1).
 
-**Undo (MENU + L1 / R1):** 16 steps back of what changes a lot at once: the dice (F1, F2, R2 + L1 / R1, Y on a
-section), a clean slate, a new pattern, a recalled scene or a sequence started. Undo puts the settings and stations
-back as they were; redo goes forward again until something new is done.
+**Scene morph (the MORPH row under the settings):** the sound between two scenes. **MORPH FROM** and **MORPH TO**
+choose the scenes (X / B step through the saved ones), **MORPH** is how far from one to the other (X / B, L2 for
+fine steps; A jumps to the other end), and **MORPH CC** the MIDI CC that plays it from any page (CC 1, the mod wheel,
+by default; OFF for none). On the Brick Pro, the right stick across moves it while the SCENES page is up (as far and
+as fast as it's pushed; it stays where it's left). Each setting is on its way from one scene's value to the other's
+(a rate or size in even steps of its curve, a count rounded); a choice, the octave and each voice's station change
+over at half-way (the station as a hop). The morph is played, not stored: its first move is one undo step (MENU + L1
+brings back the sound from before it), and its moves after that make none until something else changes. A CC that a
+setting has learned (MIDI learn) stays that setting's: the morph's CC only plays the morph while no setting has it.
+
+**Undo (MENU + L1 / R1):** 32 steps back. A setting you change, on any page, in a pop-up, with PLAY's gestures or a
+MIDI CC, is a step: moving it on (a held button, a knob turned) stays one step until it rests for 1.5 s or you move
+another one. So is what changes a lot at once: the dice (F1, F2, R2 + L1 / R1, Y on a section), a clean slate, a new
+pattern, a recalled scene or a sequence started. Undo puts the settings and stations back as they were (the toast
+says what: `undone: A Pitch`); redo goes forward again until something new is done.
+
+**Help (MENU + Y, any screen):** as in Jaffedrone: the setting, ring, stage, station, scene or row that's selected,
+with its value and what it does (on VOICES, Size, Texture and Direction say what they are on the voice's engine),
+then the buttons of the screen you're on and those that work anywhere. Up / down scroll it; any other button closes it.
 
 **Start / stop (tap START, from any screen):** stop fades all the sound out (the rhythms play on until it is
 silent, then stop); start begins on the downbeat and fades back in. The fade time is **RHYTHM → CLOCK →
@@ -397,7 +439,10 @@ MENU + A, from any screen, records what you hear to `rec/RS_<date>_<time>.wav` i
 engine's rate; MENU + A again stops. REC and the time show at the top of the screen. On the AUDIO page, under
 RECORDING: **Rec Stems** ON also writes voice A, voice B and the cross-modulation into files of their own beside it
 (`_A`, `_B`, `_X`), sample for sample with the mix; **Rec As Station** (ON by default) adds a finished recording to
-the station list (a sound, `file://rec/...`), so a voice can loop or slice it at once. Leaving the app finishes the
+the station list (a sound, `file://rec/...`), so a voice can loop or slice it at once. **Record Back** (OFF, 15 s by
+default, 30 s or 60 s) keeps that much of what you hear in memory all the time, so a recording starts that far back:
+the moment you just heard, then on, in one file without a seam (the part from before the press in 16 bits; with Rec
+Stems on, the stems too). It fills again after each recording. Leaving the app finishes the
 file properly. The audio callback only copies into a ring; a thread of its own writes the card.
 
 ### RAW
@@ -836,10 +881,11 @@ itself never touches the SD card on a button press.
 
 ## Limitations
 
-- MP3, AAC (in ADTS: LC and HE-AAC v1 and v2) and Ogg (Vorbis or stereo Opus) streams, plus local `.wav` files.
-  FLAC, HLS (`.m3u8`), AAC in MP4 or LATM, and surround Opus stations are skipped or reported as unsupported.
-- Station URLs change over time. If a preset stops working, remove it (X twice on the RADIO page) or scan for
-  a replacement.
+- MP3, AAC (in ADTS: LC and HE-AAC v1 and v2) and Ogg (Vorbis or stereo Opus) streams, HLS with MPEG-TS or packed
+  audio segments, plus local `.wav` files. FLAC, HLS in fMP4 segments or with DRM, AAC in MP4 or LATM, and surround
+  Opus stations are skipped or reported as unsupported.
+- Station URLs change over time. Check Stations (AUDIO) finds the ones that stopped working; remove them (X twice
+  on the RADIO page) or scan for a replacement.
 - The voice detector uses simple speech features (pauses between syllables, fricative bursts). It works well on
   clear talk against dense music, but a sparse solo instrument or a busy talk show can fool it.
 - The TrimUI build hasn't been tested on hardware yet: the button numbers and the screen come from the other

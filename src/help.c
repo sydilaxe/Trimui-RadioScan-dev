@@ -1,174 +1,428 @@
-/* help.c: the controls for the screen you're on (MENU + Y, from anywhere), and the question before quitting (a tap
- * of MENU). Both are overlays: the music plays on underneath. */
+/* help.c: help for the screen you're on (MENU + Y, from anywhere), as Jaffedrone has it: what's selected and what
+ * it does, then the buttons of the screen and those that work anywhere (up / down scroll them, any other button
+ * closes it); and the question before quitting (a tap of MENU). Both are overlays: the music plays on underneath. */
 #include "app.h"
 
+/* ------------------------------------------------------------------ what each setting does
+ * A voice's settings say the same for voice A and B, a rhythm's for A, B and the cross rhythm (help_field gives the
+ * field's own). Size, Texture and Direction say what they are on each engine. */
+
+static const char *const voice_help[OSC_STRIDE] = {
+    [P_A_STATION - P_A_STATION] = "The station (or .wav file, or live feed) the voice plays. X / B step through the list; the RADIO page picks one by name.",
+    [P_A_MODE - P_A_STATION] = "The engine: LIVE the broadcast as it is, LOOP a slice replayed at the voice's pitch (each pulse restarts it), WAVE a few ms as a pitched waveform, GRAIN a cloud of grains.",
+    [P_A_TUNE - P_A_STATION] = "The voice's pitch in semitones, two octaves either way (LOOP, WAVE and GRAIN; MIDI keys play it).",
+    [P_A_FOCUS - P_A_STATION] = "What the voice listens to: everything, only speech or only music (it ducks the rest).",
+    [P_A_LEVEL - P_A_STATION] = "How loud the voice is in the mix (the MIX page's fader).",
+    [P_A_MUTE - P_A_STATION] = "Mutes the voice with a short fade (L2 + B on PLAY, A on MIX).",
+    [P_A_FREEZE - P_A_STATION] = "Keeps the last bar the voice heard, looped, and lets the radio go (L2 + L1 / R1 on PLAY).",
+    [P_A_PAN - P_A_STATION] = "Where the voice sits, left to right.",
+    [P_A_DRIVE - P_A_STATION] = "Warm saturation on the voice alone, before the mix.",
+    [P_A_OSC - P_A_STATION] = "An oscillator mixed into the voice (sine, triangle, saw, square): a cleaner tone, or a carrier for the cross effects.",
+    [P_A_OSC_MIX - P_A_STATION] = "How much of the oscillator is heard against the radio.",
+    [P_A_LFO1_WAVE - P_A_STATION] = "The LFO's shape: sine, triangle, saw up or down, square, random steps or a slow drift.",
+    [P_A_LFO1_RATE - P_A_STATION] = "How fast the LFO runs, 0.02 to 20 Hz (when Sync is FREE).",
+    [P_A_LFO1_SYNC - P_A_STATION] = "FREE runs at Rate; a note value (1/32 to 16 bars) locks the LFO to the tempo and the bar.",
+    [P_A_LFO1_DEPTH - P_A_STATION] = "How far the LFO moves what it's sent to.",
+    [P_A_LFO1_DEST - P_A_STATION] = "What the LFO moves: the voice's pitch, level, pan, size, texture, drive or osc mix, the shared filter, morph, fold, echo or space, or RADIO SCAN (round the station list).",
+    [P_A_GATE_ON - P_A_STATION] = "The rhythm on or off: on, the voice sounds on its pulses; off, it plays all the time (A on PLAY).",
+    [P_A_GATE_STEPS - P_A_STATION] = "The rhythm's steps: the length of its pattern (L2 + up / down on PLAY).",
+    [P_A_GATE_PULSES - P_A_STATION] = "The pulses, spread as evenly as they go over the steps (X / B on PLAY).",
+    [P_A_GATE_ROT - P_A_STATION] = "Turns the pattern round by this many steps (Y on PLAY).",
+    [P_A_RATE - P_A_STATION] = "How long each step is, a note value of the tempo (L2 + left / right on PLAY).",
+    [P_A_LENGTH - P_A_STATION] = "How long each pulse holds the voice open, from a click to the whole step.",
+    [P_A_ATTACK - P_A_STATION] = "How each pulse opens: a sharp chop at 0, a swell further up.",
+    [P_A_RELEASE - P_A_STATION] = "How each pulse closes: a cut at 0, a tail further up.",
+    [P_A_CHANCE - P_A_STATION] = "The chance each pulse plays.",
+    [P_A_STUT_ON - P_A_STATION] = "The stutter on or off: on its steps the sound is chopped into ratchets.",
+    [P_A_STUT_STEPS - P_A_STATION] = "The stutter pattern's steps.",
+    [P_A_STUT_PULSES - P_A_STATION] = "The steps that stutter, spread evenly over them.",
+    [P_A_STUT_ROT - P_A_STATION] = "Turns the stutter pattern round.",
+    [P_A_STUT_RATCHET - P_A_STATION] = "How many ratchets a stuttered step is chopped into, 2 to 8 (L2 + Y / X on PLAY).",
+    [P_A_STUT_MODE - P_A_STATION] = "REPEAT the first slice, REVERSE every other one, RANDOM, PITCH up an octave over the step, DROPOUT some, or SCATTER fragments of a latched sample (tap L2 latches a new one).",
+    [P_A_STUT_CHANCE - P_A_STATION] = "The chance each stutter step stutters.",
+};
+
+static const char *help_field(int id)
+{
+    static const char *const size_h[] = {"Unused on LIVE.", "How long the loop is.",
+                                         "How long a cycle of the waveform is: its pitch before Pitch moves it.",
+                                         "How long each grain is."};
+    static const char *const tex_h[] = {"LIVE: a sample-rate crush, from clean to gritty.",
+                                        "LOOP: how often it grabs a fresh slice by itself (0: only when you tap L2).",
+                                        "WAVE: how fast it re-scans the broadcast for a new cycle.",
+                                        "GRAIN: how many grains play at once."};
+    static const char *const dir_h[] = {"Unused on LIVE.", "Forward, in reverse, or both (the loop ping-pongs).",
+                                        "Forward, in reverse, or both (the cycle ping-pongs).",
+                                        "Which way the grains play: forward, reversed, or either at random."};
+    int voice = id >= P_A_STATION && id <= P_B_STUT_CHANCE;
+    int x = id >= P_X_GATE_ON;
+    if (voice || x) {
+        int base = voice ? (id >= P_B_STATION ? P_B_STATION : P_A_STATION) : P_X_GATE_ON - (P_A_GATE_ON - P_A_STATION);
+        int f = id - base, mode = voice ? (int)synth_get_param(syn, base + (P_A_MODE - P_A_STATION)) & 3 : 0;
+        if (f == P_A_SIZE - P_A_STATION) return size_h[mode];
+        if (f == P_A_TEXTURE - P_A_STATION) return tex_h[mode];
+        if (f == P_A_DIR - P_A_STATION) return dir_h[mode];
+        if (f >= P_A_LFO2_WAVE - P_A_STATION && f <= P_A_LFO2_DEST - P_A_STATION) f -= P_A_LFO2_WAVE - P_A_LFO1_WAVE;
+        if (x && f == P_A_GATE_ON - P_A_STATION) return "The cross rhythm: on, the cross effects (morph, vocode, ring, FM) come in on its pulses; off, they stay on as set.";
+        if (x && f == P_A_STUT_ON - P_A_STATION) return "The cross stutter: the mix after the cross effects, chopped into ratchets on its steps.";
+        if (f >= 0 && f < OSC_STRIDE && voice_help[f]) return voice_help[f];
+    }
+    switch (id) {
+    case P_BPM: return "The tempo of the rhythms, the synced LFOs, the echo and the clock out. SELECT taps it.";
+    case P_SYNC: return "Wi-Fi sync with other Bricks: AUTO, LEAD or FOLLOW the tempo and the bar, or OFF.";
+    case P_FADE: return "How long START takes to fade the sound in and out.";
+    case P_HOP: return "When a station chosen by hand (or a scene's) comes in: at once, or on the next beat, bar or second bar.";
+    case P_OUTPUT: return "STEREO, or MONO + CLOCK: the sound in mono on one side and clock pulses on the other, for modular gear.";
+    case P_CLK_SIDE: return "Which side the clock pulses come out of.";
+    case P_CLK_PPQN: return "Clock pulses per quarter note.";
+    case P_CLK_PULSE: return "How long each clock pulse is, in ms.";
+    case P_MIDI: return "The MIDI clock over USB: send it, follow one coming in, both (AUTO) or neither.";
+    case P_MIDI_START: return "Follow a MIDI START / STOP coming in, or only its tempo.";
+    case P_MIDI_START_OUT: return "Send START and STOP with the clock.";
+    case P_MIDI_IN_DIV: return "Run at a ratio of the clock coming in.";
+    case P_MIDI_OUT_DIV: return "Send the clock at a ratio of the tempo.";
+    case P_VOCODE: return "Vocode: A speaks through B, or B through A.";
+    case P_VOCODE_AMT: return "How much of the vocoded sound is heard.";
+    case P_BANDS: return "The vocoder's bands: 5 (rough) to 34 (clear).";
+    case P_FM: return "FM: one voice bends the other's pitch, this far.";
+    case P_FM_DIR: return "Which voice bends which.";
+    case P_RING: return "Ring modulation of the two voices.";
+    case P_MORPH: return "Blends the two voices' spectra from A toward B (the Brick Pro's right stick plays it by hand).";
+    case P_CONVERSE: return "Whichever voice is talking holds the floor and the other ducks, so two broadcasts take turns.";
+    case P_SCAN_POOL: return "What radio scan, the left stick and the hops move among: every station, or the favourites (SELECT on RADIO).";
+    case P_ROOT: return "The pitch root the voices' pitches are counted from (and the MIDI keys).";
+    case P_TONE: return "One filter knob: dark (low-pass) through open to thin (high-pass). R2 + up / down on PLAY.";
+    case P_RESO: return "The filter's resonance.";
+    case P_LOW: return "A bass shelf, -12 to +12 dB.";
+    case P_HIGH: return "A treble shelf, -12 to +12 dB.";
+    case P_DRIVE: return "Warm saturation on the mix.";
+    case P_FOLD: return "Wavefolding: more overtones, growling at the top (R2 + X / B on PLAY).";
+    case P_CRUSH: return "Fewer bits and a lower sample rate.";
+    case P_ECHO: return "A dotted-eighth ping-pong echo: how much comes round again.";
+    case P_SPACE: return "Reverb: how big the space is (R2 + Y / A on PLAY).";
+    case P_WIDTH: return "Stereo width: 0 mono, 1 as it is, 2 wider.";
+    case P_VOLUME: return "The master volume.";
+    case P_CROSS_LEVEL: return "How loud the cross effects come back into the mix.";
+    case P_SHAPE_LEVEL: return "How loud the drive, fold and crush stage comes back.";
+    case P_ECHO_LEVEL: return "How loud the echo comes back (ENGINE's Echo sets its feedback).";
+    case P_SPACE_LEVEL: return "How loud the reverb comes back (ENGINE's Space sets its size).";
+    case P_LIMIT: return "How hard the mix is pushed into the limiter, 0 to +18 dB.";
+    case P_LIM_RELEASE: return "How fast the limiter lets go.";
+    case P_LIM_CEILING: return "The output's ceiling: nothing goes over it.";
+    case P_AUTO_LEVEL: return "How much of the leveller is applied: it keeps the loudness steady so the radio comes through.";
+    }
+    return "";
+}
+
+static const char *audio_row_help(int r)
+{
+    int id = ar_param(r);
+    if (id >= 0) return help_field(id);
+    switch (r) {
+    case AR_OUT: return "Where the sound goes: the speaker and headphones, or a USB audio interface in the top port.";
+    case AR_IN: return "The USB interface the INPUT station listens to.";
+    case AR_OUTPAIR: return "The interface's output pair the mix comes out of.";
+    case AR_INPAIR: return "The interface's input pair INPUT hears.";
+    case AR_MC: return "The routing page (A): the mix and the stems (voice A, voice B, the morph) on the interface's outputs.";
+    case AR_BUFFER: return "The audio buffer: smaller is quicker to answer, larger is safer from drop-outs.";
+    case AR_LATENCY: return "A: a click out and back through a cable from the output to the input, to measure the delay.";
+    case AR_GAIN: return "How loud the input comes in (L2: 1 dB steps).";
+    case AR_INMODE: return "Which of the input's channels are used: both, left or right alone, or the two summed.";
+    case AR_HUM: return "Notches for mains hum (50 or 60 Hz and three harmonics).";
+    case AR_LOWCUT: return "A low cut on the input, for rumble and handling noise.";
+    case AR_GATE: return "A noise gate on the input: quiet between sounds.";
+    case AR_REC: return "A: record what you hear to rec/ as a 24-bit WAV (again: stop). MENU + A does it from anywhere.";
+    case AR_REC_STEMS: return "Also record voice A, voice B and the cross stage, each in a file of its own beside the mix.";
+    case AR_REC_STATION: return "A finished recording joins the station list, so a voice can loop or slice it at once.";
+    case AR_REC_BACK: return "Keep the last 15, 30 or 60 s heard in memory: a recording starts that far back, with the moment you just heard.";
+    case AR_CHECK: return "A: try every station in the background, three at a time. The silent ones are marked DEAD (their own group on RADIO); the next check that hears one clears it.";
+    case AR_LOST: return "When a station drops and hasn't come back after three tries: WAIT for it (it's tried every 15 s), or HOP on to the next station of the scan pool.";
+    case AR_MIDIMAP: return "The CCs that move the settings (MIDI learn changes them: R2 on a setting). A: RadioScan's own back.";
+    case AR_LOG: return "The performance log in log.txt: OFF, BASIC every 10 s, DETAIL every second.";
+    }
+    return "";
+}
+
+/* ------------------------------------------------------------------ the buttons: "keys|what", NULL ends a list */
+
 static const char *const help_any[] = {
-    "# EVERYWHERE",
-    "START          start / stop (a tap)",
-    "START + L1/R1  previous / next page",
-    "SELECT         tap tempo",
-    "F1             new patterns on all six rings",
-    "F2             dice on the sound",
-    "MENU + L1/R1   undo / redo (dice, clean slate, scenes)",
-    "MENU + A       record the output to rec/ (again: stop)",
-    "MENU + START   clean slate",
-    "MENU + SELECT  RAW in / out",
-    "MENU + Y       these controls",
-    "hold MENU      the audio pop-up",
-    "MENU           quit (it asks first)",
+    "START|start / stop (a tap)",
+    "START + L1/R1|previous / next page",
+    "SELECT|tap tempo",
+    "F1|new patterns on all six rings",
+    "F2|dice on the sound",
+    "MENU + L1/R1|undo / redo (settings, dice, scenes)",
+    "MENU + A|record (again: stop)",
+    "MENU + START|clean slate",
+    "MENU + SELECT|RAW in / out",
+    "MENU + Y|this help",
+    "hold MENU|the audio pop-up",
+    "MENU|quit (it asks first)",
     NULL};
 
 static const char *const help_play[] = {
-    "# PLAY: the rings and the five stages",
-    "d-pad          the ring or stage beside, above, below",
-    "X / B          more / fewer pulses (a stage: more / less)",
-    "A              rhythm on / off",
-    "Y              rotate",
-    "START + A      the selected one's settings, in a pop-up",
-    "tap L2         grab a fresh slice",
-    "L2 + A         a new random pattern",
-    "L2 + up/down   steps",
-    "L2 + left/rt   rate: 1/4, 1/8, 1/16, 1/32",
-    "L2 + Y / X     gate length (stutter: ratchets)",
-    "L2 + B         mute (stutter: its mode)",
-    "L2 + L1 / R1   freeze voice A / B",
-    "L1 / R1        pitch down / up an octave",
-    "R2 + d-pad     filter (up/down), morph (left/right)",
-    "R2 + X / B     fold more / less",
-    "R2 + Y / A     space less / more",
-    "R2 + L1 / R1   dice: new rhythms / new sound",
-    "R2 + SELECT    hop both stations",
+    "d-pad|the ring or stage beside, above, below",
+    "X / B|more / fewer pulses (stage: more/less)",
+    "A|rhythm on / off",
+    "Y|rotate",
+    "START + A|its settings, in a pop-up",
+    "tap L2|grab a fresh slice",
+    "L2 + A|a new random pattern",
+    "L2 + up/down|steps",
+    "L2 + left/rt|rate: 1/4, 1/8, 1/16, 1/32",
+    "L2 + Y / X|gate length (stutter: ratchets)",
+    "L2 + B|mute (stutter: its mode)",
+    "L2 + L1 / R1|freeze voice A / B",
+    "L1 / R1|pitch down / up an octave",
+    "R2 + d-pad|filter (up/down), morph (l/r)",
+    "R2 + X / B|fold more / less",
+    "R2 + Y / A|space less / more",
+    "R2 + L1 / R1|dice: new rhythms / new sound",
+    "R2 + SELECT|hop both stations",
     NULL};
 
 static const char *const help_popup[] = {
-    "# THE POP-UP (START + A on PLAY)",
-    "d-pad          move round the settings",
-    "X / B          change the selected one (L2: fine)",
-    "Y              dice on its section",
-    "A              close it (or START + A again)",
-    "START + B      its full EDIT page instead",
+    "d-pad|move round the settings",
+    "X / B|change the selected one (L2: fine)",
+    "Y|dice on its section",
+    "A|close it (or START + A again)",
+    "START + B|its full EDIT page instead",
     NULL};
 
 static const char *const help_edit[] = {
-    "# EDIT: the settings pages",
-    "L1 / R1        previous / next page",
-    "d-pad          move round the page (two columns)",
-    "X / B          change the setting (L2: fine steps)",
-    "Y              dice on the section",
-    "tap L2         grab a fresh slice for its voice",
-    "R2             MIDI learn on the setting",
-    "START + A      back to PLAY",
+    "L1 / R1|previous / next page",
+    "d-pad|move round the page (two columns)",
+    "X / B|change the setting (L2: fine steps)",
+    "Y|dice on the section",
+    "tap L2|grab a fresh slice for its voice",
+    "R2|MIDI learn on the setting",
+    "START + A|back to PLAY",
     NULL};
 
 static const char *const help_radio[] = {
-    "# RADIO",
-    "up / down      the stations",
-    "left / right   the next group (as listed: a page)",
-    "L2 + left/rt   the view: as listed, by kind, by format",
-    "A / B          the station to voice A / B",
-    "               (on the next beat or bar: RHYTHM's Station Hop)",
-    "SELECT         favourite or not (radio scan can keep to them)",
-    "Y              add a URL",
-    "X twice        let the station go",
-    "tap L2         its kind: voice / music / sound",
-    "R2             scan the directory",
+    "up / down|the stations",
+    "left / right|the next group (listed: a page)",
+    "L2 + left/rt|the view: listed, kind, format, recent",
+    "L2 + up/down|move the station in the list",
+    "L2 + Y|find by name (again: the next)",
+    "L2 + X|check every station (again: stop)",
+    "A / B|the station to voice A / B",
+    "SELECT|favourite or not",
+    "Y|add a URL",
+    "X twice|let the station go",
+    "tap L2|its kind: voice / music / sound",
+    "R2|scan the directory",
     NULL};
 
 static const char *const help_mix[] = {
-    "# MIX",
-    "left / right   the controls",
-    "up / down      set it (hold B: fine)",
-    "A              mute the voice",
-    "Y              back to the default",
+    "left / right|the controls",
+    "up / down|set it (hold B: fine)",
+    "A|mute the voice",
+    "Y|back to the default",
+    "R2|MIDI learn on the control",
     NULL};
 
 static const char *const help_scenes[] = {
-    "# SCENES",
-    "A              recall the scene (on CHANGE's line)",
-    "X              save the sound into it (twice over one)",
-    "Y twice        clear it",
-    "B              name it",
-    "on a step:",
-    "X / B          its scene  (L2 + X / B: how many bars)",
-    "A              play the sequence from it (again: stop)",
-    "Y              take the step out",
+    "d-pad|scenes, steps, settings, morph",
+    "A|recall the scene (on CHANGE's line)",
+    "X|save the sound into it (twice over one)",
+    "Y twice|clear it",
+    "B|name it",
+    "step: X / B|its scene (L2: its bars)",
+    "step: A|play from it (again: stop)",
+    "step: Y|take the step out",
+    "MORPH: X / B|scenes, amount (L2 fine), CC",
+    "MORPH: A|to the other end",
+    "right stick|across: the morph (Brick Pro)",
     NULL};
 
 static const char *const help_audio[] = {
-    "# AUDIO",
-    "up / down      the rows",
-    "left / right   change it (X / B too)",
-    "A              latency test, MIDI map back to RadioScan's",
+    "up / down|the rows",
+    "left / right|change it (X / B too)",
+    "A|a row's action (test, record, check)",
     NULL};
 
 static const char *const help_raw[] = {
-    "# RAW",
-    "left / right   the fader (hold B: slowly)",
-    "L1 / R1        fade to A / B",
-    "A              fade across",
-    "Y              to the centre",
-    "up / down      the fade time",
-    "L2 + up/down   station A",
-    "R2 + up/down   station B",
+    "left / right|the fader (hold B: slowly)",
+    "L1 / R1|fade to A / B",
+    "A|fade across",
+    "Y|to the centre",
+    "up / down|the fade time",
+    "L2 + up/down|station A",
+    "R2 + up/down|station B",
     NULL};
+
+/* ------------------------------------------------------------------ what's selected */
+
+static char sel_name[96], sel_what[400], sel_where[24];
+
+static void param_context(int id)
+{
+    char v[48];
+    param_format_ctx(id, synth_params(syn), v, sizeof v);
+    const char *sec = param_section(id);
+    snprintf(sel_name, sizeof sel_name, "%s %s: %s", sec, param_label(id, synth_params(syn)), v);
+    snprintf(sel_what, sizeof sel_what, "%s", help_field(id));
+}
+
+static void context(void)
+{
+    sel_name[0] = sel_what[0] = 0;
+    if (play_popup_open()) {
+        snprintf(sel_where, sizeof sel_where, "PLAY'S POP-UP");
+        int id = play_popup_param();
+        if (id >= 0) param_context(id);
+        return;
+    }
+    if (ui.screen == SCR_PLAY) {
+        snprintf(sel_where, sizeof sel_where, "PLAY");
+        if (ui.stage >= 0) {
+            static const char *const st[5] = {"THE CROSS STAGE", "THE FILTER", "DRIVE, FOLD, CRUSH", "THE ECHO", "THE SPACE"};
+            static const char *const wh[5] = {
+                "Where the two voices meet: vocode, FM, ring, morph and converse. X / B: more or less of it; START + A: all of them.",
+                "One knob from dark through open to thin, with resonance. X / B move it.",
+                "Saturation, wavefolding and the bit and rate crush. X / B: more or less.",
+                "A ping-pong echo in time. X / B: more or less.",
+                "The reverb and the stereo width. X / B: more or less."};
+            snprintf(sel_name, sizeof sel_name, "%s", st[ui.stage]);
+            snprintf(sel_what, sizeof sel_what, "%s", wh[ui.stage]);
+            return;
+        }
+        int q = ui.cell, v = SEQ_VOICE(q), stut = q >= SEQ_SA;
+        int on = (int)synth_get_param(syn, SEQ_PARAM(q, 0)), steps = (int)synth_get_param(syn, SEQ_PARAM(q, 1));
+        int pulses = (int)synth_get_param(syn, SEQ_PARAM(q, 2));
+        snprintf(sel_name, sizeof sel_name, "%s %s: %s, %d of %d steps", v == SEQ_X ? "THE CROSS" : v ? "VOICE B'S" : "VOICE A'S",
+                 stut ? "STUTTER" : "RHYTHM", on ? "on" : "off", pulses, steps);
+        snprintf(sel_what, sizeof sel_what, "%s", stut ? "Its steps chop the sound into ratchets (L2 + B: the mode, L2 + Y / X: how many)."
+                                            : v == SEQ_X ? "Brings the cross effects in on its pulses."
+                                                         : "The voice sounds on its pulses: a Euclidean pattern of pulses spread over steps.");
+        return;
+    }
+    if (ui.screen == SCR_RAW) {
+        snprintf(sel_where, sizeof sel_where, "RAW");
+        snprintf(sel_name, sizeof sel_name, "THE TWO STATIONS, AS THEY ARRIVE");
+        snprintf(sel_what, sizeof sel_what, "One crossfader and nothing else: no engine, effects, leveller or limiter. At one end that station comes out sample for sample as it was decoded.");
+        return;
+    }
+    snprintf(sel_where, sizeof sel_where, "%s", tab_names[ui.tab]);
+    if (ui.tab == TAB_RADIO) {
+        if (!stations.count) return;
+        const Station *s = &stations.items[ui.radio_sel];
+        int f = station_format(s);
+        snprintf(sel_name, sizeof sel_name, "%s", s->name);
+        snprintf(sel_what, sizeof sel_what, "%s%s%s%s%s. %s", s->cat ? category_names[s->cat] : "no kind", f ? ", " : "",
+                 f ? sfmt_names[f] : "", s->fav ? ", a favourite" : "", s->dead ? ", DEAD at the last check" : "", s->url);
+        return;
+    }
+    if (ui.tab == TAB_SCENES) {
+        scenes_help(sel_name, sizeof sel_name, sel_what, sizeof sel_what);
+        return;
+    }
+    if (ui.tab == TAB_AUDIO) {
+        int r = ui.sel[TAB_AUDIO];
+        if (r <= 0 || r >= AR_COUNT) return;
+        char v[96];
+        audio_row_value(r, v, sizeof v);
+        snprintf(sel_name, sizeof sel_name, "%s: %s", ar_name(r), v);
+        snprintf(sel_what, sizeof sel_what, "%s", audio_row_help(r));
+        return;
+    }
+    int id = ui.tab == TAB_MIX ? learn_target() : selected_param();
+    if (id >= 0) param_context(id);
+}
+
+/* ------------------------------------------------------------------ the page */
 
 #define HELP_MAX 80
 static const char *help_lines[HELP_MAX];
-static int help_n, help_top;
+static int help_n, help_top, help_rows;
 
-static void help_add(const char *const *l)
+static void help_add(const char *head, const char *const *l)
 {
-    if (help_n && help_n < HELP_MAX) help_lines[help_n++] = "";
+    if (help_n < HELP_MAX) help_lines[help_n++] = head;
     for (; *l && help_n < HELP_MAX; l++) help_lines[help_n++] = *l;
 }
 
 void help_open(void)
 {
     help_n = help_top = 0;
-    if (play_popup_open()) help_add(help_popup), help_add(help_play);
-    else if (ui.screen == SCR_PLAY) help_add(help_play);
-    else if (ui.screen == SCR_RAW) help_add(help_raw);
-    else {
-        if (ui.tab == TAB_RADIO) help_add(help_radio);
-        else if (ui.tab == TAB_MIX) help_add(help_mix);
-        else if (ui.tab == TAB_SCENES) help_add(help_scenes);
-        else if (ui.tab == TAB_AUDIO) help_add(help_audio);
-        else help_add(help_edit);
-    }
-    help_add(help_any);
+    context();
+    static char here_head[48]; /* kept: help_lines points at it */
+    snprintf(here_head, sizeof here_head, "#BUTTONS ON %s", sel_where);
+    if (play_popup_open()) help_add(here_head, help_popup), help_add("#ON PLAY", help_play);
+    else if (ui.screen == SCR_PLAY) help_add(here_head, help_play);
+    else if (ui.screen == SCR_RAW) help_add(here_head, help_raw);
+    else help_add(here_head, ui.tab == TAB_RADIO ? help_radio : ui.tab == TAB_MIX ? help_mix : ui.tab == TAB_SCENES ? help_scenes
+                                 : ui.tab == TAB_AUDIO ? help_audio : help_edit);
+    help_add("#ANYWHERE", help_any);
     ui.overlay = OV_HELP;
 }
 
-#define HELP_ROWS 20
 void help_input(int b)
 {
     if (b == B_UP) { if (help_top > 0) help_top--; return; }
-    if (b == B_DOWN) { if (help_top + HELP_ROWS < help_n) help_top++; return; }
-    if (b == B_LEFT || b == B_L1) { help_top = help_top > HELP_ROWS ? help_top - HELP_ROWS : 0; return; }
+    if (b == B_DOWN) { if (help_top + help_rows < help_n) help_top++; return; }
+    if (b == B_LEFT || b == B_L1) { help_top = help_top > help_rows ? help_top - help_rows : 0; return; }
     if (b == B_RIGHT || b == B_R1) {
-        help_top += HELP_ROWS;
-        if (help_top > help_n - HELP_ROWS) help_top = help_n > HELP_ROWS ? help_n - HELP_ROWS : 0;
+        help_top += help_rows;
+        if (help_top > help_n - help_rows) help_top = help_n > help_rows ? help_n - help_rows : 0;
         return;
     }
     ui.overlay = OV_NONE; /* anything else closes it */
+}
+
+/* text in lines of at most w characters, split at spaces; returns the y below it */
+static int wrap_text(int x, int y, const char *t, int w, Uint32 c, int max_lines)
+{
+    char line[96];
+    for (int n_lines = 0; *t && n_lines < max_lines; n_lines++) {
+        int n = 0, cut = -1;
+        while (t[n] && n < w) {
+            if (t[n] == ' ') cut = n;
+            n++;
+        }
+        if (t[n] && cut > 0) n = cut;
+        snprintf(line, sizeof line, "%.*s", n, t);
+        text(x, y, line, c, 0);
+        y += 19;
+        t += n;
+        while (*t == ' ') t++;
+    }
+    return y;
 }
 
 void draw_help(void)
 {
     fill(16, 16, SCREEN_W - 32, SCREEN_H - 32, C_BG);
     fill(16, 16, SCREEN_W - 32, 1, C_PANEL2), fill(16, SCREEN_H - 17, SCREEN_W - 32, 1, C_PANEL2);
-    text(32, 24, "CONTROLS", C_LEAF, 0);
-    text_right(SCREEN_W - 32, 24, help_n > HELP_ROWS ? "up/down scroll   any other key closes" : "any key closes", C_PANEL2, 0);
-    for (int r = 0; r < HELP_ROWS && help_top + r < help_n; r++) {
-        const char *l = help_lines[help_top + r];
-        int y = 52 + r * 19;
-        if (l[0] == '#') text(32, y, l + 2, C_AMBER, 0);
-        else text(32, y, l, C_TEXT, 58);
+    char hd[48];
+    snprintf(hd, sizeof hd, "HELP: %s", sel_where);
+    text(32, 24, hd, C_LEAF, 0);
+    text_right(SCREEN_W - 32, 24, "up/down more   any other key closes", C_PANEL2, 0);
+    int y = 50;
+    if (sel_name[0]) {
+        fill(24, y - 3, SCREEN_W - 48, 22, C_SEL);
+        text(32, y, sel_name, C_TEXT, 57);
+        y += 26;
+        y = wrap_text(32, y, sel_what, 57, C_DIM, 5) + 6;
     }
-    if (help_n > HELP_ROWS) { /* where in the list */
-        int h = HELP_ROWS * 19;
-        fill(SCREEN_W - 26, 52, 1, h, C_PANEL);
-        fill(SCREEN_W - 27, 52 + help_top * h / help_n, 3, HELP_ROWS * h / help_n, C_PANEL2);
+    int top = y, bottom = SCREEN_H - 24;
+    help_rows = (bottom - top) / 19;
+    if (help_top > help_n - help_rows) help_top = help_n > help_rows ? help_n - help_rows : 0;
+    for (int r = 0; r < help_rows && help_top + r < help_n; r++) {
+        const char *l = help_lines[help_top + r];
+        int yy = top + r * 19;
+        if (l[0] == '#') { text(32, yy, l + 1, C_AMBER, 0); continue; }
+        const char *bar = strchr(l, '|');
+        char key[40];
+        snprintf(key, sizeof key, "%.*s", (int)(bar - l), l);
+        text(40, yy, key, C_LEAF, 0);
+        text(40 + 16 * FONT_W, yy, bar + 1, C_TEXT, 41);
+    }
+    if (help_n > help_rows) { /* where in the list */
+        int h = help_rows * 19;
+        fill(SCREEN_W - 26, top, 1, h, C_PANEL);
+        fill(SCREEN_W - 27, top + help_top * h / help_n, 3, help_rows * h / help_n, C_PANEL2);
     }
 }
 

@@ -596,7 +596,7 @@ void draw_play(void)
     text_center(320, 344, hint, C_DIM, 0);
     for (int o = 0; o < 2; o++) /* a frozen voice says so */
         if ((int)synth_get_param(syn, P_A_FREEZE + o * OSC_STRIDE)) text_halo(o ? VOICE_BX : VOICE_AX, VOICE_Y - 64, "FROZEN", C_WATER);
-    text(16, 455, "L1/R1 pitch  START+A settings  MENU+Y keys  SELECT tap", C_PANEL2, 0);
+    text(16, 455, "L1/R1 pitch  START+A settings  MENU+Y help  SELECT tap", C_PANEL2, 0);
     if (play_popup_open()) draw_play_popup();
 }
 

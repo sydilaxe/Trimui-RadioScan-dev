@@ -337,16 +337,18 @@ static const char *const ar_names[AR_COUNT] = {"DEVICES", "Output", "Input", "Ou
                                                "Routing", "Buffer", "Latency Test", "LIVE INPUT", "In Gain",
                                                "In Channels Used", "Hum Filter", "Low Cut",
                                                "Noise Gate", "CLOCK OUT AND MIDI CLOCK", "", "", "", "", "", "", "",
-                                               "", "", "MIDI AND LOG", "MIDI Map", "Log"};
+                                               "", "", "RECORDING", "Record", "Rec Stems", "Rec As Station",
+                                               "Record Back", "STATIONS", "Check Stations", "Station Lost",
+                                               "MIDI AND LOG", "MIDI Map", "Log"};
 /* the clock-out and MIDI-clock rows are settings (settings.cfg, MIDI learn aside): AR_OUTPUT .. AR_MIDI_OUT_DIV */
 _Static_assert(AR_MIDI_OUT_DIV - AR_OUTPUT == P_MIDI_OUT_DIV - P_OUTPUT, "AUDIO's clock rows follow the params");
 int ar_param(int r) { return r >= AR_OUTPUT && r <= AR_MIDI_OUT_DIV ? P_OUTPUT + (r - AR_OUTPUT) : -1; }
 const char *ar_name(int r) { return ar_param(r) >= 0 ? param_label(ar_param(r), synth_params(syn)) : ar_names[r]; }
 #define AR_VISIBLE 16 /* rows on screen at once: the page scrolls to keep the selected one in view */
-int ar_header(int r) { return r == AR_H_DEV || r == AR_H_LIVE || r == AR_H_CLOCK || r == AR_H_REC || r == AR_H_MORE; }
+int ar_header(int r) { return r == AR_H_DEV || r == AR_H_LIVE || r == AR_H_CLOCK || r == AR_H_REC || r == AR_H_STATIONS || r == AR_H_MORE; }
 static float in_meter; /* the live input's peak as shown, decaying */
 
-static void audio_row_value(int r, char *v, int n)
+void audio_row_value(int r, char *v, int n)
 {
     UaStatus a;
     if (use_bio) ua_status(&a);
@@ -401,6 +403,12 @@ static void audio_row_value(int r, char *v, int n)
         break;
     case AR_REC_STEMS: snprintf(v, n, "%s", rec_stems ? "ON: the mix + A, B, X" : "OFF: the mix"); break;
     case AR_REC_STATION: snprintf(v, n, "%s", rec_station ? "ON: joins the stations" : "OFF"); break;
+    case AR_REC_BACK:
+        if (!rec_back) snprintf(v, n, "OFF: from the press");
+        else snprintf(v, n, "%d s  (%.0f s kept)", rec_back_secs[rec_back], rec_back_seconds());
+        break;
+    case AR_CHECK: check_status(v, n); break;
+    case AR_LOST: snprintf(v, n, "%s", ui.lost_hop ? "HOP on to the next" : "WAIT for it"); break;
     case AR_MIDIMAP: snprintf(v, n, "%d CCs%s  (A: RadioScan's)", midimap_count(), access(midimap_path, F_OK) ? "" : ", learned"); break;
     case AR_LOG: {
         static const char *const lv[] = {"OFF", "BASIC (every 10 s)", "DETAIL (every second)"};
@@ -493,6 +501,8 @@ void audio_adjust(int r, int dir)
         rec_stems = !rec_stems, live_changed = 0, ui.dirty_settings = 1;
         break;
     case AR_REC_STATION: rec_station = !rec_station, live_changed = 0, ui.dirty_settings = 1; break;
+    case AR_REC_BACK: rec_back = (rec_back + dir + REC_BACKS) % REC_BACKS, live_changed = 0, ui.dirty_settings = 1; break;
+    case AR_LOST: ui.lost_hop = !ui.lost_hop, live_changed = 0, ui.dirty_settings = 1; break;
     default: live_changed = 0;
     }
     if (live_changed) {
@@ -508,6 +518,7 @@ void audio_press_a(int r)
     else if (r == AR_MIDIMAP) { midimap_reset(); toast("MIDI map: RadioScan's own (docs/MIDI.md)"); }
     else if (r == AR_MC) uar_page_open(&rpage, 1);
     else if (r == AR_REC) rec_toggle();
+    else if (r == AR_CHECK) check_toggle();
     else audio_adjust(r, 1);
 }
 
@@ -631,7 +642,7 @@ void draw_edit(void)
     if (raw_on) text(16, 456, "L1/R1 page  START+L1/R1 to RAW (the engine isn't heard)", C_PANEL2, 0);
     else text(16, 456, ui.tab == TAB_MIX ? "L1/R1 page  Y reset  R2 MIDI learn"
                        : ui.tab == TAB_AUDIO ? "X/B set  A test  MENU pop-up"
-                       : ui.tab == TAB_SCENES ? "L1/R1 page  MENU+L1 undo"
+                       : ui.tab == TAB_SCENES ? "A recall  X save  MENU+Y help"
                        : ui.tab == TAB_RADIO ? "</> group  L2+</> view  SELECT fav"
                                              : "X/B set  L2 fine  Y dice", C_PANEL2, 0);
 }

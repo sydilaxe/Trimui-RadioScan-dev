@@ -1,6 +1,8 @@
 /* scenes.c: snapshots of the sound, and what's built on them: undo / redo (MENU + L1 / R1), the eight scenes and the
  * scene sequence (the SCENES page), kept in scenes.txt.
  *
+ * Undo also takes single settings as they're changed (undo_watch, below).
+ *
  * A snapshot is every setting that makes the sound (the voices, rhythms, cross, engine, LFOs and MIX levels), each
  * voice's station by URL, and the pitch. It leaves out what belongs to the set-up or the performance rather than the
  * sound: the tempo, Wi-Fi sync, the clock out and MIDI clock, Start/Stop Fade, Station Hop, Scan Among, the volume and
@@ -58,11 +60,12 @@ void snap_apply(const Snap *s)
     snap_pitch(s);
     set_pitch();
     ui.dirty_settings = 1;
+    undo_sync(); /* the watcher takes this in as it is */
 }
 
 /* ------------------------------------------------------------------ undo / redo */
 
-#define UNDO_N 16
+#define UNDO_N 32
 static Snap undo_st[UNDO_N], redo_st[UNDO_N];
 static char undo_what[UNDO_N][32], redo_what[UNDO_N][32];
 static int undo_n, redo_n;
@@ -79,6 +82,12 @@ static void stack_push(Snap *st, char (*what)[32], int *n, const Snap *s, const 
     (*n)++;
 }
 
+/* the single-setting watcher's state (below): the settings as they were last seen, and the step it has open */
+static float shadow[P_COUNT];
+#define OPEN_MORPH P_COUNT /* open_id while the morph is being played: its moves are one step */
+static int shadow_ok, sync_pending, open_id = -1;
+static Uint32 open_last;
+
 /* before something changes a lot at once (the dice, a clean slate, a scene): how it was, to go back to */
 void undo_push(const char *what)
 {
@@ -86,6 +95,46 @@ void undo_push(const char *what)
     snap_take(&s);
     stack_push(undo_st, undo_what, &undo_n, &s, what);
     redo_n = 0;
+    sync_pending = 1, open_id = -1; /* the change that follows is this step's, not one of the watcher's */
+}
+
+void undo_sync(void) { sync_pending = 1, open_id = -1; }
+
+/* Single settings, however they were changed (a button on any page or pop-up, PLAY's gestures, a MIDI CC): each frame
+ * the settings are compared with the last frame's. One setting moving starts an undo step holding how everything was
+ * before it; it goes on moving in the same step until it rests for 1.5 s or another setting moves. More than three
+ * changing in one frame is a change of its own (the dice, a scene, undo itself, the scene morph) that has its own
+ * step or none, and is only taken in. The station, the tempo and the rest a snapshot leaves out aren't watched. */
+void undo_watch(Uint32 now)
+{
+    const float *p = synth_params(syn);
+    static int was_scheduled;
+    int sched = synth_scheduled(syn) != 0;
+    if (sched || was_scheduled) sync_pending = 1; /* a scene coming in or gliding (its recall is its own step) */
+    was_scheduled = sched;
+    if (!shadow_ok || sync_pending) {
+        memcpy(shadow, p, sizeof shadow);
+        shadow_ok = 1, sync_pending = 0;
+        return;
+    }
+    int n = 0, id = -1;
+    for (int i = 0; i < P_COUNT; i++)
+        if (p[i] != shadow[i] && snap_keeps(i)) n++, id = id < 0 ? i : id;
+    if (!n) return;
+    if (n > 3) { open_id = -1; memcpy(shadow, p, sizeof shadow); return; }
+    if (id != open_id || now - open_last > 1500) { /* a new step: how it was before this one moved */
+        Snap s;
+        snap_take(&s);
+        memcpy(s.p, shadow, sizeof s.p);
+        char what[32];
+        int o = id >= P_A_STATION && id < P_B_STATION ? 0 : id >= P_B_STATION && id < P_BPM ? 1 : -1;
+        snprintf(what, sizeof what, "%s%s", o < 0 ? "" : o ? "B " : "A ", param_label(id, shadow));
+        stack_push(undo_st, undo_what, &undo_n, &s, what);
+        redo_n = 0;
+        open_id = id;
+    }
+    open_last = now;
+    memcpy(shadow, p, sizeof shadow);
 }
 
 int undo_count(void) { return undo_n; }
@@ -118,7 +167,7 @@ void redo_do(void)
 Snap scenes[SCENES];
 int scene_cur = -1;        /* the scene last recalled or saved */
 int scene_pending = -1;    /* a scene waiting for its bar line */
-SceneSettings scn = {2, 0, 1};
+SceneSettings scn = {2, 0, 1, 0, 1, 1};
 SeqStep seq[SEQ_STEPS];
 int seq_on, seq_idx = -1;  /* the sequence playing, and the step it's on */
 static double seq_next_at; /* the 16th the next step begins */
@@ -230,10 +279,62 @@ void seq_stop(void)
     toast("sequence stopped (the sound stays as it is)");
 }
 
-/* once a frame: a pending scene arriving, and the sequence's next step sent a beat before its bar line, so the synth
+/* ------------------------------------------------------------------ the scene morph
+ * Between two scenes (the SCENES page's MORPH row): at 0 the sound is the first, at 1 the second, and in between
+ * each setting is on its way from one to the other (a rate or a size in even steps of its curve, a count rounded); a
+ * choice, the octave and each voice's station change over at the half-way point (the station as a hop, in time by
+ * Station Hop). A MIDI CC plays it (the mod wheel, CC 1, by default), the Brick Pro's right stick across nudges it on
+ * the SCENES page, and so do X / B on its row. It is played, not stored: its first move after anything else is one
+ * undo step (the sound before it), its moves after that none; settings.cfg keeps whatever it last made. A CC that a
+ * setting has learned stays the setting's. */
+float morph_amt;
+static int morph_moved; /* played since it was last applied (it does nothing until it's moved) */
+
+int morph_ready(void)
+{
+    int a = scn.morph_from, b = scn.morph_to;
+    return a >= 0 && a < SCENES && b >= 0 && b < SCENES && a != b && scenes[a].used && scenes[b].used;
+}
+
+void morph_set(float a)
+{
+    morph_amt = a < 0 ? 0 : a > 1 ? 1 : a;
+    morph_moved = 1;
+}
+
+static void morph_apply(void)
+{
+    if (!morph_moved) return;
+    morph_moved = 0;
+    if (!morph_ready()) return;
+    if (open_id != OPEN_MORPH) undo_push("the morph"); /* the sound before the morph took over can come back */
+    float t = morph_amt;
+    int near = t < 0.5f ? 0 : 1;
+    const Snap *a = &scenes[scn.morph_from], *b = &scenes[scn.morph_to], *n = near ? b : a;
+    for (int i = 0; i < P_COUNT; i++) {
+        if (!snap_keeps(i)) continue;
+        float x = a->p[i], y = b->p[i], v;
+        const ParamInfo *pi = &param_info[i];
+        if (x == y) v = x;
+        else if (pi->choices) v = n->p[i];
+        else {
+            v = param_lerp(i, x, y, t);
+            if (pi->step >= 1.0f && !pi->log) v = roundf(v);
+        }
+        if (v != synth_get_param(syn, i)) synth_set_param(syn, i, v);
+    }
+    snap_stations(n, 0); /* the stations of the scene it's nearer, as hops */
+    snap_pitch(n);
+    undo_sync(); /* played on, not a step of each move */
+    open_id = OPEN_MORPH;
+    ui.dirty_settings = 1;
+}
+
+/* once a frame: the morph, a pending scene arriving, and the sequence's next step sent a beat before its bar line, so the synth
  * begins it on the line itself */
 void scenes_update(void)
 {
+    morph_apply();
     double pos = synth_position(syn);
     static double last_pos;
     int back = pos < last_pos - 0.5; /* the clock started again from the downbeat (or Wi-Fi sync moved it back) */
@@ -286,6 +387,7 @@ void scenes_save(void)
     if (!f) { toast("could not save scenes.txt"); return; }
     fprintf(f, "# RadioScan's scenes and sequence (the SCENES page)\n");
     fprintf(f, "change=%d\nglide=%d\nloop=%d\n", scn.change, scn.glide, scn.loop);
+    fprintf(f, "morph=%d,%d\nmorph_cc=%d\n", scn.morph_from + 1, scn.morph_to + 1, scn.morph_cc);
     for (int i = 0; i < SEQ_STEPS; i++)
         if (seq[i].scene >= 0) fprintf(f, "step=%d,%d,%d\n", i + 1, seq[i].scene + 1, seq_bar_choices[seq[i].bars]);
     for (int k = 0; k < SCENES; k++) {
@@ -329,6 +431,14 @@ void scenes_load(const char *dir)
             if (!strcmp(l, "change")) scn.change = atoi(v);
             else if (!strcmp(l, "glide")) scn.glide = atoi(v);
             else if (!strcmp(l, "loop")) scn.loop = atoi(v) != 0;
+            else if (!strcmp(l, "morph")) {
+                int a, b;
+                if (sscanf(v, "%d,%d", &a, &b) == 2 && a >= 1 && a <= SCENES && b >= 1 && b <= SCENES)
+                    scn.morph_from = a - 1, scn.morph_to = b - 1;
+            } else if (!strcmp(l, "morph_cc")) {
+                int c = atoi(v);
+                scn.morph_cc = c >= 0 && c <= 127 ? c : -1;
+            }
             else if (!strcmp(l, "step")) {
                 int i, sc, bars;
                 if (sscanf(v, "%d,%d,%d", &i, &sc, &bars) == 3 && i >= 1 && i <= SEQ_STEPS && sc >= 1 && sc <= SCENES) {

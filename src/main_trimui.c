@@ -656,6 +656,11 @@ int main(int argc, char **argv)
         if (!strcmp(shot_view, "edit")) ui.tab = shot_tab;
         if (!strcmp(shot_view, "radio")) ui.tab = TAB_RADIO;
         if (!strcmp(shot_view, "radiokind")) ui.tab = TAB_RADIO, ui.radio_view = RV_KIND, ui.radio_sel = 20, ui.radio_scroll = 0;
+        if (!strcmp(shot_view, "radiodead")) { /* BY KIND, two stations found dead, at the end of the list */
+            ui.tab = TAB_RADIO, ui.radio_view = RV_KIND, ui.radio_scroll = 0;
+            stations.items[1].dead = stations.items[5].dead = 1;
+            ui.radio_sel = stations.count > 5 ? 5 : 0;
+        }
         if (!strcmp(shot_view, "radiofmt")) ui.tab = TAB_RADIO, ui.radio_view = RV_FORMAT, ui.radio_sel = stations.count > 40 ? 40 : 0, ui.radio_scroll = 0;
         if (!strcmp(shot_view, "rhythm")) ui.tab = TAB_RHYTHM;
         if (!strcmp(shot_view, "rhythmx")) { ui.tab = TAB_RHYTHM; ui.sel[TAB_RHYTHM] = 99; }
@@ -688,11 +693,25 @@ int main(int argc, char **argv)
             seq_on = 1, seq_idx = 1;
             if (!strcmp(shot_view, "scenesq")) for (int k = 0; k < 6; k++) scenes_button(B_DOWN);
         }
+        if (!strcmp(shot_view, "scenesmorph")) { /* SCENES, on the morph from scene 1 to scene 3, a third of the way */
+            ui.tab = TAB_SCENES;
+            for (int k = 0; k < 3; k++) {
+                synth_set_param(syn, P_A_MODE, (float)k), synth_set_param(syn, P_B_MODE, (float)(3 - k));
+                scene_save(k);
+            }
+            scn.morph_from = 0, scn.morph_to = 2;
+            morph_set(0.33f);
+            scenes_button(B_UP), scenes_button(B_RIGHT), scenes_button(B_RIGHT);
+        }
         if (!strcmp(shot_view, "popup")) { ui.screen = SCR_PLAY; ui.cell = SEQ_A; play_popup_toggle(); }
         if (!strcmp(shot_view, "popupx")) { ui.screen = SCR_PLAY; ui.cell = SEQ_X; play_popup_toggle(); }
         if (!strcmp(shot_view, "stage")) { ui.screen = SCR_PLAY; ui.stage = 1; }
         if (!strcmp(shot_view, "popupstage")) { ui.screen = SCR_PLAY; ui.stage = 2; play_popup_toggle(); }
         if (!strcmp(shot_view, "help")) { ui.screen = SCR_PLAY; help_open(); }
+        if (!strcmp(shot_view, "audiorows")) { ui.tab = TAB_AUDIO; ui.sel[TAB_AUDIO] = AR_REC_BACK; }
+        if (!strcmp(shot_view, "helpedit")) { ui.tab = TAB_VOICES; ui.sel[TAB_VOICES] = 4; help_open(); }
+        if (!strcmp(shot_view, "helpaudio")) { ui.tab = TAB_AUDIO; ui.sel[TAB_AUDIO] = AR_CHECK; help_open(); }
+        if (!strcmp(shot_view, "helpradio")) { ui.tab = TAB_RADIO; ui.radio_sel = 3; help_open(); }
         if (!strcmp(shot_view, "quit")) { ui.screen = SCR_PLAY; quit_ask(); }
         if (!strcmp(shot_view, "frozen")) { ui.screen = SCR_PLAY; synth_set_param(syn, P_B_FREEZE, 1); }
         if (!strcmp(shot_view, "kb")) open_keyboard(KB_ADD_URL, "http://ice1.somafm.com/");

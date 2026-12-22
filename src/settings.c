@@ -39,7 +39,9 @@ void write_settings(int background)
         int idx = (int)synth_get_param(syn, P_A_STATION + o * OSC_STRIDE);
         if (idx >= 0 && idx < stations.count) n += snprintf(save_buf + n, cap - n, "%c_url=%s\n", 'a' + o, stations.items[idx].url);
     }
-    if (n < cap) n += snprintf(save_buf + n, cap - n, "octave=%d\nrec_stems=%d\nrec_station=%d\n", ui.octave, rec_stems, rec_station);
+    if (n < cap) n += snprintf(save_buf + n, cap - n, "octave=%d\nrec_stems=%d\nrec_station=%d\nrec_back=%d\nlost_hop=%d\n", ui.octave, rec_stems, rec_station, rec_back, ui.lost_hop);
+    for (int k = recent_count() - 1; k >= 0 && n < cap; k--) /* oldest first, so loading pushes them back in order */
+        n += snprintf(save_buf + n, cap - n, "recent=%s\n", recent_url(k));
     if (n < cap) n += snprintf(save_buf + n, cap - n, "raw=%d\nraw_xf=%g\nraw_fade=%d\n", raw_on, raw_xf, ui.raw_fade);
     if (n < cap) n += snprintf(save_buf + n, cap - n, "in_gain=%d\nin_mode=%d\nin_hum=%d\nin_lowcut=%d\nin_gate=%d\nlive_stations=%d\n",
                                in_set.gain_db, in_set.mode, in_set.hum, in_set.lowcut, in_set.gate, live_stations);
@@ -58,6 +60,7 @@ void write_settings(int background)
 
 void save_settings(void) /* now, on this thread (on quit): after any save still writing */
 {
+    stations_flush(0);
     while (save_busy) SDL_Delay(5);
     write_settings(0);
 }
@@ -82,6 +85,9 @@ int load_settings(void)
         if (!strcmp(line_, "octave")) { ui.octave = atoi(v); continue; }
         if (!strcmp(line_, "rec_stems")) { rec_stems = atoi(v) != 0; continue; }
         if (!strcmp(line_, "rec_station")) { rec_station = atoi(v) != 0; continue; }
+        if (!strcmp(line_, "rec_back")) { int k = atoi(v); rec_back = k < 0 ? 0 : k >= REC_BACKS ? REC_BACKS - 1 : k; continue; }
+        if (!strcmp(line_, "lost_hop")) { ui.lost_hop = atoi(v) != 0; continue; }
+        if (!strcmp(line_, "recent")) { recent_push(v); continue; }
         if (!strcmp(line_, "raw")) { raw_on = atoi(v) != 0; continue; }
         if (!strcmp(line_, "raw_xf")) { float x = (float)atof(v); raw_xf = x < 0 ? 0 : x > 1 ? 1 : x; continue; }
         if (!strcmp(line_, "raw_fade")) { ui.raw_fade = atoi(v); continue; }
@@ -136,21 +142,58 @@ void save_stations(void)
     if (stations_save(&stations, stations_path)) toast("Could not save stations.txt");
 }
 
+/* stations.txt saved once the changes stop (a held L2 + down moves a station many places), or on the way out */
+static Uint32 stations_due;
+void save_stations_soon(void) { stations_due = (SDL_GetTicks() + 1500) | 1; }
+void stations_flush(Uint32 now)
+{
+    if (stations_due && (!now || (int)(now - stations_due) >= 0)) stations_due = 0, save_stations();
+}
+
 int station_param(int o) { return (int)synth_get_param(syn, P_A_STATION + o * OSC_STRIDE); }
 
 /* once a frame: a station heard playing keeps what it turned out to be (an AAC station behind an .mp3-looking URL,
  * a URL that says nothing), for the RADIO page's FORMAT groups and stations.txt */
 void learn_formats(void)
 {
+    static int heard[2] = {-1, -1}; /* the station each voice was last heard playing */
     for (int o = 0; o < 2; o++) {
         int idx = ui.tuned[o];
-        if (idx < 0 || idx >= stations.count) continue;
-        int f = sfmt_from_codec(stream_codec(st[o]));
+        if (idx < 0 || idx >= stations.count) { heard[o] = -1; continue; }
         Station *s = &stations.items[idx];
+        if (stream_state(st[o]) != ST_PLAYING) continue;
+        if (heard[o] != idx) { /* a station heard: the RECENT list, and alive after all */
+            heard[o] = idx;
+            recent_push(s->url);
+            if (s->dead) s->dead = 0, save_stations();
+        }
+        int f = sfmt_from_codec(stream_codec(st[o]));
         if (!f || station_format(s) == f) continue;
         s->fmt = f;
         save_stations();
     }
+}
+
+/* the stations' order: idx moved one place up (d -1) or down (+1), everything that points at a station kept on it */
+int move_station(int idx, int d)
+{
+    int j = idx + d;
+    if (idx < 0 || idx >= stations.count || j < 0 || j >= stations.count) return idx;
+    scan_cancel(0);
+    scan_cancel(1);
+    stations_swap(&stations, idx, j);
+#define MAP(x) ((x) == idx ? j : (x) == j ? idx : (x))
+    for (int o = 0; o < 2; o++) {
+        int cur = station_param(o);
+        synth_set_param(syn, P_A_STATION + o * OSC_STRIDE, (float)MAP(cur));
+        ui.tuned[o] = MAP(ui.tuned[o]);
+        hop_to[o] = MAP(hop_to[o]);
+        ui.pending_station[o] = MAP(ui.pending_station[o]);
+    }
+#undef MAP
+    save_stations_soon();
+    ui.dirty_settings = 1;
+    return j;
 }
 
 /* stop a radio-scan switch in progress (a station chosen by hand wins) */

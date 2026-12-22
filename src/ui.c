@@ -59,6 +59,14 @@ static void kb_append(const char *s)
 {
     size_t n = strlen(ui.kb_text);
     snprintf(ui.kb_text + n, sizeof ui.kb_text - n, "%s", s);
+    if (ui.kb_purpose == KB_FIND) radio_find_key();
+}
+
+static void kb_backspace(void)
+{
+    size_t n = strlen(ui.kb_text);
+    if (n) ui.kb_text[n - 1] = 0;
+    if (ui.kb_purpose == KB_FIND) radio_find_key();
 }
 
 static void kb_done(void)
@@ -90,6 +98,13 @@ static void kb_done(void)
         scene_rename(ui.kb_text);
         return;
     }
+    if (ui.kb_purpose == KB_FIND) {
+        ui.overlay = OV_NONE;
+        radio_find_key();
+        if (ui.kb_text[0] && stations.count && !strcasestr(stations.items[ui.radio_sel].name, ui.kb_text))
+            toast("no station has \"%s\" in its name", ui.kb_text);
+        return;
+    }
     ui.overlay = OV_SCANRESULTS;
     start_scan(1, ui.kb_text, CAT_ANY);
 }
@@ -104,7 +119,7 @@ static void kb_press(void)
     switch (ui.kb_col) {
     case 0: ui.kb_shift = !ui.kb_shift; break;
     case 1: kb_append(" "); break;
-    case 2: { size_t n = strlen(ui.kb_text); if (n) ui.kb_text[n - 1] = 0; break; }
+    case 2: kb_backspace(); break;
     case 3: kb_append("http://"); break;
     case 4: kb_append("https://"); break;
     case 5: kb_append(".com"); break;
@@ -121,7 +136,7 @@ static void kb_input(int b)
     case B_LEFT: ui.kb_col = (ui.kb_col + cols - 1) % cols; break;
     case B_RIGHT: ui.kb_col = (ui.kb_col + 1) % cols; break;
     case B_A: kb_press(); break;
-    case B_B: { size_t n = strlen(ui.kb_text); if (n) ui.kb_text[n - 1] = 0; break; }
+    case B_B: kb_backspace(); break;
     case B_Y: kb_append(" "); break;
     case B_X: ui.kb_shift = !ui.kb_shift; break;
     case B_START: kb_done(); break;
@@ -135,7 +150,9 @@ void draw_keyboard(void)
 {
     fill(20, 56, 600, 384, C_PANEL);
     const char *title = ui.kb_purpose == KB_ADD_URL ? "add station - stream URL" :
-                        ui.kb_purpose == KB_ADD_NAME ? "add station - name" : "search the directory by name";
+                        ui.kb_purpose == KB_ADD_NAME ? "add station - name" :
+                        ui.kb_purpose == KB_FIND ? "find a station: the list follows as you type" :
+                        ui.kb_purpose == KB_SCENE_NAME ? "the scene's name" : "search the directory by name";
     text(36, 66, title, C_LEAF, 0);
     fill(36, 94, 568, 30, C_BG);
     int len = (int)strlen(ui.kb_text);
@@ -235,6 +252,7 @@ static void scan_results_input(int b)
         if (s) {
             int cat = ui.scan_cat != CAT_ANY ? ui.scan_cat : s->cat;
             int idx = stations_add(&stations, s->name, s->url, cat);
+            if (idx >= 0 && !stations.items[idx].fmt) stations.items[idx].fmt = s->fmt; /* the directory's codec */
             if (idx >= 0) { save_stations(); toast("saved %s", s->name); }
             else toast("station list is full");
         }
@@ -903,6 +921,12 @@ void on_press(int b)
     if (ui.tab == TAB_RADIO) {
         int n = stations.count;
         Station *s = n ? &stations.items[ui.radio_sel] : NULL;
+        if (ui.held[B_L2] && (b == B_Y || b == B_X)) { /* L2 + Y: find a station; L2 + X: check them all (again: stop) */
+            pn_use(&ui.nav, PN_L2);
+            if (b == B_Y) radio_find_open();
+            else check_toggle();
+            return;
+        }
         if ((b == B_A || b == B_B) && s) {
             int o = b == B_B, later = hop_steps() && synth_running(syn) && station_param(o) >= 0;
             hop_request(o, ui.radio_sel);

@@ -125,6 +125,8 @@ const float *synth_params(const Synth *s);
 void synth_schedule(Synth *s, double at, const float *to, const unsigned char *mask, double glide);
 void synth_schedule_cancel(Synth *s);
 int synth_scheduled(const Synth *s);
+/* a setting t of the way from a to b (0..1): in even steps of its curve (a rate or a size), else straight */
+float param_lerp(int id, float a, float b, float t);
 
 /* pitch for LOOP / WAVE / GRAIN voices (LIVE plays the radio as is); note 60 plays slices at their own speed */
 void synth_note_on(Synth *s, int midi_note);

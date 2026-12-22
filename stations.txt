@@ -1,0 +1,12 @@
+# RadioScan stations: one per line as  Name|URL|category  (then |fav for a favourite, |mp3 |aac |ogg |hls: its format, |dead: silent at the last check)
+# category is voice (talk, news, spoken word), music, or sound (nature, drones, scanners).
+# MP3, AAC and Ogg (Vorbis or Opus) streams over http:// or https://, and HLS (.m3u8); .pls and .m3u playlist links also work.
+# A .wav file plays (looped) like a station: file://wav/name.wav is in the app folder, file:///path is absolute.
+# .wav files put in the app's wav folder are added here by themselves.
+# Edit this file on the SD card, or add stations in the app (RADIO page: Y = type URL, R2 = scan).
+
+SomaFM Drone Zone|http://ice1.somafm.com/dronezone-128-mp3|sound
+SomaFM Mission Control|http://ice1.somafm.com/missioncontrol-128-mp3|voice
+SomaFM Groove Salad|http://ice1.somafm.com/groovesalad-128-mp3|music
+INPUT (USB audio in)|input://
+BRICK LINK (a leading Brick)|link://

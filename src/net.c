@@ -366,9 +366,19 @@ long http_fetch(const char *url, char **out, long max_bytes, char *err, size_t e
     memset(&c, 0, sizeof c);
     *out = NULL;
     if (http_open(&c, url, 0, err, errlen)) return -1;
+    int broken;
+    long len = http_read_all(&c, out, max_bytes, &broken);
+    http_close(&c);
+    if (len < 0) snprintf(err, errlen, "Read failed");
+    return len;
+}
+
+long http_read_all(HttpConn *c, char **out, long max_bytes, int *broken)
+{
     long cap = 65536, len = 0;
     char *b = malloc(cap + 1);
-    if (!b) { http_close(&c); return -1; }
+    *out = NULL, *broken = 0;
+    if (!b) return -1;
     for (;;) {
         if (len == cap) {
             if (cap >= max_bytes) break;
@@ -377,12 +387,15 @@ long http_fetch(const char *url, char **out, long max_bytes, char *err, size_t e
             if (!nb) break;
             b = nb;
         }
-        int r = http_read(&c, b + len, (int)(cap - len));
-        if (r < 0) { if (len == 0) { snprintf(err, errlen, "Read failed"); free(b); http_close(&c); return -1; } break; }
+        int r = http_read(c, b + len, (int)(cap - len));
+        if (r < 0) {
+            *broken = 1;
+            if (len == 0) { free(b); return -1; }
+            break;
+        }
         if (r == 0) break;
         len += r;
     }
-    http_close(&c);
     b[len] = 0;
     *out = b;
     return len;

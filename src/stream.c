@@ -5,6 +5,8 @@
 #include "interp.h"
 #include "net.h"
 #include "decode.h"
+#include "hls.h"
+#include "mbedtls/aes.h"
 
 #include <pthread.h>
 #include <stdarg.h>
@@ -51,6 +53,13 @@ struct Stream {
     float gain, last[2];
     float hist[2];                    /* the frame just before ring_r, for the cubic resampler */
     volatile int live;                /* STREAM_LIVE_*: a live feed instead of the ring (see stream.h) */
+    /* reconnecting: a station that played and then dropped is tried again, 1, 2, 4, 8 then every 15 s */
+    volatile int played;              /* this request has played (since stream_play) */
+    volatile int work_gen;            /* the request the worker is on: an older one's statuses are dropped */
+    volatile int permanent;           /* its error won't go away by trying again (a format, a file, a recording's end) */
+    volatile int drops;               /* tries since it last played for 20 s */
+    volatile unsigned playing_since;  /* ms (now_ms) it last began playing */
+    char lost_why[96];
 };
 
 static void (*live_read)(int kind, float *out, int frames);
@@ -82,19 +91,41 @@ static void declick(Stream *s, float *out, int valid, int frames)
     }
 }
 
+static unsigned now_ms(void)
+{
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (unsigned)(ts.tv_sec * 1000 + ts.tv_nsec / 1000000);
+}
+
+/* the worker's news (worker thread only): dropped once another request (or a live feed) has taken over */
+static void vset_status(Stream *s, StreamState st, const char *fmt, va_list ap)
+{
+    pthread_mutex_lock(&s->mtx);
+    if (!s->live && s->work_gen == s->generation) {
+        if (st == ST_PLAYING && s->state != ST_PLAYING) s->played = 1, s->playing_since = now_ms();
+        s->state = st;
+        vsnprintf(s->status_msg, sizeof s->status_msg, fmt, ap);
+    }
+    pthread_mutex_unlock(&s->mtx);
+}
+
 static void set_status(Stream *s, StreamState st, const char *fmt, ...)
 {
     va_list ap;
-    pthread_mutex_lock(&s->mtx);
-    if (s->live) { /* a station still winding down after a live feed took over: its news is old */
-        pthread_mutex_unlock(&s->mtx);
-        return;
-    }
-    s->state = st;
     va_start(ap, fmt);
-    vsnprintf(s->status_msg, sizeof s->status_msg, fmt, ap);
+    vset_status(s, st, fmt, ap);
     va_end(ap);
-    pthread_mutex_unlock(&s->mtx);
+}
+
+/* the request failed; permanent: trying again won't help, so it isn't retried */
+static void fail(Stream *s, int permanent, const char *fmt, ...)
+{
+    va_list ap;
+    s->permanent = permanent;
+    va_start(ap, fmt);
+    vset_status(s, ST_ERROR, fmt, ap);
+    va_end(ap);
 }
 
 static unsigned ring_avail(Stream *s)
@@ -192,6 +223,191 @@ static int push_pcm(void *ctx, const int16_t *pcm, int frames, int channels, int
     return ring_push(s, pcm, frames, channels, s->push_gen);
 }
 
+/* ---------------------------------------------------------------- HLS */
+
+/* a whole (small) body, abortable by a new station: its length (*out malloc'd, NUL after), or -1 */
+static long fetch_all(Stream *s, const char *url, int gen, unsigned char **out, long max, char *err, int errlen)
+{
+    HttpConn c;
+    memset(&c, 0, sizeof c);
+    c.abort_flag = &s->generation;
+    c.abort_value = gen;
+    if (http_open(&c, url, 0, err, errlen)) return -1;
+    int broken;
+    long len = http_read_all(&c, (char **)out, max, &broken);
+    http_close(&c);
+    if (len < 0 || broken || gen != s->generation) {
+        if (len >= 0) free(*out), *out = NULL;
+        snprintf(err, errlen, "Connection lost");
+        return -1;
+    }
+    return len;
+}
+
+typedef struct { Stream *s; Decoder *dec; } HlsFeed;
+
+static int hls_out(void *ctx, const uint8_t *p, int n)
+{
+    HlsFeed *f = ctx;
+    return decoder_feed(f->dec, p, n, push_pcm, f->s);
+}
+
+/* the audio about to come: the previous station's dropped (a reconnect keeps what it had, to play on into) */
+static void start_buffering(Stream *s)
+{
+    if (!s->played) {
+        s->flush_req = 1;
+        for (int i = 0; i < 50 && s->flush_req; i++) msleep(5);
+    }
+    set_status(s, ST_BUFFERING, "Buffering...");
+}
+
+/* after each lot of audio: buffering when the ring ran dry, playing once it holds the prebuffer */
+static void track_buffer(Stream *s, const char *what)
+{
+    if (s->underrun) {
+        s->underrun = 0;
+        if (s->state == ST_PLAYING) set_status(s, ST_BUFFERING, "Buffering...");
+    }
+    if (s->state == ST_BUFFERING && ring_avail(s) > (unsigned)(s->src_rate * PREBUFFER_SEC))
+        set_status(s, ST_PLAYING, "Playing %s", what);
+}
+
+/* after each lot of bytes fed: the codec (after `pre`, "HLS "), the bitrate, buffering and playing. -1: nothing in it
+ * decodes */
+static int track_decoder(Stream *s, Decoder *dec, const char *pre)
+{
+    if (!s->codec[0] && decoder_frames_ok(dec)) snprintf(s->codec, sizeof s->codec, "%s%s", pre, decoder_name(dec));
+    if (!s->bitrate) s->bitrate = decoder_bitrate(dec);
+    if (decoder_frames_ok(dec) == 0 && decoder_bad_bytes(dec) > 200000) {
+        fail(s, 1, "No MP3, AAC or Ogg audio found in stream");
+        return -1;
+    }
+    track_buffer(s, s->codec);
+    return 0;
+}
+
+/* an HLS station: the playlist's segments one after another (TS or packed audio, AES-128 or not), the playlist
+ * read again as a live one grows, starting three segments from its live end */
+static void play_hls(Stream *s, const char *url, const char *first_body, int gen)
+{
+    char err[160], list_url[1024];
+    snprintf(list_url, sizeof list_url, "%s", url);
+    HlsList *l = malloc(sizeof *l);
+    char *body = strdup(first_body);
+    if (!l || !body) {
+        free(l), free(body);
+        fail(s, 0, "Out of memory");
+        return;
+    }
+    for (int depth = 0;; depth++) {
+        if (hls_parse(body, list_url, l) || (l->master && (!l->variant[0] || depth >= 3))) {
+            fail(s, 0, "HLS playlist has no stream in it");
+            goto out;
+        }
+        if (!l->master) break;
+        snprintf(list_url, sizeof list_url, "%s", l->variant);
+        free(body), body = NULL;
+        if (fetch_all(s, list_url, gen, (unsigned char **)&body, 1 << 20, err, sizeof err) < 0) {
+            fail(s, 0, "%s", err);
+            goto out;
+        }
+    }
+    if (l->fmp4) { fail(s, 1, "HLS in fMP4 segments not supported"); goto out; }
+    if (l->bad_key) { fail(s, 1, "HLS with DRM not supported"); goto out; }
+
+    pthread_mutex_lock(&s->mtx);
+    s->title[0] = 0;
+    pthread_mutex_unlock(&s->mtx);
+    s->bitrate = 0;
+    s->codec[0] = 0;
+    start_buffering(s);
+    Decoder *dec = decoder_create("");
+    if (!dec) { fail(s, 0, "Out of memory"); goto out; }
+    s->push_gen = gen;
+    HlsFeed feed = {s, dec};
+    TsDemux ts;
+    ts_init(&ts);
+    char key_url[1024] = "";
+    mbedtls_aes_context aes;
+    mbedtls_aes_init(&aes);
+    long next = l->nseg ? l->seg[l->endlist ? 0 : (l->nseg > 3 ? l->nseg - 3 : 0)].seq : l->media_seq;
+    int fails = 0;
+    while (gen == s->generation && !s->quit) {
+        int got = 0;
+        for (int i = 0; i < l->nseg && gen == s->generation; i++) {
+            HlsSeg *g = &l->seg[i];
+            if (g->seq < next) continue;
+            unsigned char *seg = NULL;
+            long n = fetch_all(s, g->url, gen, &seg, 16 << 20, err, sizeof err);
+            if (n < 0) { fails++; break; }
+            if (g->key) {
+                if (strcmp(key_url, g->key_url)) { /* a new key */
+                    unsigned char *k = NULL;
+                    long kn = fetch_all(s, g->key_url, gen, &k, 64, err, sizeof err);
+                    if (kn != 16) {
+                        free(k), free(seg);
+                        snprintf(err, sizeof err, "HLS key not readable");
+                        fails = 99;
+                        break;
+                    }
+                    mbedtls_aes_setkey_dec(&aes, k, 128);
+                    free(k);
+                    snprintf(key_url, sizeof key_url, "%s", g->key_url);
+                }
+                uint8_t iv[16];
+                memcpy(iv, g->iv, 16);
+                n &= ~15L;
+                if (n) mbedtls_aes_crypt_cbc(&aes, MBEDTLS_AES_DECRYPT, (size_t)n, iv, seg, seg);
+                if (n && seg[n - 1] >= 1 && seg[n - 1] <= 16) n -= seg[n - 1]; /* PKCS#7 padding */
+            }
+            if (!s->bitrate && g->dur > 0.5f) s->bitrate = (int)(n * 8 / (g->dur * 1000)); /* near enough, TS and all */
+            int stop;
+            if (hls_is_ts(seg, (int)n)) {
+                ts.ncarry = 0, ts.in_pes = 0, ts.skip = 0;
+                stop = ts_feed(&ts, seg, (int)n, hls_out, &feed);
+            } else {
+                int skip = hls_id3_len(seg, (int)n);
+                stop = decoder_feed(dec, seg + skip, (int)(n - skip), push_pcm, s);
+            }
+            free(seg);
+            if (stop) goto done; /* another station, or quitting */
+            if (track_decoder(s, dec, "HLS ")) goto done;
+            next = g->seq + 1, got = 1, fails = 0;
+        }
+        if (fails >= 3) {
+            fail(s, 0, "%s", err);
+            break;
+        }
+        if (l->endlist && (!l->nseg || next > l->seg[l->nseg - 1].seq)) {
+            fail(s, 1, "Stream ended (not live)"); /* a recording's list: played to its end, once */
+            break;
+        }
+        /* a live list: look again in half a segment (sooner after nothing new or a failure) */
+        int wait_ms = got ? l->target * 500 : 1000;
+        for (int t = 0; t < wait_ms && gen == s->generation && !s->quit; t += 100) {
+            msleep(100);
+            track_decoder(s, dec, "HLS ");
+        }
+        if (gen != s->generation) break;
+        free(body), body = NULL;
+        if (fetch_all(s, list_url, gen, (unsigned char **)&body, 1 << 20, err, sizeof err) < 0 || hls_parse(body, list_url, l)) {
+            if (++fails >= 3) {
+                fail(s, 0, "%s", err[0] ? err : "HLS playlist unreadable");
+                break;
+            }
+            continue;
+        }
+        if (next < l->media_seq) next = l->media_seq; /* fell behind the live window */
+    }
+done:
+    mbedtls_aes_free(&aes);
+    decoder_destroy(dec);
+out:
+    free(body);
+    free(l);
+}
+
 static void play_url(Stream *s, const char *start_url, int gen)
 {
     char url[1024], err[160];
@@ -204,24 +420,30 @@ static void play_url(Stream *s, const char *start_url, int gen)
         c.abort_flag = &s->generation;
         c.abort_value = gen;
         if (http_open(&c, url, 1, err, sizeof err)) {
-            if (gen == s->generation) set_status(s, ST_ERROR, "%s", err);
+            fail(s, 0, "%s", err);
             return;
         }
         int pl = is_playlist(url, c.content_type);
         if (!pl) break;
-        if (pl == 2) {
-            http_close(&c);
-            set_status(s, ST_ERROR, "HLS (.m3u8) streams not supported");
+        char *body;
+        int broken;
+        long len = http_read_all(&c, &body, 1 << 20, &broken);
+        http_close(&c);
+        if (len < 0) {
+            fail(s, 0, "Playlist unreadable");
             return;
         }
-        char body[16384];
-        int len = 0, r;
-        while (len < (int)sizeof body - 1 && (r = http_read(&c, body + len, sizeof body - 1 - len)) > 0) len += r;
-        body[len] = 0;
-        http_close(&c);
+        if (pl == 2 || !strncmp(body, "#EXTM3U\n#EXT-X-", 15) || strstr(body, "#EXT-X-TARGETDURATION") ||
+            strstr(body, "#EXT-X-STREAM-INF")) {
+            play_hls(s, url, body, gen);
+            free(body);
+            return;
+        }
         char next[1024];
-        if (depth >= 3 || playlist_first_url(body, next, sizeof next)) {
-            set_status(s, ST_ERROR, "Playlist has no stream URL");
+        int none = depth >= 3 || playlist_first_url(body, next, sizeof next);
+        free(body);
+        if (none) {
+            fail(s, 0, "Playlist has no stream URL");
             return;
         }
         snprintf(url, sizeof url, "%s", next);
@@ -229,7 +451,7 @@ static void play_url(Stream *s, const char *start_url, int gen)
 
     const char *bad = decoder_unsupported(c.content_type);
     if (bad) {
-        set_status(s, ST_ERROR, "Unsupported format %s (MP3, AAC, Ogg Vorbis or Opus)", bad);
+        fail(s, 1, "Unsupported format %s (MP3, AAC, Ogg Vorbis or Opus)", bad);
         http_close(&c);
         return;
     }
@@ -239,14 +461,11 @@ static void play_url(Stream *s, const char *start_url, int gen)
     s->bitrate = c.icy_br;
     s->codec[0] = 0;
 
-    /* drop audio from the previous station */
-    s->flush_req = 1;
-    for (int i = 0; i < 50 && s->flush_req; i++) msleep(5);
-    set_status(s, ST_BUFFERING, "Buffering...");
+    start_buffering(s);
 
     Decoder *dec = decoder_create(c.content_type);
     if (!dec) {
-        set_status(s, ST_ERROR, "Out of memory");
+        fail(s, 0, "Out of memory");
         http_close(&c);
         return;
     }
@@ -259,7 +478,7 @@ static void play_url(Stream *s, const char *start_url, int gen)
         if (metaint && want > until_meta) want = until_meta;
         int r = http_read(&c, tmp, want);
         if (r <= 0) {
-            if (gen == s->generation) set_status(s, ST_ERROR, r == 0 ? "Stream ended" : "Connection lost");
+            fail(s, 0, r == 0 ? "Stream ended" : "Connection lost");
             break;
         }
         if (metaint) {
@@ -280,20 +499,9 @@ static void play_url(Stream *s, const char *start_url, int gen)
             }
         }
         if (decoder_feed(dec, tmp, r, push_pcm, s)) break; /* aborted: another station, or quitting */
-        if (!s->codec[0] && decoder_frames_ok(dec)) snprintf(s->codec, sizeof s->codec, "%s", decoder_name(dec));
-        if (!s->bitrate) s->bitrate = decoder_bitrate(dec);
         char t[256];
         if (decoder_title(dec, t, sizeof t)) set_title(s, t, (int)strlen(t)); /* an Ogg song's, from its comments */
-        if (decoder_frames_ok(dec) == 0 && decoder_bad_bytes(dec) > 200000) {
-            set_status(s, ST_ERROR, "No MP3, AAC or Ogg audio found in stream");
-            break;
-        }
-        if (s->underrun) {
-            s->underrun = 0;
-            if (s->state == ST_PLAYING) set_status(s, ST_BUFFERING, "Buffering...");
-        }
-        if (s->state == ST_BUFFERING && ring_avail(s) > (unsigned)(s->src_rate * PREBUFFER_SEC))
-            set_status(s, ST_PLAYING, "Playing %s", s->codec);
+        if (track_decoder(s, dec, "")) break;
     }
     decoder_destroy(dec);
     http_close(&c);
@@ -345,14 +553,14 @@ static void play_wav(Stream *s, const char *url, int gen)
     stream_file_path(url, path, sizeof path);
     set_status(s, ST_CONNECTING, "Opening file...");
     FILE *f = fopen(path, "rb");
-    if (!f) { set_status(s, ST_ERROR, "WAV file not found"); return; }
+    if (!f) { fail(s, 1, "WAV file not found"); return; }
 
     unsigned char h[40];
     int fmt = 0, ch = 0, bits = 0, rate = 0;
     long data_at = -1, data_len = 0;
     if (fread(h, 1, 12, f) != 12 || memcmp(h, "RIFF", 4) || memcmp(h + 8, "WAVE", 4)) {
         fclose(f);
-        set_status(s, ST_ERROR, "Not a WAV file");
+        fail(s, 1, "Not a WAV file");
         return;
     }
     while (fread(h, 1, 8, f) == 8) { /* walk the chunks for "fmt " and "data" */
@@ -375,8 +583,8 @@ static void play_wav(Stream *s, const char *url, int gen)
     int ok = (fmt == 1 && (bits == 8 || bits == 16 || bits == 24 || bits == 32)) || (fmt == 3 && (bits == 32 || bits == 64));
     if (data_at < 0 || !ok || ch < 1 || ch > 32 || rate < 1000 || rate > 384000) {
         fclose(f);
-        if (data_at < 0) set_status(s, ST_ERROR, "WAV error: no audio data");
-        else set_status(s, ST_ERROR, "Unsupported WAV format (%d-bit, type %d)", bits, fmt);
+        if (data_at < 0) fail(s, 1, "WAV error: no audio data");
+        else fail(s, 1, "Unsupported WAV format (%d-bit, type %d)", bits, fmt);
         return;
     }
     int frame_bytes = ch * bits / 8;
@@ -384,7 +592,7 @@ static void play_wav(Stream *s, const char *url, int gen)
     long avail = ftell(f) - data_at; /* a header may lie about the length (recorders that never closed the file) */
     if (data_len <= 0 || data_len > avail) data_len = avail;
     long frames = data_len / frame_bytes;
-    if (frames < 1) { fclose(f); set_status(s, ST_ERROR, "WAV error: no audio data"); return; }
+    if (frames < 1) { fclose(f); fail(s, 1, "WAV error: no audio data"); return; }
 
     const char *name = strrchr(path, '/');
     pthread_mutex_lock(&s->mtx);
@@ -393,14 +601,12 @@ static void play_wav(Stream *s, const char *url, int gen)
     s->bitrate = (int)((long long)rate * ch * bits / 1000);
     s->src_rate = rate;
 
-    s->flush_req = 1; /* drop audio from the previous station */
-    for (int i = 0; i < 50 && s->flush_req; i++) msleep(5);
-    set_status(s, ST_BUFFERING, "Buffering...");
+    start_buffering(s);
 
     enum { BLOCK = 1024 };
     unsigned char *raw = malloc((size_t)BLOCK * frame_bytes);
     int16_t pcm[BLOCK * 2];
-    if (!raw) { fclose(f); set_status(s, ST_ERROR, "Out of memory"); return; }
+    if (!raw) { fclose(f); fail(s, 0, "Out of memory"); return; }
     long pos = frames; /* seek on the first pass */
     while (gen == s->generation && !s->quit) {
         if (pos >= frames) { /* loop: back to the start of the audio */
@@ -409,7 +615,7 @@ static void play_wav(Stream *s, const char *url, int gen)
         }
         long want = frames - pos < BLOCK ? frames - pos : BLOCK;
         long got = (long)fread(raw, frame_bytes, want, f);
-        if (got <= 0) { set_status(s, ST_ERROR, "WAV error: read failed"); break; }
+        if (got <= 0) { fail(s, 1, "WAV error: read failed"); break; }
         pos += got;
         for (long i = 0; i < got; i++) {
             const unsigned char *fr = raw + i * frame_bytes;
@@ -417,12 +623,7 @@ static void play_wav(Stream *s, const char *url, int gen)
             pcm[i * 2 + 1] = ch > 1 ? wav_sample(fr + bits / 8, fmt, bits) : pcm[i * 2];
         }
         if (ring_push(s, pcm, (int)got, 2, gen)) break;
-        if (s->underrun) {
-            s->underrun = 0;
-            if (s->state == ST_PLAYING) set_status(s, ST_BUFFERING, "Buffering...");
-        }
-        if (s->state == ST_BUFFERING && ring_avail(s) > (unsigned)(s->src_rate * PREBUFFER_SEC))
-            set_status(s, ST_PLAYING, "Playing file");
+        track_buffer(s, "file");
     }
     free(raw);
     fclose(f);
@@ -439,19 +640,37 @@ static void *worker_main(void *arg)
         char url[1024];
         snprintf(url, sizeof url, "%s", s->req_url);
         int gen = s->generation;
+        s->work_gen = gen, s->permanent = 0;
         pthread_mutex_unlock(&s->mtx);
 
+        unsigned tried = now_ms();
         if (stream_is_file(url)) play_wav(s, url, gen);
         else play_url(s, url, gen);
 
-        /* retry after drop-outs while the same request is still wanted */
-        for (int i = 0; i < 30 && gen == s->generation && !s->quit; i++) msleep(100);
+        /* retry after drop-outs while the same request is still wanted: a station that played comes back sooner and
+         * says so; one that never played is tried every 3 s (and shows its error, so a scan skips it) */
+        int wait = 3000;
+        pthread_mutex_lock(&s->mtx);
+        if (s->permanent && gen == s->generation) {
+            s->want_play = 0; /* don't hammer the server (or re-read a bad file) */
+            continue;
+        }
+        pthread_mutex_unlock(&s->mtx);
+        if (s->played && gen == s->generation && !s->quit) {
+            unsigned since = s->playing_since, now = now_ms();
+            if ((int)(since - tried) >= 0 && now - since > 20000) s->drops = 0; /* it played a while this time */
+            int d = ++s->drops;
+            wait = d >= 5 ? 15000 : 1000 << (d - 1);
+            char why[160];
+            pthread_mutex_lock(&s->mtx);
+            snprintf(why, sizeof why, "%s", s->status_msg);
+            pthread_mutex_unlock(&s->mtx);
+            if (strncmp(why, "Reconnecting", 12)) snprintf(s->lost_why, sizeof s->lost_why, "%s", why);
+            set_status(s, ST_CONNECTING, "Reconnecting in %d s (%s)", wait / 1000, s->lost_why);
+        }
+        for (int i = 0; i < wait / 100 && gen == s->generation && !s->quit; i++) msleep(100);
         pthread_mutex_lock(&s->mtx);
         if (gen != s->generation) continue; /* a new request arrived meanwhile */
-        if (s->state == ST_ERROR && (strstr(s->status_msg, "not supported") || strstr(s->status_msg, "Unsupported") ||
-                                     strstr(s->status_msg, "No MP3") ||
-                                     strstr(s->status_msg, "WAV")))
-            s->want_play = 0; /* permanent failure: don't hammer the server (or re-read a bad file) */
     }
     pthread_mutex_unlock(&s->mtx);
     return NULL;
@@ -507,6 +726,7 @@ void stream_play(Stream *s, const char *url)
         return;
     }
     s->live = STREAM_LIVE_NONE;
+    s->played = 0, s->drops = 0;
     s->want_play = 1;
     s->state = ST_CONNECTING;
     snprintf(s->status_msg, sizeof s->status_msg, "Connecting...");
@@ -604,4 +824,6 @@ void stream_title(Stream *s, char *buf, int n)
 int stream_src_rate(Stream *s) { return s->src_rate; }
 int stream_bitrate(Stream *s) { return s->bitrate; }
 const char *stream_codec(Stream *s) { return s->state == ST_PLAYING && !s->live ? s->codec : ""; }
+int stream_drops(Stream *s) { return s->played && s->state != ST_PLAYING ? s->drops : 0; }
+
 float stream_buffer_seconds(Stream *s) { return s->live ? 10.0f : (float)ring_avail(s) / (float)s->src_rate; }

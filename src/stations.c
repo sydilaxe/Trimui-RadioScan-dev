@@ -63,6 +63,7 @@ int stations_load(StationList *l, const char *path)
             if (next) *next++ = 0;
             trim(w);
             if (!strcasecmp(w, "fav")) s->fav = 1;
+            else if (!strcasecmp(w, "dead")) s->dead = 1;
             else if (sfmt_from_codec(w)) s->fmt = sfmt_from_codec(w);
             w = next;
         }
@@ -77,30 +78,31 @@ int stations_save(const StationList *l, const char *path)
     snprintf(tmp, sizeof tmp, "%s.tmp", path);
     FILE *f = fopen(tmp, "w");
     if (!f) return -1;
-    fprintf(f, "# RadioScan stations: one per line as  Name|URL|category  (then |fav for a favourite, |mp3 |aac |ogg: its format)\n"
+    fprintf(f, "# RadioScan stations: one per line as  Name|URL|category  (then |fav for a favourite, |mp3 |aac |ogg |hls: its format, |dead: silent at the last check)\n"
                "# category is voice (talk, news, spoken word), music, or sound (nature, drones, scanners).\n"
-               "# MP3, AAC and Ogg (Vorbis or Opus) streams over http:// or https://; .pls and .m3u playlist links also work.\n"
+               "# MP3, AAC and Ogg (Vorbis or Opus) streams over http:// or https://, and HLS (.m3u8); .pls and .m3u playlist links also work.\n"
                "# A .wav file plays (looped) like a station: file://wav/name.wav is in the app folder, file:///path is absolute.\n"
                "# .wav files put in the app's wav folder are added here by themselves.\n"
                "# Edit this file on the SD card, or add stations in the app (RADIO page: Y = type URL, R2 = scan).\n\n");
     static const char *const cn[] = {"", "voice", "music", "sound"};
-    static const char *const fw[SFMT_COUNT] = {"", "mp3", "aac", "ogg", "", ""};
+    static const char *const fw[SFMT_COUNT] = {"", "mp3", "aac", "ogg", "", "", "hls"};
     for (int i = 0; i < l->count; i++) {
         const Station *s = &l->items[i];
         /* the format only when it was heard (or told) and the URL doesn't say it already */
         const char *fmt = s->fmt && s->fmt != station_url_format(s->url) ? fw[s->fmt] : "";
-        fprintf(f, "%s|%s%s%s%s%s%s\n", s->name, s->url, s->cat || s->fav || fmt[0] ? "|" : "", cn[s->cat & 3],
-                s->fav ? "|fav" : "", fmt[0] ? "|" : "", fmt);
+        fprintf(f, "%s|%s%s%s%s%s%s%s\n", s->name, s->url, s->cat || s->fav || fmt[0] || s->dead ? "|" : "", cn[s->cat & 3],
+                s->fav ? "|fav" : "", fmt[0] ? "|" : "", fmt, s->dead ? "|dead" : "");
     }
     fclose(f);
     return rename(tmp, path);
 }
 
-const char *const sfmt_names[SFMT_COUNT] = {"?", "MP3", "AAC", "OGG", "WAV", "LIVE"};
+const char *const sfmt_names[SFMT_COUNT] = {"?", "MP3", "AAC", "OGG", "WAV", "LIVE", "HLS"};
 
 int sfmt_from_codec(const char *c)
 {
     if (!c || !c[0]) return SFMT_UNKNOWN;
+    if (strcasestr(c, "HLS")) return SFMT_HLS; /* the player's "HLS AAC", the directory's "hls" */
     if (!strcasecmp(c, "MP3")) return SFMT_MP3;
     if (strcasestr(c, "AAC")) return SFMT_AAC; /* AAC, AAC+, HE-AAC */
     if (!strcasecmp(c, "OGG") || !strcasecmp(c, "VORBIS") || !strcasecmp(c, "OPUS")) return SFMT_OGG;
@@ -111,6 +113,7 @@ int station_url_format(const char *url)
 {
     if (!strncasecmp(url, "file://", 7)) return SFMT_FILE;
     if (!strncasecmp(url, "input://", 8) || !strncasecmp(url, "link://", 7)) return SFMT_LIVE;
+    if (strcasestr(url, ".m3u8")) return SFMT_HLS;
     if (strcasestr(url, "ogg") || strcasestr(url, "opus") || strcasestr(url, "vorbis")) return SFMT_OGG;
     if (strcasestr(url, "aac")) return SFMT_AAC; /* .aac, -aac, aacp_96, /aac/ */
     if (strcasestr(url, "mp3")) return SFMT_MP3;
@@ -170,6 +173,14 @@ int category_from_text(const char *t)
     for (int i = 0; sound[i]; i++) if (strcasestr(t, sound[i])) return CAT_SOUND;
     if (strcasestr(t, "music") || t[0]) return CAT_MUSIC;
     return CAT_ANY;
+}
+
+void stations_swap(StationList *l, int i, int j)
+{
+    if (i < 0 || j < 0 || i >= l->count || j >= l->count || i == j) return;
+    Station t = l->items[i];
+    l->items[i] = l->items[j];
+    l->items[j] = t;
 }
 
 int stations_add(StationList *l, const char *name, const char *url, int cat)
@@ -313,7 +324,7 @@ static int parse_stations(const char *json, StationList *out)
         if (*p != '{') return -1;
         p++;
         char name[96] = "", url[512] = "", url2[512] = "", codec[16] = "", tags[64] = "", cc[8] = "";
-        int br = 0;
+        int br = 0, hls = 0;
         while (*p) {
             p = skip_ws(p);
             if (*p == '}') { p++; break; }
@@ -331,6 +342,7 @@ static int parse_stations(const char *json, StationList *out)
             else if (*p == '"' && !strcmp(key, "tags")) p = json_str(p, tags, sizeof tags);
             else if (*p == '"' && !strcmp(key, "countrycode")) p = json_str(p, cc, sizeof cc);
             else if (!strcmp(key, "bitrate")) { br = atoi(p); p = json_skip(p); }
+            else if (!strcmp(key, "hls")) { hls = atoi(p) == 1; p = json_skip(p); }
             else p = json_skip(p);
         }
         const char *u = url[0] ? url : url2;
@@ -338,15 +350,14 @@ static int parse_stations(const char *json, StationList *out)
         if (!u[0] || !name[0] || out->count >= MAX_STATIONS) continue;
         if (codec[0] && strcasecmp(codec, "MP3") && strcasecmp(codec, "AAC") && strcasecmp(codec, "AAC+") &&
             strcasecmp(codec, "OGG") && strcasecmp(codec, "OPUS") && strcasecmp(codec, "UNKNOWN"))
-            continue; /* FLAC, HLS and the rest: not played */
+            continue; /* FLAC and the rest: not played */
         if (strncasecmp(u, "http://", 7) && strncasecmp(u, "https://", 8)) continue;
-        if (strstr(u, ".m3u8")) continue;
         Station *s = &out->items[out->count++];
         memset(s, 0, sizeof *s);
         snprintf(s->name, sizeof s->name, "%s", name);
         snprintf(s->url, sizeof s->url, "%s", u);
         s->cat = category_from_text(tags);
-        s->fmt = sfmt_from_codec(codec); /* the directory's word for it, until it's heard */
+        s->fmt = hls ? SFMT_HLS : sfmt_from_codec(codec); /* the directory's word for it, until it's heard */
         char *comma2 = strchr(tags, ',');
         if (comma2) *comma2 = 0;
         snprintf(s->info, sizeof s->info, "%s%s%s %dk", cc, cc[0] && tags[0] ? " " : "", tags, br);
