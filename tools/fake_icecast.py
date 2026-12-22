@@ -7,9 +7,11 @@ a fake radio-browser directory and (optionally) HTTPS with a throwaway CA.
 
   python3 tools/fake_icecast.py --port 8765 [--tls-port 8766 --certdir DIR]
 
-Endpoints:  /speech.mp3  /music.mp3  /redirect  /list.pls  /json/stations/search?...
+Endpoints:  /speech.mp3  /music.mp3  /drop.mp3 (4 s, then drops)  /redirect  /list.pls  /json/stations/search?...
             /music.aac  /music.ogg  /music.opus  /plain (with ffmpeg on the path: AAC in ADTS with ICY metadata, and Ogg
             Vorbis and Ogg Opus without, as Icecast serves them; looped, so each loop is a new chained Ogg stream)
+            /hls/master.m3u8 (variants: picks /hls/aac.m3u8)  /hls/aac.m3u8 /hls/mp3.m3u8 (live, MPEG-TS)
+            /hls/packed.m3u8 (live, packed AAC with ID3)  /hls/enc.m3u8 (live, TS, AES-128)  /hls/vod.m3u8 (ENDLIST)
 """
 import argparse
 import json
@@ -106,6 +108,110 @@ def music_like(seconds=30):
 STREAMS = {}
 META_INT = 16000
 
+# ---------------------------------------------------------------- HLS: a live window of 2 s segments
+SEG_SEC = 2
+HLS_T0 = time.time()
+HLS_KEY = bytes(range(16))
+
+
+def crc32_mpeg(data):
+    crc = 0xFFFFFFFF
+    for b in data:
+        crc ^= b << 24
+        for _ in range(8):
+            crc = ((crc << 1) ^ 0x04C11DB7) & 0xFFFFFFFF if crc & 0x80000000 else (crc << 1) & 0xFFFFFFFF
+    return crc
+
+
+def ts_packet(pid, payload, pusi, cc):
+    """one 188-byte packet; a short payload is padded with adaptation-field stuffing"""
+    room = 184
+    if len(payload) < room:
+        af_len = room - len(payload) - 1
+        af = bytes([af_len]) + (b"\x00" + b"\xff" * (af_len - 1) if af_len > 0 else b"")
+        head = bytes([0x47, (0x40 if pusi else 0) | (pid >> 8), pid & 0xFF, 0x30 | (cc & 15)])
+        return head + af + payload
+    return bytes([0x47, (0x40 if pusi else 0) | (pid >> 8), pid & 0xFF, 0x10 | (cc & 15)]) + payload[:184]
+
+
+def psi(table):
+    sec = table + crc32_mpeg(table).to_bytes(4, "big")
+    return b"\x00" + sec + b"\xff" * (183 - len(sec))
+
+
+def ts_segment(audio, stream_type, k):
+    pat = psi(bytes([0x00, 0xB0, 0x0D, 0x00, 0x01, 0xC1, 0x00, 0x00, 0x00, 0x01, 0xE1, 0x00]))
+    pmt = psi(bytes([0x02, 0xB0, 0x12, 0x00, 0x01, 0xC1, 0x00, 0x00, 0xE1, 0x01, 0xF0, 0x00,
+                     stream_type, 0xE1, 0x01, 0xF0, 0x00]))
+    out = ts_packet(0, pat, True, k) + ts_packet(0x100, pmt, True, k)
+    cc = 0
+    for i in range(0, len(audio), 2000):
+        part = audio[i:i + 2000]
+        pts = (k * SEG_SEC * 90000 + i) & 0x1FFFFFFFF
+        ptsb = bytes([0x21 | ((pts >> 29) & 0x0E), (pts >> 22) & 0xFF, 0x01 | ((pts >> 14) & 0xFE), (pts >> 7) & 0xFF,
+                      0x01 | ((pts << 1) & 0xFE)])
+        pes = b"\x00\x00\x01\xC0" + (len(part) + 8).to_bytes(2, "big") + b"\x80\x80\x05" + ptsb + part
+        first = True
+        while pes:
+            out += ts_packet(0x101, pes[:184], first, cc)
+            pes, first, cc = pes[184:], False, cc + 1
+    return out
+
+
+def seg_audio(name, k):
+    data = STREAMS[name]
+    n = (128000 if name.endswith("mp3") else 96000) // 8 * SEG_SEC
+    a = (k * n) % len(data)
+    part = data[a:a + n]
+    return part + data[: n - len(part)]
+
+
+def hls_live_seq():
+    return 100 + int((time.time() - HLS_T0) / SEG_SEC)
+
+
+def hls_body(path, host):
+    """(body bytes, content type) for /hls/..., or None"""
+    kinds = {"aac": "music.aac", "mp3": "music.mp3", "packed": "music.aac", "enc": "music.aac"}
+    if path == "/hls/master.m3u8":
+        return ("#EXTM3U\n"
+                '#EXT-X-STREAM-INF:BANDWIDTH=48000,CODECS="mp4a.40.5"\nlo/aac.m3u8\n'
+                '#EXT-X-STREAM-INF:BANDWIDTH=130000,CODECS="avc1.4d401f,mp4a.40.2",RESOLUTION=640x360\nvideo.m3u8\n'
+                '#EXT-X-STREAM-INF:BANDWIDTH=128000,CODECS="mp4a.40.2"\naac.m3u8?token=1\n').encode(), "application/vnd.apple.mpegurl"
+    if path == "/hls/vod.m3u8":
+        body = "#EXTM3U\n#EXT-X-TARGETDURATION:2\n#EXT-X-MEDIA-SEQUENCE:0\n"
+        for k in range(3):
+            body += f"#EXTINF:2.0,\nmp3/{k}.ts\n"
+        return (body + "#EXT-X-ENDLIST\n").encode(), "application/vnd.apple.mpegurl"
+    parts = path.split("/")
+    if len(parts) == 3 and parts[2].endswith(".m3u8") and parts[2][:-5] in kinds:
+        kind = parts[2][:-5]
+        if kinds[kind] not in STREAMS:
+            return None
+        now = hls_live_seq()
+        body = f"#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:{SEG_SEC}\n#EXT-X-MEDIA-SEQUENCE:{now - 4}\n"
+        if kind == "enc":
+            body += f'#EXT-X-KEY:METHOD=AES-128,URI="/hls/key"\n'
+        for k in range(now - 4, now + 1):
+            body += f"#EXTINF:{SEG_SEC}.0,\n{kind}/{k}.{'aac' if kind == 'packed' else 'ts'}\n"
+        return body.encode(), "application/vnd.apple.mpegurl"
+    if path == "/hls/key":
+        return HLS_KEY, "application/octet-stream"
+    if len(parts) == 4 and parts[2] in kinds and kinds[parts[2]] in STREAMS:
+        kind, k = parts[2], int(parts[3].split(".")[0])
+        audio = seg_audio(kinds[kind], k)
+        if kind == "packed":
+            tag = b"com.apple.streaming.transportStreamTimestamp\x00" + (k * SEG_SEC * 90000).to_bytes(8, "big")
+            frame = b"PRIV" + len(tag).to_bytes(4, "big") + b"\x00\x00" + tag
+            return b"ID3\x04\x00\x00" + bytes([0, 0, 0, len(frame)]) + frame + audio, "audio/aac"
+        seg = ts_segment(audio, 0x03 if kind == "mp3" else 0x0F, k)
+        if kind == "enc":
+            iv = k.to_bytes(16, "big")
+            seg = subprocess.run(["openssl", "enc", "-aes-128-cbc", "-K", HLS_KEY.hex(), "-iv", iv.hex()], input=seg,
+                                 capture_output=True, check=True).stdout
+        return seg, "video/mp2t"
+    return None
+
 
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.0"
@@ -128,6 +234,18 @@ class Handler(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(body)
             return
+        if path.startswith("/hls/"):
+            got = hls_body(path, self.headers.get("Host"))
+            if not got:
+                self.send_error(404)
+                return
+            body, ctype = got
+            self.send_response(200)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
         if path.startswith("/json/stations/search"):
             host = self.headers.get("Host")
             data = [
@@ -147,6 +265,16 @@ class Handler(BaseHTTPRequestHandler):
                 part = body[i:i + 100]
                 self.wfile.write(b"%x\r\n" % len(part) + part + b"\r\n")
             self.wfile.write(b"0\r\n\r\n")
+            return
+        if path == "/drop.mp3":  # plays 4 s of music, then the connection drops: RadioScan reconnects
+            self.send_response(200)
+            self.send_header("Content-Type", "audio/mpeg")
+            self.end_headers()
+            data = STREAMS["music.mp3"]
+            try:
+                self.wfile.write(data[: 128000 // 8 * 4])
+            except (BrokenPipeError, ConnectionResetError):
+                pass
             return
         name = path.strip("/")
         if name not in STREAMS:

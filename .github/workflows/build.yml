@@ -151,6 +151,18 @@ jobs:
           RADIOSCAN_DIR=t ./build/desktop/radioscan --render 2 t/codec3.wav 2>&1 | tee t/codec3.txt
           grep -q "OSC A: station format AAC" t/codec3.txt
           grep -qx 'Plain|http://127.0.0.1:8765/plain|music|aac' t/stations.txt
+          # HLS: a master playlist (the audio variant), MP3 and AAC in MPEG-TS, packed AAC, and AES-128, all live
+          for k in master mp3 packed enc; do
+            printf "HLS|http://127.0.0.1:8765/hls/$k.m3u8|music\n" > t/stations.txt
+            RADIOSCAN_DIR=t ./build/desktop/radioscan --render 4 t/hls.wav 2>&1 | tee t/hls.txt
+            grep -q "OSC A: Playing HLS" t/hls.txt
+            grep -q "OSC A: station format HLS" t/hls.txt
+          done
+          # a station that drops is reconnected, sooner then later, playing on into what it had buffered
+          printf 'Drop|http://127.0.0.1:8765/drop.mp3|music\n' > t/stations.txt
+          RS_RENDER_STATUS=1 RADIOSCAN_DIR=t ./build/desktop/radioscan --render 10 t/drop.wav 2>&1 | tee t/drop.txt
+          grep -q "OSC A at .*: Reconnecting in 2 s" t/drop.txt
+          grep -q "OSC A at .*: Reconnecting in 4 s" t/drop.txt
       - name: WAV file voices (24-bit mono from the wav folder, float stereo by absolute path, a bad file)
         run: |
           mkdir -p w/wav

@@ -1,4 +1,4 @@
-/* Background internet-radio player: HTTP(S)/ICY -> MP3 / AAC / Ogg Vorbis / Ogg Opus decode (decode.c) -> ring buffer -> resampled float output.
+/* Background internet-radio player: HTTP(S)/ICY or HLS (hls.c) -> MP3 / AAC / Ogg Vorbis / Ogg Opus decode (decode.c) -> ring buffer -> resampled float output.
  * A file:// URL plays a local .wav file instead, looped, through the same ring and resampler.
  * Each Stream is independent (own thread, decoder and buffer), so two can run at once. */
 #ifndef STREAM_H
@@ -23,6 +23,9 @@ int stream_src_rate(Stream *s);
 int stream_bitrate(Stream *s);
 const char *stream_codec(Stream *s); /* "MP3", "AAC", "HE-AAC", "VORBIS", "OPUS" while a stream plays, else "" */
 float stream_buffer_seconds(Stream *s);
+/* a station that played and dropped is reconnected by itself (after 1, 2, 4, 8, then every 15 s, its status saying
+ * "Reconnecting"): how many tries since it last played, 0 while it plays */
+int stream_drops(Stream *s);
 
 /* local files: file://name.wav is relative to the root (the app folder), file:///abs/path.wav is absolute */
 void stream_set_file_root(const char *dir);

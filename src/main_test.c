@@ -1,6 +1,7 @@
 /* main_test.c: --render and the test modes: --syncsim, --joytest, --miditest, --inputtest, --uitest, --routetest,
  * --jumptest, --ledtest, --featuretest. CI runs them (.github/workflows/build.yml). */
 #include "app.h"
+#include "hls.h"
 
 /* ================================================================== offline render (testing) */
 
@@ -75,7 +76,16 @@ int offline_render(int argc, char **argv)
     int16_t pcm[1024 * 2];
     double peak = 0, sum = 0;
     Uint32 dsp_ms = 0;
+    char last_msg[2][160] = {"", ""};
     for (long done = 0; done < frames; done += 1024) {
+        for (int o = 0; o < 2 && getenv("RS_RENDER_STATUS"); o++) { /* each change of a voice's status, as it happens */
+            char m[160];
+            stream_status(st[o], m, sizeof m);
+            if (strcmp(m, last_msg[o])) {
+                fprintf(stderr, "OSC %c at %.1fs: %s\n", 'A' + o, (double)done / audio_rate, m);
+                snprintf(last_msg[o], sizeof last_msg[o], "%s", m);
+            }
+        }
         Uint32 t0 = SDL_GetTicks();
         audio_cb(NULL, (Uint8 *)pcm, sizeof pcm);
         dsp_ms += SDL_GetTicks() - t0;
@@ -1433,6 +1443,25 @@ int led_test(const char *out)
 
 /* --featuretest: undo / redo, scenes on the bar line, the sequence, freeze, hops, the favourites, recording, PLAY's
  * pop-ups, help and quitting. No sound device, no network: the synth run here as the callback runs it. */
+/* ---- HLS for the tests: a TS packet, and the demuxer's output gathered */
+static unsigned char ts_out[4096];
+static int ts_out_n;
+static int ts_take(void *ctx, const uint8_t *p, int n)
+{
+    (void)ctx;
+    if (ts_out_n + n <= (int)sizeof ts_out) memcpy(ts_out + ts_out_n, p, n), ts_out_n += n;
+    return 0;
+}
+static void ts_pkt(unsigned char *k, int pid, int pusi, const unsigned char *pay, int n)
+{
+    memset(k, 0xff, 188);
+    k[0] = 0x47, k[1] = (unsigned char)((pusi ? 0x40 : 0) | pid >> 8), k[2] = (unsigned char)pid;
+    if (n >= 184) { k[3] = 0x10; memcpy(k + 4, pay, 184); return; }
+    k[3] = 0x30, k[4] = (unsigned char)(183 - n);
+    if (k[4]) k[5] = 0;
+    memcpy(k + 188 - n, pay, n);
+}
+
 static int ft_check(const char *what, int ok) { printf("featuretest %s: %d\n", what, ok); return ok; }
 static void ft_run_to(double pos) /* the synth on to the 16th `pos`, the main thread's scenes_update between blocks */
 {
@@ -1623,6 +1652,95 @@ int feature_test(void)
                    started && !rec_active() && sz && first && clipped);
     ok &= ft_check("a finished recording is a station", stations_find_url(&stations, url) >= 0);
 
+    /* Record Back: two seconds heard before the press, then one after, in one file, sample for sample */
+    rec_stems = 0, rec_station = 0, rec_back = 1;
+    rec_back_setup();
+    long g = 0;
+    for (int fr = 0; fr < 2 * RF; fr += BLK) {
+        for (int i = 0; i < BLK; i++, g++) mix[i * 2] = mix[i * 2 + 1] = (float)(g % 1000) / 1000.0f - 0.5f;
+        rec_feed(mix, NULL, NULL, NULL, BLK);
+    }
+    float back_kept = rec_back_seconds();
+    int bstart = rec_start() == 0;
+    for (int fr = 0; fr < RF; fr += BLK) {
+        for (int i = 0; i < BLK; i++, g++) mix[i * 2] = mix[i * 2 + 1] = (float)(g % 1000) / 1000.0f - 0.5f;
+        rec_feed(mix, NULL, NULL, NULL, BLK);
+        SDL_Delay(1);
+    }
+    rec_stop();
+    for (int i = 0; i < 300 && rec_active(); i++) { rec_poll(); SDL_Delay(10); }
+    snprintf(p, sizeof p, "%s/rec/%s.wav", dir, rec_last_name());
+    long bsize = ft_size(p);
+    int bok = 1;
+    if ((f = fopen(p, "rb"))) { /* each frame g's left sample is (g % 1000) / 1000 - 0.5, the back ones in 16 bits */
+        static unsigned char wbuf[3 * 48000 * 6 + 64];
+        size_t got = fread(wbuf, 1, sizeof wbuf, f);
+        fclose(f);
+        long frames = ((long)got - 44) / 6;
+        for (long k = 0; k < frames; k += 997) {
+            const unsigned char *q = wbuf + 44 + k * 6;
+            int v = q[0] | q[1] << 8 | q[2] << 16;
+            if (v & 0x800000) v -= 0x1000000;
+            if (fabsf(v / 8388607.0f - ((float)(k % 1000) / 1000.0f - 0.5f)) > 1.0f / 16000) bok = 0;
+        }
+    } else bok = 0;
+    ok &= ft_check("Record Back: 2 s from before the press, then on, in one file, without a gap or a jump",
+                   fabsf(back_kept - 2.0f) < 0.01f && bstart && bsize == 44 + (2L * RF + (RF + BLK - 1) / BLK * BLK) * 6 && bok);
+    rec_back = 0;
+    rec_back_setup();
+    rec_station = 1;
+
+    /* undo for single settings: one step while a setting moves, a new one after a rest or for another, none for a
+     * change of many at once; redo */
+    undo_sync();
+    undo_watch(1000);
+    float tone0 = synth_get_param(syn, P_TONE), reso0 = synth_get_param(syn, P_RESO);
+    int u0 = undo_count();
+    synth_set_param(syn, P_TONE, 0.2f), undo_watch(1100);
+    synth_set_param(syn, P_TONE, 0.3f), undo_watch(1300);
+    int one = undo_count() == u0 + 1;
+    synth_set_param(syn, P_TONE, 0.4f), undo_watch(3000); /* after a rest */
+    synth_set_param(syn, P_RESO, 0.7f), undo_watch(3100); /* another setting */
+    int three = undo_count() == u0 + 3;
+    for (int k = 0; k < 6; k++) synth_set_param(syn, P_ECHO_LEVEL + 0 * k, 0.1f * k), synth_set_param(syn, P_LOW + k % 2, (float)k);
+    synth_set_param(syn, P_FOLD, 0.9f), synth_set_param(syn, P_CRUSH, 0.9f), synth_set_param(syn, P_SPACE, 0.9f);
+    undo_watch(3200); /* many at once */
+    int bulk = undo_count() == u0 + 3;
+    undo_do();
+    int ur = synth_get_param(syn, P_RESO) == reso0 && synth_get_param(syn, P_TONE) == 0.4f;
+    undo_watch(3300); /* undo isn't a step of its own */
+    undo_do();
+    int ut = synth_get_param(syn, P_TONE) == 0.3f;
+    undo_do();
+    int u_0 = synth_get_param(syn, P_TONE) == tone0;
+    redo_do();
+    int rd = synth_get_param(syn, P_TONE) == 0.3f && redo_count() == 2;
+    ok &= ft_check("undo: a setting moving is one step, a rest or another setting a new one, many at once none; undo / redo",
+                   one && three && bulk && ur && ut && u_0 && rd);
+
+    /* the scene morph: settings on their way, a choice and the station over half-way, no undo steps */
+    synth_set_param(syn, P_TONE, -0.5f), synth_set_param(syn, P_A_MODE, OSC_LIVE), synth_set_param(syn, P_A_GATE_STEPS, 4);
+    scene_save(4);
+    synth_set_param(syn, P_TONE, 0.5f), synth_set_param(syn, P_A_MODE, OSC_WAVE), synth_set_param(syn, P_A_GATE_STEPS, 12);
+    scene_save(5);
+    scn.morph_from = 4, scn.morph_to = 5;
+    undo_sync(), undo_watch(4000);
+    int mu = undo_count();
+    morph_set(0.25f);
+    scenes_update();
+    undo_watch(4100);
+    int mo1 = fabsf(synth_get_param(syn, P_TONE) + 0.25f) < 1e-5f && synth_get_param(syn, P_A_MODE) == OSC_LIVE &&
+             synth_get_param(syn, P_A_GATE_STEPS) == 6;
+    morph_set(0.75f);
+    scenes_update();
+    undo_watch(4200);
+    int mo2 = fabsf(synth_get_param(syn, P_TONE) - 0.25f) < 1e-5f && synth_get_param(syn, P_A_MODE) == OSC_WAVE &&
+             synth_get_param(syn, P_A_GATE_STEPS) == 10;
+    ok &= ft_check("scene morph: a quarter and three quarters of the way, a choice over half-way, no undo steps",
+                   morph_ready() && mo1 && mo2 && undo_count() == mu);
+    scn.morph_from = 0, scn.morph_to = 1;
+    scene_clear(4), scene_clear(5);
+
     /* PLAY's pop-up: every ring and stage opens on a setting that X changes; A closes */
     int pop = 1;
     for (int k = 0; k < SEQ_COUNT + 5; k++) {
@@ -1713,6 +1831,125 @@ int feature_test(void)
     ok &= ft_check("RADIO: a tap of L2 changes the station's kind (on release), and BY FORMAT keeps it in place",
                    kind_kept && stations.items[1].cat == (cat0 + 1) % 4 && ui.radio_sel == 1);
     ui.radio_view = RV_LIST;
+
+    /* HLS: the variant nearest 128 kbps with no pictures, links relative to the list, a live list's segments with
+     * their keys and IVs; and the audio out of MPEG-TS, whatever size the bytes come in */
+    {
+        HlsList *hl = malloc(sizeof *hl);
+        const char *master = "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=48000,CODECS=\"mp4a.40.5\"\nlo/a.m3u8\n"
+                             "#EXT-X-STREAM-INF:BANDWIDTH=130000,CODECS=\"avc1.4d401f,mp4a.40.2\"\nvideo.m3u8\n"
+                             "#EXT-X-STREAM-INF:BANDWIDTH=128000,CODECS=\"mp4a.40.2\"\nhi/a.m3u8?t=1\n";
+        int m_ok = hls_parse(master, "https://x.org/live/master.m3u8?k=2", hl) == 0 && hl->master &&
+                   !strcmp(hl->variant, "https://x.org/live/hi/a.m3u8?t=1");
+        const char *media = "#EXTM3U\n#EXT-X-TARGETDURATION:6\n#EXT-X-MEDIA-SEQUENCE:41\n#EXTINF:6.0,\n/seg/41.ts\n"
+                            "#EXT-X-KEY:METHOD=AES-128,URI=\"key.bin\",IV=0x000102030405060708090a0b0c0d0e0f\n"
+                            "#EXTINF:6.0,\n42.ts\n#EXT-X-KEY:METHOD=AES-128,URI=\"https://k.org/k\"\n#EXTINF:5.5,\n"
+                            "http://cdn.org/43.aac\n";
+        int p_ok = hls_parse(media, "http://x.org/a/b.m3u8", hl) == 0 && !hl->master && hl->nseg == 3 && hl->target == 6 &&
+                   hl->seg[0].seq == 41 && !strcmp(hl->seg[0].url, "http://x.org/seg/41.ts") && !hl->seg[0].key &&
+                   !strcmp(hl->seg[1].url, "http://x.org/a/42.ts") && hl->seg[1].key &&
+                   !strcmp(hl->seg[1].key_url, "http://x.org/a/key.bin") && hl->seg[1].iv[15] == 0x0f &&
+                   hl->seg[2].key && hl->seg[2].iv[15] == 43 && hl->seg[2].iv[0] == 0 && hl->seg[2].dur == 5.5f;
+        int f_ok = hls_parse("#EXTM3U\n#EXT-X-MAP:URI=\"init.mp4\"\n#EXTINF:6,\na.m4s\n", "http://x/", hl) == 0 && hl->fmp4 &&
+                   hls_parse("#EXTM3U\n#EXT-X-KEY:METHOD=SAMPLE-AES,URI=\"k\"\n#EXTINF:6,\na.ts\n", "http://x/", hl) == 0 &&
+                   hl->bad_key && hls_parse("[playlist]\nFile1=x\n", "http://x/", hl) < 0;
+        free(hl);
+        /* a PAT, a PMT with a video stream (0x102) before the AAC one (0x101), a video packet, then a PES of 300 audio
+         * bytes over two packets, and a null packet */
+        static unsigned char tsb[188 * 6];
+        unsigned char pat[] = {0, 0x00, 0xB0, 0x0D, 0, 1, 0xC1, 0, 0, 0, 1, 0xE1, 0x00, 0, 0, 0, 0};
+        unsigned char pmt[] = {0, 0x02, 0xB0, 0x17, 0, 1, 0xC1, 0, 0, 0xE1, 0x01, 0xF0, 0, 0x1B, 0xE1, 0x00, 0xF0, 0,
+                               0x0F, 0xE1, 0x01, 0xF0, 0, 0, 0, 0, 0};
+        pmt[15] = 0x02; /* the video on 0x102 */
+        unsigned char pes[14 + 300];
+        memcpy(pes, "\x00\x00\x01\xC0\x00\x00\x80\x80\x05\x21\x00\x01\x00\x01", 14);
+        for (int i = 0; i < 300; i++) pes[14 + i] = (unsigned char)(i * 7 + 1);
+        unsigned char vid[100] = {0, 0, 1, 0xE0};
+        ts_pkt(tsb, 0, 1, pat, sizeof pat);
+        ts_pkt(tsb + 188, 0x100, 1, pmt, sizeof pmt);
+        ts_pkt(tsb + 376, 0x102, 1, vid, sizeof vid); /* the video: not ours */
+        ts_pkt(tsb + 564, 0x101, 1, pes, 184);
+        ts_pkt(tsb + 752, 0x101, 0, pes + 184, sizeof pes - 184);
+        ts_pkt(tsb + 940, 0x1FFF, 0, vid, 0); /* null packet */
+        TsDemux td;
+        ts_init(&td);
+        ts_out_n = 0;
+        for (int at = 0, step = 1; at < (int)sizeof tsb; at += step, step = step * 3 % 97 + 1) /* odd sizes */
+            ts_feed(&td, tsb + at, at + step > (int)sizeof tsb ? (int)sizeof tsb - at : step, ts_take, NULL);
+        int t_ok = td.audio_pid == 0x101 && td.stream_type == 0x0F && ts_out_n == 300 && !memcmp(ts_out, pes + 14, 300) &&
+                   hls_is_ts(tsb, sizeof tsb);
+        unsigned char id3[30] = {'I', 'D', '3', 4, 0, 0, 0, 0, 0, 10, 'P', 'R', 'I', 'V'};
+        int i_ok = hls_id3_len(id3, sizeof id3) == 20 && hls_id3_len((const unsigned char *)"\xFF\xF1", 2) == 0;
+        ok &= ft_check("HLS: the master's audio variant, a live list's segments, keys and IVs; fMP4 and DRM told; TS audio out",
+                       m_ok && p_ok && f_ok && t_ok && i_ok);
+    }
+
+    /* the list moved by hand: a voice keeps its station */
+    synth_set_param(syn, P_A_STATION, 1), ui.tuned[0] = 1;
+    synth_set_param(syn, P_B_STATION, 2), ui.tuned[1] = 2;
+    ui.radio_view = RV_LIST, ui.radio_sel = 1;
+    memset(ui.held, 0, sizeof ui.held);
+    ui.held[B_L2] = 1;
+    radio_nav(B_DOWN); /* station 1 down to 2 */
+    ui.held[B_L2] = 0;
+    int moved = ui.radio_sel == 2 && !strcmp(stations.items[2].name, "m aac") && station_param(0) == 2 && ui.tuned[0] == 2 &&
+                station_param(1) == 1 && ui.tuned[1] == 1;
+    move_station(2, -1); /* back */
+    ok &= ft_check("RADIO: L2 + down moves a station down the list, the voices on theirs", moved && station_param(0) == 1);
+
+    /* find: the first with the text as it's typed, from the one after the selection */
+    ui.radio_sel = 0;
+    radio_find_open();
+    snprintf(ui.kb_text, sizeof ui.kb_text, "V ");
+    radio_find_key();
+    int found = ui.radio_sel == 4; /* "v ?" after 0's "v mp3" */
+    ui.overlay = OV_NONE;
+    ok &= ft_check("RADIO: L2 + Y finds a station by name, from the one after", found);
+
+    /* RECENT: the stations heard, newest first, once each */
+    for (int k = 0; k < RECENT_MAX; k++) recent_push("http://nowhere/old");
+    recent_push(stations.items[3].url), recent_push(stations.items[1].url), recent_push(stations.items[3].url);
+    ui.radio_view = RV_RECENT;
+    int rec_v = recent_count() == 3 && radio_view_groups() == 1 && radio_view_row(1) == 3 && radio_view_row(2) == 1 &&
+                radio_view_row(3) == -999; /* the one not in the list isn't shown */
+    ok &= ft_check("RADIO RECENT: newest first, once each, only stations still listed", rec_v);
+    ui.radio_view = RV_LIST;
+
+    /* the station check: an unreachable station and a missing file dead, a file there alive, the live feed left
+     * alone; dead in stations.txt and its own group */
+    {
+        StationList keep = stations;
+        stations.count = 0;
+        char wp[PATH_MAX + 32];
+        snprintf(wp, sizeof wp, "%s/wav", dir);
+        mkdir(wp, 0755);
+        snprintf(wp, sizeof wp, "%s/wav/there.wav", dir);
+        FILE *wf = fopen(wp, "wb");
+        if (wf) { write_wav_header(wf, 0); fclose(wf); }
+        stream_set_file_root(dir);
+        stations_add(&stations, "unreachable", "http://127.0.0.1:9/x.mp3", CAT_MUSIC);
+        stations_add(&stations, "a file", "file://wav/there.wav", CAT_SOUND);
+        stations_add(&stations, "no file", "file://wav/gone.wav", CAT_SOUND);
+        stations_add(&stations, "input", "input://", CAT_ANY);
+        check_toggle();
+        for (int i = 0; i < 400 && check_running(); i++) { check_tick(SDL_GetTicks()); SDL_Delay(50); }
+        int chk = !check_running() && stations.items[0].dead && !stations.items[1].dead && stations.items[2].dead &&
+                  !stations.items[3].dead;
+        ui.radio_view = RV_KIND;
+        int dg = radio_view_groups() == 3 && radio_view_row(4) == -3 && radio_view_row(5) == 0 && radio_view_row(6) == 2;
+        stations_save(&stations, stations_path);
+        stations_load(&back, stations_path);
+        int saved = back.items[0].dead && !back.items[1].dead;
+        ok &= ft_check("station check: unreachable and missing dead, a file there alive, live left alone; a DEAD group; |dead kept",
+                       chk && dg && saved);
+        int sk = 0, h1 = lost_hop_next(0, &sk), h2 = lost_hop_next(0, &sk); /* from the dead one: 1, then 3 */
+        int sk2 = 0, h3 = lost_hop_next(3, &sk2);                             /* from the last: round to 1 */
+        ok &= ft_check("Station Lost on HOP: the next in the pool that isn't dead, then the one after, round the end",
+                       h1 == 1 && h2 == 3 && h3 == 1);
+        ui.radio_view = RV_LIST;
+        stations = keep;
+        stream_set_file_root(app_dir);
+    }
 
     /* stations shipped after stations.txt was made: added once a set, a station let go of stays gone */
     char np[PATH_MAX + 32], dp[PATH_MAX + 32];

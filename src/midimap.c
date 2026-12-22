@@ -138,6 +138,10 @@ static int midi_cc(int ch, int cc, int v)
         learn_id = -1;
         return 1;
     }
+    if (cc == scn.morph_cc && morph_ready()) { /* the scene morph's CC (the mod wheel unless the SCENES page says) */
+        morph_set(v / 127.0f);
+        return 1;
+    }
     int id = midi_map[cc];
     if (id < 0) return 0;
     float x = midi_cc_value(id, v);

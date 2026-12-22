@@ -2,13 +2,28 @@
  * lock, no allocation, no file); a writer thread empties it into rec/RS_<date>_<time>.wav, 24-bit at the engine's
  * rate: the mix as heard, and with the AUDIO page's Rec Stems on, voice A, voice B and the cross-modulation each in a
  * file of its own beside it (_A, _B, _X), sample for sample with the mix. With Rec As Station on, a finished
- * recording joins the station list (file://rec/..., kind sound), so a voice can loop, slice or scan it at once. */
+ * recording joins the station list (file://rec/..., kind sound), so a voice can loop, slice or scan it at once.
+ * Record Back (15, 30 or 60 s) keeps that much of what was heard in memory all the time (16-bit, the stems too when
+ * they're on), so a recording starts that far back: the moment you just heard, then on, sample for sample. The
+ * audio thread stops filling it when a recording starts (so the writer can read it while nothing writes), and it
+ * starts empty again after. */
 #include "app.h"
 
 #define REC_FRAMES (1 << 17) /* the ring: 2.7 s at 48 kHz, far longer than the writer ever waits */
 #define REC_FILES 4          /* the mix, then A, B and X */
 
 int rec_stems, rec_station = 1; /* the AUDIO page's rows, kept in settings.cfg */
+int rec_back = 1;               /* Record Back: REC_BACKS index (OFF, 15, 30, 60 s) */
+const int rec_back_secs[REC_BACKS] = {0, 15, 30, 60};
+
+static int16_t *back;           /* back_len frames of back_ch interleaved stereo pairs */
+static unsigned back_len;
+static int back_ch;
+static volatile int back_on;    /* the audio thread fills it */
+static volatile unsigned bw, back_n; /* frames written, how many of them are kept (back_len at most) */
+static volatile unsigned back_end; /* bw when the recording took over (the back frames are [back_end - back_take, back_end)) */
+static volatile int back_cut;   /* the audio thread has stopped filling it for this recording */
+static unsigned back_take;      /* frames of it the recording starts with */
 
 static float *ring;             /* REC_FRAMES frames of rec_ch interleaved stereo pairs */
 static int rec_ch;              /* 2: the mix; 8: the mix and the three stems */
@@ -25,7 +40,7 @@ static char rec_name[64];        /* RS_<date>_<time> */
 static Uint32 rec_started;
 
 int rec_active(void) { return rec_on || rec_thread_live; }
-int rec_wants_stems(void) { return rec_on && rec_ch > 2; }
+int rec_wants_stems(void) { return (rec_on && rec_ch > 2) || (back_on && back_ch > 2 && !rec_thread_live); }
 float rec_seconds(void) { return rec_active() ? (SDL_GetTicks() - rec_started) / 1000.0f : 0; }
 
 static void wav_header(FILE *f, long frames)
@@ -49,12 +64,38 @@ static void wav_header(FILE *f, long frames)
 }
 
 /* audio thread: this block's mix (clamped, as heard) and the stems (NULL where not made) */
+static void back_feed(const float *const *src, int n)
+{
+    unsigned w = bw;
+    for (int i = 0; i < n; i++) {
+        int16_t *d = back + (size_t)((w + i) % back_len) * back_ch;
+        for (int k = 0; k < back_ch / 2; k++) {
+            const float *s = src[k];
+            for (int c = 0; c < 2; c++) {
+                float v = s ? s[i * 2 + c] : 0;
+                v = v > 1.0f ? 1.0f : v < -1.0f ? -1.0f : v;
+                d[k * 2 + c] = (int16_t)lrintf(v * 32767.0f);
+            }
+        }
+    }
+    __atomic_store_n(&bw, w + n, __ATOMIC_RELEASE);
+    back_n = back_n + n > back_len ? back_len : back_n + n;
+}
+
 void rec_feed(const float *mix, const float *a, const float *b, const float *x, int n)
 {
-    if (!rec_on) return;
+    const float *src[REC_FILES] = {mix, a, b, x};
+    int on = __atomic_load_n(&rec_on, __ATOMIC_ACQUIRE);
+    if (!on) {
+        if (back_on && !rec_thread_live) back_feed(src, n);
+        return;
+    }
+    if (!back_cut) { /* the recording's first block: what's in the back ring ends here */
+        __atomic_store_n(&back_end, bw, __ATOMIC_RELEASE);
+        __atomic_store_n(&back_cut, 1, __ATOMIC_RELEASE);
+    }
     unsigned w = rw, r = rr;
     if (REC_FRAMES - (w - r) < (unsigned)n) { rec_lost += n; return; }
-    const float *src[REC_FILES] = {mix, a, b, x};
     for (int i = 0; i < n; i++) {
         float *d = ring + (size_t)((w + i) & (REC_FRAMES - 1)) * rec_ch;
         for (int k = 0; k < rec_ch / 2; k++) {
@@ -93,9 +134,36 @@ static void drain(void)
     }
 }
 
+/* the back ring's frames, before the live ones: 16-bit to 24-bit, a stem missing from it silent */
+static void write_back(void)
+{
+    while (!__atomic_load_n(&back_cut, __ATOMIC_ACQUIRE) && !rec_stopping) SDL_Delay(5);
+    if (!back_take || !back_cut) return;
+    static unsigned char buf[4096 * 6];
+    unsigned end = back_end, start = end - back_take;
+    for (unsigned r = start; r != end;) {
+        unsigned n = end - r > 4096 ? 4096 : end - r;
+        for (int k = 0; k < rec_ch / 2; k++) {
+            if (!rec_f[k]) continue;
+            unsigned char *o = buf;
+            for (unsigned i = 0; i < n; i++) {
+                const int16_t *s = back + (size_t)((r + i) % back_len) * back_ch;
+                for (int c = 0; c < 2; c++) {
+                    int q = k * 2 < back_ch ? s[k * 2 + c] * 256 : 0;
+                    *o++ = (unsigned char)q, *o++ = (unsigned char)(q >> 8), *o++ = (unsigned char)(q >> 16);
+                }
+            }
+            fwrite(buf, 6, n, rec_f[k]);
+        }
+        rec_frames_written += n;
+        r += n;
+    }
+}
+
 static void *writer(void *arg)
 {
     (void)arg;
+    write_back();
     while (!rec_stopping) {
         drain();
         SDL_Delay(40);
@@ -138,16 +206,19 @@ int rec_start(void)
         wav_header(rec_f[k], 0);
     }
     rw = rr = 0, rec_lost = 0, rec_frames_written = 0, rec_stopping = rec_finished = 0;
+    back_cut = 0;
+    back_take = back_on ? (back_n + 16384 > back_len ? (back_len > 16384 ? back_len - 16384 : 0) : back_n) : 0; /* the audio thread adds a block or two before it sees rec_on (back_end says where): room left for them */
     if (pthread_create(&rec_thread, NULL, writer, NULL) != 0) {
         for (int k = 0; k < REC_FILES; k++) if (rec_f[k]) fclose(rec_f[k]), rec_f[k] = NULL;
         toast("could not start recording");
         return -1;
     }
     rec_thread_live = 1;
-    rec_started = SDL_GetTicks();
+    rec_started = SDL_GetTicks() - back_take * 1000ull / audio_rate;
     __atomic_store_n(&rec_on, 1, __ATOMIC_RELEASE);
-    ev("REC   recording %s%s", rec_name, rec_stems ? " with stems" : "");
-    toast("recording %s%s", rec_name, rec_stems ? " + stems" : "");
+    ev("REC   recording %s%s, from %.1f s back", rec_name, rec_stems ? " with stems" : "", (double)back_take / audio_rate);
+    if (back_take) toast("recording %s%s, from %.0f s back", rec_name, rec_stems ? " + stems" : "", (double)back_take / audio_rate);
+    else toast("recording %s%s", rec_name, rec_stems ? " + stems" : "");
     return 0;
 }
 
@@ -171,6 +242,8 @@ void rec_poll(void)
     if (!rec_thread_live || !rec_finished) return;
     pthread_join(rec_thread, NULL);
     rec_thread_live = 0;
+    back_n = 0; /* what it held is in the recording: it fills again from now */
+    rec_back_setup();
     float secs = (float)rec_frames_written / audio_rate;
     ev("REC   saved %s, %.1f s%s", rec_name, secs, rec_lost ? " (frames lost: the card was too slow)" : "");
     if (rec_station && rec_frames_written > 0) {
@@ -192,6 +265,27 @@ void rec_shutdown(void)
     rec_thread_live = 0;
     ev("REC   saved %s on the way out", rec_name);
 }
+
+/* main thread: the back ring for Record Back's length and Rec Stems (set again when either changes) */
+void rec_back_setup(void)
+{
+    if (rec_active()) return; /* after the recording (rec_poll calls it) */
+    unsigned len = (unsigned)(rec_back_secs[rec_back < 0 || rec_back >= REC_BACKS ? 0 : rec_back] * audio_rate);
+    int ch = rec_stems ? 8 : 2;
+    if (len == back_len && ch == back_ch && (back != NULL) == (len > 0)) return;
+    __atomic_store_n(&back_on, 0, __ATOMIC_RELEASE);
+    SDL_Delay(30); /* a callback filling it has finished */
+    free(back);
+    back = NULL, back_len = 0, back_n = 0, bw = 0;
+    if (!len) return;
+    back = malloc(sizeof(int16_t) * len * ch);
+    if (!back) { toast("no memory for Record Back"); return; }
+    back_len = len, back_ch = ch;
+    __atomic_store_n(&back_on, 1, __ATOMIC_RELEASE);
+}
+
+/* the audio thread makes the stems while the back ring keeps them too */
+float rec_back_seconds(void) { return back_on ? (float)back_n / audio_rate : 0; }
 
 /* --------------------------------------------------------------- for the tests: the name of the last recording */
 const char *rec_last_name(void) { return rec_name; }

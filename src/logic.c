@@ -122,13 +122,21 @@ static void log_watch(Uint32 now)
  * set by on_axis. */
 float sweep[2];
 /* The right stick plays the sound by hand and springs back when let go: across morphs toward A (left) or B (right),
- * up and down opens or closes the filter. In RAW, across moves the crossfader the same way. */
+ * up and down opens or closes the filter. In RAW, across moves the crossfader the same way; on the SCENES page, the
+ * scene morph. */
 float rstick[2];
 
 void rstick_apply(void)
 {
     int raw = raw_on;
-    synth_set_hand(syn, HAND_MORPH, raw ? 0 : rstick[0]);
+    /* on the SCENES page (with a morph to play) across moves the scene morph instead, as far and fast as it's pushed:
+     * it stays where it's left */
+    static Uint32 last;
+    Uint32 now = SDL_GetTicks();
+    int scene_morph = !raw && ui.screen == SCR_EDIT && ui.tab == TAB_SCENES && morph_ready();
+    if (scene_morph && rstick[0] != 0.0f) morph_set(morph_amt + rstick[0] * (now - last) * 0.0005f); /* 2 s end to end */
+    last = now;
+    synth_set_hand(syn, HAND_MORPH, raw || scene_morph ? 0 : rstick[0]);
     synth_set_hand(syn, HAND_FILTER, raw ? 0 : -rstick[1]); /* up is negative */
     raw_hand = raw ? rstick[0] : 0;
 }
@@ -190,6 +198,38 @@ int sweep_offset(float x, int n, int off)
     if (span < 1) span = 1;
     float pos = x * fabsf(x) * span; /* fine near the centre, far at the edge */
     return fabsf(pos - off) < 0.65f ? off : (int)lroundf(pos);
+}
+
+/* AUDIO's Station Lost on HOP: a voice whose station dropped and hasn't come back after three tries (about 7 s;
+ * what it had buffered plays meanwhile) hops on to the next station of the scan pool that isn't marked dead, as a
+ * station hop does (in time, by RHYTHM's Station Hop). If that one won't play either, the one after, every 5 s. */
+int lost_hop_next(int cur, int *skip)
+{
+    int m = pool_size(), p = pool_pos(cur);
+    for (int k = 1 + *skip; k < m + *skip; k++) {
+        int c = pool_station((p + k) % m);
+        if (c != cur && !stations.items[c].dead) { *skip = k; return c; }
+    }
+    return -1;
+}
+
+static void lost_hop(Uint32 now)
+{
+    static int skip[2];
+    static Uint32 last[2];
+    for (int o = 0; o < 2; o++) {
+        int cur = ui.tuned[o], m = pool_size();
+        if (stream_drops(st[o]) < 3) { skip[o] = 0; continue; }
+        if (!ui.lost_hop || cur < 0 || cur >= stations.count || cur != station_param(o) || xf_state[o] || hop_to[o] >= 0 ||
+            m < 2 || now - last[o] < 5000)
+            continue;
+        int to = lost_hop_next(cur, &skip[o]);
+        if (to < 0) continue;
+        last[o] = now;
+        hop_to[o] = to;
+        ev("  voice %c lost %s, hops on to %s", 'A' + o, stations.items[cur].name, stations.items[to].name);
+        toast("voice %c: %s lost, on to %s", 'A' + o, stations.items[cur].name, stations.items[to].name);
+    }
 }
 
 /* Radio scan: a voice's LFO set to RADIO SCAN picks stations from a window of the list around the voice's own
@@ -314,9 +354,13 @@ void logic_update(Uint32 now)
     log_watch(now);
     update_watch(now);
     scenes_update(); /* a scene arriving, the sequence's next step */
+    rec_back_setup(); /* (nothing unless Record Back or Rec Stems changed) */
     rec_poll();      /* a finished recording */
     learn_formats(); /* what a station turned out to be (MP3, AAC, OGG) */
     radio_scan(now); /* in RAW only the left stick's sweep */
+    lost_hop(now);
+    undo_watch(now);
+    check_tick(now);
     rstick_apply();
     raw_update(now);
     audio_watch(now);

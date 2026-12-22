@@ -66,7 +66,7 @@ enum { SCR_PLAY, SCR_EDIT, SCR_RAW };
 
 enum { OV_NONE, OV_KEYBOARD, OV_SCANMENU, OV_SCANRESULTS, OV_UPDATE, OV_HELP, OV_QUIT };
 
-enum { KB_ADD_URL, KB_ADD_NAME, KB_SEARCH, KB_SCENE_NAME };
+enum { KB_ADD_URL, KB_ADD_NAME, KB_SEARCH, KB_SCENE_NAME, KB_FIND };
 
 enum { TAB_RADIO, TAB_VOICES, TAB_RHYTHM, TAB_CROSS, TAB_ENGINE, TAB_MOD, TAB_MIX, TAB_SCENES, TAB_AUDIO, TAB_COUNT };
 
@@ -79,7 +79,8 @@ typedef struct {
     int tab;
     int sel[TAB_COUNT], scroll[TAB_COUNT], col[TAB_COUNT]; /* col: the settings pages' column (0 left, 1 right) */
     int radio_sel, radio_scroll;
-    int radio_view;           /* RV_*: the RADIO page AS LISTED, BY KIND or BY FORMAT */
+    int radio_view;      /* RV_*: the RADIO page AS LISTED, BY KIND, BY FORMAT or RECENT */
+    int lost_hop;        /* a station that drops and doesn't come back: wait for it (0) or hop on to the next (1) */
     int confirm_delete;
     int octave;
     int held[B_COUNT];
@@ -182,7 +183,7 @@ enum { MG_A, MG_B, MG_FX, MG_MASTER, MG_COUNT };
 enum { AR_H_DEV, AR_OUT, AR_IN, AR_OUTPAIR, AR_INPAIR, AR_MC, AR_BUFFER, AR_LATENCY, AR_H_LIVE,
        AR_GAIN, AR_INMODE, AR_HUM, AR_LOWCUT, AR_GATE, AR_H_CLOCK, AR_OUTPUT, AR_CLK_SIDE, AR_CLK_PPQN, AR_CLK_PULSE,
        AR_MIDI, AR_MIDI_START, AR_MIDI_START_OUT, AR_MIDI_IN_DIV, AR_MIDI_OUT_DIV, AR_H_REC, AR_REC, AR_REC_STEMS,
-       AR_REC_STATION, AR_H_MORE, AR_MIDIMAP, AR_LOG, AR_COUNT };
+       AR_REC_STATION, AR_REC_BACK, AR_H_STATIONS, AR_CHECK, AR_LOST, AR_H_MORE, AR_MIDIMAP, AR_LOG, AR_COUNT };
 
 /* ================================================================== input
  * The buttons, as SDL sees them: MustardOS's "muOS-Keys" controller, numbered as in MustardOS's own controller maps
@@ -277,6 +278,7 @@ void draw_param_full(int id, int x, int y, int chars);
 void grid_fix_sel(const Grid *g, int *row, int *col);
 int ar_param(int r);
 const char *ar_name(int r);
+void audio_row_value(int r, char *v, int n);
 int ar_header(int r);
 void audio_adjust(int r, int dir);
 void audio_press_a(int r);
@@ -376,7 +378,16 @@ void write_settings(int background);
 void save_settings(void);
 int load_settings(void);
 void save_stations(void);
-void learn_formats(void); /* a station heard playing keeps its format */
+void learn_formats(void);
+int move_station(int idx, int d);
+/* Station Lost on HOP: the station after cur in the scan pool that isn't dead, *skip past the ones tried before */
+int lost_hop_next(int cur, int *skip);       /* one place up (-1) or down (+1); returns where it is now */
+
+/* src/check.c: the station check */
+void check_toggle(void);
+void check_tick(Uint32 now);
+int check_running(void);
+void check_status(char *b, int n); /* a station heard playing keeps its format */
 int station_param(int o);
 void scan_cancel(int o);
 void tune_now(int o, int idx);
@@ -443,12 +454,19 @@ typedef struct {
     char url[2][512];  /* each voice's station, by URL ("" none) */
     int octave;
 } Snap;
-typedef struct { int change, glide, loop; } SceneSettings; /* scene_change_names, scene_glide_names; loop 0 / 1 */
+typedef struct {
+    int change, glide, loop;     /* scene_change_names, scene_glide_names; loop 0 / 1 */
+    int morph_from, morph_to;    /* the scene morph: between these two scenes (0-7) */
+    int morph_cc;                /* the MIDI CC that plays it (-1: none; 1, the mod wheel, by default) */
+} SceneSettings;
 typedef struct { int scene, bars; } SeqStep;               /* scene -1: the end; bars: an index into seq_bar_choices */
 
 extern Snap scenes[SCENES];
 extern int scene_cur, scene_pending;
 extern SceneSettings scn;
+extern float morph_amt;                 /* the scene morph: 0 all morph_from, 1 all morph_to */
+void morph_set(float a);                /* (applied by scenes_update) */
+int morph_ready(void);                  /* both its scenes are there and differ */
 extern SeqStep seq[SEQ_STEPS];
 extern int seq_on, seq_idx;
 extern const char *const scene_change_names[SCENE_CHANGES];
@@ -458,6 +476,8 @@ extern const int seq_bar_choices[SEQ_BARS];
 void snap_take(Snap *s);
 void snap_apply(const Snap *s);
 void undo_push(const char *what);
+void undo_watch(Uint32 now);            /* each frame: a single setting changed is a step of its own */
+void undo_sync(void);                   /* the settings changed in a way that isn't a step (taken in as they are) */
 void undo_do(void);
 void redo_do(void);
 int undo_count(void);
@@ -475,7 +495,7 @@ void scenes_load(const char *dir);
 
 /* ------------------------------------------------------------------ src/page_radio.c: the RADIO page */
 
-enum { RV_LIST, RV_KIND, RV_FORMAT, RV_COUNT };
+enum { RV_LIST, RV_KIND, RV_FORMAT, RV_RECENT, RV_COUNT };
 extern const char *const radio_view_names[RV_COUNT];
 void draw_radio_page(void);
 void radio_nav(int b);
@@ -483,6 +503,13 @@ void radio_set_view(int view);
 void radio_kind_cycle(void);
 int radio_view_row(int r);  /* for the tests: line r of the view, a station or -1 - g for group g's heading */
 int radio_view_groups(void);
+void radio_find_key(void);              /* the find keyboard's text changed: the first station with it in its name */
+void radio_find_open(void);             /* L2 + Y */
+/* the RECENT view: the last RECENT_MAX stations heard, newest first (kept in settings.cfg by URL) */
+#define RECENT_MAX 10
+void recent_push(const char *url);
+int recent_count(void);
+const char *recent_url(int k);          /* 0: the newest */
 
 /* ------------------------------------------------------------------ src/page_scenes.c: the SCENES page */
 
@@ -503,6 +530,7 @@ void draw_play_popup(void);
 /* ------------------------------------------------------------------ src/help.c: the controls overlay, quitting */
 
 void help_open(void);
+void scenes_help(char *name, int nn, char *what, int nw); /* the SCENES page's selection, for the help */
 void help_input(int b);
 void draw_help(void);
 void quit_ask(void);
@@ -512,6 +540,11 @@ void draw_quit(void);
 /* ------------------------------------------------------------------ src/rec.c: recording the output */
 
 extern int rec_stems, rec_station;
+enum { REC_BACKS = 4 };
+extern int rec_back;                    /* Record Back: OFF, 15, 30, 60 s (rec_back_secs) */
+extern const int rec_back_secs[REC_BACKS];
+void rec_back_setup(void);              /* after Record Back or Rec Stems change, and at start */
+float rec_back_seconds(void);           /* how much is kept now */
 int rec_active(void);
 int rec_wants_stems(void);
 float rec_seconds(void);

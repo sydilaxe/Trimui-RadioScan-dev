@@ -1,5 +1,5 @@
-/* Station list (stations.txt: "Name|URL|category|fav|format" per line, all but the first two optional; fav and the
- * format (mp3, aac, ogg) are words after the category, in either order; a URL can also be a local file:// .wav) and the online directory scanner
+/* Station list (stations.txt: "Name|URL|category|fav|format|dead" per line, all but the first two optional; fav, the
+ * format (mp3, aac, ogg, hls) and dead are words after the category, in any order; a URL can also be a local file:// .wav) and the online directory scanner
  * (radio-browser.info, a free community database of internet radio stations). */
 #ifndef STATIONS_H
 #define STATIONS_H
@@ -13,11 +13,12 @@ typedef struct {
     int cat;       /* CAT_ANY / CAT_VOICE / CAT_MUSIC / CAT_SOUND (see dsp.h) */
     int fav;       /* a favourite: "Name|URL|category|fav" (radio scan can keep to them) */
     int fmt;       /* SFMT_*: what it was heard to be (or the directory said), 0 if not known; see station_format */
+    int dead;      /* the last station check found it silent: "|dead" (the next check that hears it clears it) */
 } Station;
 
 /* a station's format, for the RADIO page's groups: a stream's codec, a file, or a live feed */
-enum { SFMT_UNKNOWN, SFMT_MP3, SFMT_AAC, SFMT_OGG, SFMT_FILE, SFMT_LIVE, SFMT_COUNT };
-extern const char *const sfmt_names[SFMT_COUNT]; /* "?", "MP3", "AAC", "OGG", "WAV", "LIVE" */
+enum { SFMT_UNKNOWN, SFMT_MP3, SFMT_AAC, SFMT_OGG, SFMT_FILE, SFMT_LIVE, SFMT_HLS, SFMT_COUNT };
+extern const char *const sfmt_names[SFMT_COUNT]; /* "?", "MP3", "AAC", "OGG", "WAV", "LIVE", "HLS" */
 int station_format(const Station *s);        /* s->fmt if known, else what the URL says (station_url_format) */
 int station_url_format(const char *url);     /* file://, input://, link://, or a codec named in the URL; else 0 */
 int sfmt_from_codec(const char *codec);      /* a decoder's or the directory's codec name ("HE-AAC", "OPUS"...) */
@@ -27,7 +28,9 @@ typedef struct {
     int count;
 } StationList;
 
-int stations_load(StationList *l, const char *path);   /* returns count, -1 if file missing */
+int stations_load(StationList *l, const char *path);
+/* swap stations i and j (moving one up or down the list) */
+void stations_swap(StationList *l, int i, int j);   /* returns count, -1 if file missing */
 int stations_save(const StationList *l, const char *path);
 int stations_add(StationList *l, const char *name, const char *url, int cat); /* index, or -1 */
 int category_from_text(const char *s);     /* "voice"/"music"/"sound" (or genre tags) -> CAT_* */
