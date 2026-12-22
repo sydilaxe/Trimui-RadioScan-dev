@@ -32,12 +32,19 @@ void audio_unlock(void)
 
 float bufA[4096], bufB[4096], bufO[4096], bufN[4096], bufIn[4096], bufIn2[4096];
 
-/* MULTICHANNEL (the AUDIO page, kept in settings.cfg): off, the mix on the Out Channels pair and both voices' live
- * input from the In Channels pair, as before; on, 1-2 the mix, 3-4 voice A, 5-6 voice B, 7-8 the morph output, and
- * each voice's live input its own pair or mono channel (in_choice, route.h's RT_INPUTS). The main thread builds the
- * table (route_update) and hands it over through route_box; the audio thread takes a copy each callback */
-int mc_on, in_choice[2];
-static RouteBox route_box;
+/* ROUTING (brickio's routing page, route.h; the AUDIO page's Routing row and the audio pop-up open it; kept in
+ * routing.txt beside settings.cfg): OFF, the mix on the Out Channels pair and both voices' live input from the In
+ * Channels pair, as before; STEMS, 3-4 voice A, 5-6 voice B, 7-8 the morph output; or each lane as the page sets it.
+ * The main thread changes it and publishes it (route_box); the audio thread follows it (UarFollow) and makes the plan
+ * for the interface each callback. The pop-up's pairs reach it through rt_in_pair / rt_out_pair */
+UarRouting routing;
+static UarBox route_box;
+static atomic_int rt_in_pair, rt_out_pair;
+int lg_mc, lg_in[2] = {-1, -1}; /* settings.cfg's MULTICHANNEL before the page, read once */
+static void rt_changed(void *ud);
+static void rt_channels(UarChannels *c, void *ud);
+UarPage rpage = {"ROUTING", "RadioScan", rt_lane_info, RT_LANES, &routing, rt_preset, RT_PRESETS, NULL, rt_channels,
+                 rt_changed, NULL, "The voices and the morph stay in the mix too.", NULL, 0, 0};
 
 const char *const in_mode_names[IN_MODES] = {"STEREO", "LEFT ONLY", "RIGHT ONLY", "MONO (L+R)"};
 const char *const in_hum_names[3] = {"OFF", "50 Hz", "60 Hz"};
@@ -277,12 +284,12 @@ void make_sound(const float *in, float *outf, int16_t *outs, int frames, const M
         float *stem[3] = {NULL, NULL, NULL};
         if (mc) {
             int same;
-            unsigned has = rt_gather(&mc->r, mc->in ? mc->in + (size_t)done * (size_t)mc->in_ch : NULL, mc->in_ch, n,
+            unsigned has = rt_gather(&mc->pl, mc->in ? mc->in + (size_t)done * (size_t)mc->in_ch : NULL, mc->in_ch, n,
                                      bufG[0], bufG[1], &same);
             if (same) live_prepare(has & 1 ? bufG[0] : NULL, n);
             else live_stage(0, has & 1 ? bufG[0] : NULL, n), live_stage(1, has & 2 ? bufG[1] : NULL, n);
             for (int k = 0; k < 3; k++)
-                if (mc->r.mc && (mc->lanes & 1u << (RT_A + k))) stem[k] = bufSt[k];
+                if (mc->lanes & 1u << (RT_A + k)) stem[k] = bufSt[k];
         } else
             live_prepare(in ? in + done * 2 : NULL, n);
         if (rec_wants_stems()) /* recording the stems: the synth makes them even where no output takes them */
@@ -302,8 +309,8 @@ void make_sound(const float *in, float *outf, int16_t *outs, int frames, const M
                 o[i] = v > 1.0f ? 1.0f : v < -1.0f ? -1.0f : v;
             }
             if (mc) {
-                const float *lane[RT_LANES] = {NULL, stem[0], stem[1], stem[2]};
-                rt_scatter(&mc->r, o, lane, n, mc->out + (size_t)done * (size_t)mc->out_ch, mc->out_ch);
+                const float *lane[RT_LANES] = {stem[0], stem[1], stem[2]};
+                rt_scatter(&mc->pl, o, lane, n, mc->out + (size_t)done * (size_t)mc->out_ch, mc->out_ch);
             }
         } else if (pure) { /* RAW alone: straight to 16 bits, no dither */
             int16_t *out = outs + done * 2;
@@ -373,8 +380,12 @@ void bio_process_mc(const float *in, int in_ch, float *out, int out_ch, int fram
     static float mix[8192 * 2];   /* the stereo mix */
     if (frames > 8192) frames = 8192;
     McIo io = {have_input && in_ch > 0 ? in : NULL, in_ch, out, out_ch};
-    rt_box_take(&route_box, &io.r);
-    io.lanes = rt_lanes_live(&io.r, out_ch);
+    static UarFollow fol;
+    float g0, g1;
+    uar_follow(&fol, &route_box, frames, audio_rate, &g0, &g1);
+    uar_resolve(&io.pl, &fol.cur, RT_LANES, NULL, io.in ? in_ch : 0, out_ch,
+                atomic_load_explicit(&rt_in_pair, memory_order_relaxed), atomic_load_explicit(&rt_out_pair, memory_order_relaxed));
+    io.lanes = rt_lanes_live(&io.pl);
     uint64_t perf_t0 = perf_audio_begin(frames);
     aclock_request(perf_t0, frames);
     aud_calls++;
@@ -383,39 +394,69 @@ void bio_process_mc(const float *in, int in_ch, float *out, int out_ch, int fram
     aclock_made(frames, synth_position(syn), synth_steps_per_frame(syn));
     pthread_mutex_unlock(&dev_mx);
     int n = frames;
+    if (g0 < 1.f || g1 < 1.f) /* a change of routing: out over 10 ms, changed while silent, back in over 10 ms */
+        for (int i = 0; i < n; i++) {
+            float g = g0 + (g1 - g0) * (float)i / (float)n;
+            for (int c = 0; c < out_ch; c++) out[i * out_ch + c] *= g;
+        }
     for (int i = 0; i < n * 2; i++) s16[i] = (int16_t)lrintf(mix[i] * 32767.0f);
     perf_audio_output(s16, n);
     ringleds_audio(s16, n);
     perf_audio_end(perf_t0);
 }
 
-/* main thread: the routing table for the settings now (MULTICHANNEL, each voice's input, the AUDIO page's pairs), handed
- * to the audio thread when it changes; called each frame (bio_tick) and when a setting changes. The first call, before
- * ua_start, sets it up with the pairs at 1-2 */
+/* main thread, each frame (bio_tick) and before the first callback: the pop-up's pairs, for the audio thread's plan */
 void route_update(void)
 {
-    static Route last;
-    static int have, pending;
+    static int published, calls;
+    if (!published) uar_box_publish(&route_box, &routing), published = 1;
     int ip = 0, op = 0;
-    if (have && use_bio) {
+    if (use_bio && calls++) { /* (the first, before ua_start: 1-2) */
         UaStatus a;
         ua_status(&a);
         ip = a.in_pair, op = a.out_pair;
     }
-    Route r;
-    rt_build(&r, mc_on, ip, op, in_choice);
-    int first = !have;
-    if (first) rt_box_init(&route_box, &r), have = 1;
-    else if (!pending && !memcmp(&r, &last, sizeof r)) return;
-    else pending = !rt_box_publish(&route_box, &r); /* the audio thread still on the one before: again next frame */
-    if (!pending && (first ? r.mc : r.mc != last.mc || memcmp(r.in, last.in, sizeof r.in))) {
-        char ia[8], ib[8];
-        perf_log("AUDIO", "multichannel %s%s%s%s%s", r.mc ? "on: 1-2 mix, 3-4 voice A, 5-6 voice B, 7-8 morph; inputs A " : "off",
-                 r.mc ? rt_input_name(in_choice[0], ia, sizeof ia) : "", r.mc ? ", B " : "",
-                 r.mc ? rt_input_name(in_choice[1], ib, sizeof ib) : "", "");
-    }
-    if (!pending) last = r;
+    atomic_store_explicit(&rt_in_pair, ip, memory_order_relaxed);
+    atomic_store_explicit(&rt_out_pair, op, memory_order_relaxed);
 }
+static void routing_path(char *b, int n)
+{
+    snprintf(b, (size_t)n, "%s", settings_path);
+    char *sl = strrchr(b, '/');
+    snprintf(sl ? sl + 1 : b, (size_t)(n - (sl ? sl + 1 - b : 0)), "routing.txt");
+}
+static void rt_changed(void *ud)
+{
+    (void)ud;
+    char path[PATH_MAX + 16];
+    uar_box_publish(&route_box, &routing);
+    routing_path(path, sizeof path);
+    uar_save(&rpage, path);
+    char a[16], b[16];
+    snprintf(a, sizeof a, "%s", uar_in_name(routing.l[RT_A].in)), snprintf(b, sizeof b, "%s", uar_in_name(routing.l[RT_B].in));
+    perf_log("AUDIO", "routing %s: A %s > %s, B %s > %s, morph > %s", uar_page_preset_name(&rpage), a,
+             uar_out_name(routing.l[RT_A].out), b, uar_out_name(routing.l[RT_B].out), uar_out_name(routing.l[RT_X].out));
+}
+static void rt_channels(UarChannels *c, void *ud)
+{
+    (void)ud;
+    memset(c, 0, sizeof *c);
+    if (!use_bio) return;
+    UaStatus a;
+    ua_status(&a);
+    c->in_ch = a.in_name[0] ? a.in_ch : 0, c->out_ch = a.out_ch, c->in_pair = a.in_pair, c->out_pair = a.out_pair;
+}
+/* routing.txt, or settings.cfg's MULTICHANNEL as it was before the page */
+void routing_load(void)
+{
+    char path[PATH_MAX + 16];
+    routing_path(path, sizeof path);
+    rt_default(&routing);
+    if (!uar_load(&rpage, path)) rt_legacy(&routing, lg_mc, lg_in), uar_page_fix(&rpage);
+    uar_box_publish(&route_box, &routing);
+}
+
+/* ------------------------------------------------------------------ event log
 
 /* ------------------------------------------------------------------ event log
  * What the player does (button presses with the screen they were on, settings as they settle, stations starting

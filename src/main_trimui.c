@@ -404,6 +404,7 @@ static void render(void)
     else if (ui.overlay == OV_UPDATE) draw_update();
     else if (ui.overlay == OV_HELP) draw_help();
     else if (ui.overlay == OV_QUIT) draw_quit();
+    if (uar_page_is_open(&rpage)) rpage_draw();
     if (uap_is_open()) pop_draw();
     draw_toast();
 }
@@ -686,6 +687,12 @@ int main(int argc, char **argv)
         if (!strcmp(shot_view, "scan")) ui.overlay = OV_SCANMENU;
         if (!strcmp(shot_view, "audio")) uap_open(1);
         if (!strcmp(shot_view, "audiolow")) ui.tab = TAB_AUDIO, ui.sel[TAB_AUDIO] = AR_COUNT - 1; /* scrolled to the end */
+        if (!strcmp(shot_view, "routing")) { /* the routing page: STEMS, voice B on mono 5 */
+            ui.tab = TAB_AUDIO, ui.sel[TAB_AUDIO] = AR_MC;
+            uar_page_apply(&rpage, RT_P_STEMS);
+            routing.l[RT_B].in = UAR_IN_CH + 4;
+            uar_page_open(&rpage, 1);
+        }
         if (!strcmp(shot_view, "update")) { /* the prompt, as if v9.9.9 were out */
             UpdateStatus *u = (UpdateStatus *)update_status();
             snprintf(u->latest, sizeof u->latest, "9.9.9");

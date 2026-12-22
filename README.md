@@ -301,12 +301,11 @@ the ENGINE page still sets its character (echo feedback, reverb length, how hard
 **AUDIO page:** the sound devices and the live input, as TrimFX's SETUP. Up / Down choose a row, Left / Right
 change it, A runs the latency test or puts the MIDI map back. **Output** and **Input**: AUTO (a USB interface
 first, else the speaker and no input) or a device by name, kept across restarts and hot-plugs in `audio.txt`.
-**Out / In Channels**: the pair of a multichannel interface (1-2, 3-4...); with Multichannel on, only the latency
-test uses them. **Multichannel** (OFF by default, see [Multichannel](#multichannel)): ON sends voice A, voice B and
-the morph output to channels of their own. **Buffer**: AUTO (small, growing a step
+**Out / In Channels**: the pair of a multichannel interface (1-2, 3-4...). **Routing** (OFF by default, see
+[Routing](#routing)): Left / Right choose a preset (OFF, STEMS), A opens the routing page, where voice A, voice B
+and the morph output can have channels of their own. **Buffer**: AUTO (small, growing a step
 if the output runs dry) or 64 to 2048 frames, kept for each interface. **Latency Test**: with a cable from the
-output to the input, A measures the round trip. Then the live input (see [Live input](#live-input)): **Voice A Input**
-and **Voice B Input** (with Multichannel on: the pair or mono channel each voice's INPUT station hears), **In Gain**
+output to the input, A measures the round trip. Then the live input (see [Live input](#live-input)): **In Gain**
 (-24 to +24 dB, hold L2 for 1 dB steps), **In Channels Used** (STEREO, LEFT ONLY, RIGHT ONLY or MONO), **Hum Filter**, **Low Cut** and
 **Noise Gate**, with a meter beside the heading. **CLOCK OUT AND MIDI CLOCK**: Output, Clock On, PPQN and Pulse Width
 (see [Clock out](#clock-out-mono--clock)), then MIDI Clock, Start/Stop, Start Out, In Div and Out Div (see
@@ -323,11 +322,10 @@ interface that needed more) as that interface's own. **AUDIO MODE** (the process
 the audio cores): OFF at once, ON from the next start. **DRIVER**: brickio's newer USB audio driver (NEW) or the
 kernel's own (BUILT-IN), from the next start. **CLOCK** (only for an interface with more than one clock source,
 such as the MCHStreamer: its own, or its ADAT input's) chooses it, kept for that interface; "CLOCK ... NOT LOCKED"
-shows as a note when the chosen one isn't locked. Then the **LIVE INPUT** rows: **MULTICHANNEL**, **VOICE A IN** and
-**VOICE B IN** (the AUDIO page's, kept in `settings.cfg`), gain, channels used, hum filter, low cut and gate.
-To keep the pop-up short, only MULTICHANNEL and IN GAIN show at first: A on MULTICHANNEL shows the two voices'
-inputs under it, A on IN GAIN the input's stage (channels used, hum filter, low cut, gate), and A again hides
-them. The
+shows as a note when the chosen one isn't locked. Then **ROUTING** (the routing preset: Left / Right step it, A
+closes the pop-up and opens the routing page) and the **LIVE INPUT** rows: gain, channels used, hum filter, low cut
+and gate. To keep the pop-up short, only IN GAIN shows at first: A on it shows the input's stage (channels used,
+hum filter, low cut, gate), and A again hides it. The
 other choices are kept in `audio.txt` for the next time; `RS_TUNE`, `RS_DRIVER` and `RS_BUFFER` in
 `launch.sh` still win. A tap of MENU is still the first half of quitting, now when it's let go.
 
@@ -529,30 +527,38 @@ and its next three harmonics (over 45 dB down, the music around them untouched),
 240) takes rumble and DC, and **Noise Gate** (-72 to -30 dB) shuts what hum or hiss is left between phrases (2 ms
 open, held 100 ms, closing over 80 ms).
 
-## Multichannel
+## Routing
 
-With **AUDIO → Multichannel** OFF (the default), RadioScan sounds and behaves as before on any interface: the mix
-on the Out Channels pair (1-2 unless chosen), and both voices' INPUT station hearing the In Channels pair. Turn it ON
-with a multichannel interface (an MCHStreamer over ADAT, a MixPre-6 II) and every part has channels of its own,
-for a mixer or a recorder:
+RadioScan's routing is brickio's routing page, the same page as in TrimFX and the other TrimUI apps. Open it with A on
+**AUDIO → Routing** or on the audio pop-up's **ROUTING** row. Up / Down choose a row, Left / Right (or Y / X, A)
+change it, B closes it, and MENU opens the audio pop-up over it. The page starts with **PRESET**:
 
-| Out | ON |
+- **OFF** (the default): RadioScan sounds and behaves as before on any interface. The mix goes on the Out Channels
+  pair (1-2 unless chosen), and both voices' INPUT station hear the In Channels pair.
+- **STEMS**, with a multichannel interface (an MCHStreamer over ADAT, a MixPre-6 II), gives every part channels of
+  its own, for a mixer or a recorder:
+
+| Out | STEMS |
 |---|---|
-| 1-2 | the mix, as you hear it (every effect, volume, limiter) |
+| Out Channels (1-2) | the mix, as you hear it (every effect, volume, limiter) |
 | 3-4 | voice A |
 | 5-6 | voice B |
 | 7-8 | the morph output: what the cross-modulation (vocode, ring mod, spectral morph) adds to the voices |
 
+Under the preset, each lane (**VOICE A**, **VOICE B**, **MORPH**) has its own rows. **OUT** is the main mix only, a
+pair or one channel. **IN** (the voices only) is the input its INPUT station hears: the main input, off, a pair (1-2 to
+7-8) to its left and right, or one channel (1 to 8) to both sides. **MONO IN** sums a pair to one. Changing a row
+makes the preset CUSTOM. The voices and the morph always stay in the mix too, so the page shows no IN MAIN MIX row.
+
 The voices and the morph output come from before the shared effects (filter, fold, echo, space, limiter): each
 voice after its rhythm, drive, level, mute and pan, so 3-8 together are the engine's dry mix; FM bends the voice it
 modulates, so it is heard in that voice. They follow **Volume** and the start / stop and clean-slate fades, and
-fall silent in RAW. An interface with fewer channels gets what fits (4 channels: the mix and voice A; the speaker
-and any stereo interface: the mix alone, as with Multichannel off) and the rest are still in the mix.
+fall silent in RAW. A lane whose channels the interface hasn't got stays in the mix only, and an input the interface
+hasn't got is silent (the page says so). A change of routing dips the sound for 10 ms instead of clicking. Half a pair
+(a 3-channel interface) gets the lane in mono.
 
-Each voice also chooses the input its INPUT station hears, **Voice A Input** and **Voice B Input**: a pair (1-2,
-3-4, 5-6, 7-8) to its left and right, or one channel (1 to 8) to both sides; the live input stage (gain, channels
-used, hum filter, low cut, gate) works on each. An input the interface hasn't is silent, and its row says "not on
-this interface". All three are kept in `settings.cfg` (`multichannel`, `in_a`, `in_b`); everything runs at 48 kHz.
+The routing is kept in `routing.txt` beside `settings.cfg`, one line a lane (`VOICE A=in:3-4 out:3-4 keep`). The
+first time, the old `multichannel`, `in_a` and `in_b` settings are read into it. Everything runs at 48 kHz.
 
 ## Wi-Fi sync
 
@@ -654,7 +660,7 @@ pressed and `RS_JOYMAP=F1=..,F2=..` moves them.
 | `src/midimap.c`, `src/midi.c` | The CC map and MIDI learn; USB MIDI on brickio |
 | `src/app.h` | What the files above share |
 | `src/dsp.c`, `src/stream.c`, `src/stations.c`, `src/net.c`, `src/update.c` | The synth, the streams, the station list, HTTP(S) and the updater, shared with the Miyoo version |
-| `src/route.c`, `src/ringleds.c` | The multichannel routing; the Brick Pro's lights |
+| `src/route.c`, `src/ringleds.c` | The routing (brickio's routing page); the Brick Pro's lights |
 | `src/main_test.c` | `--render` and the test modes CI runs |
 | `lib/brickio/` | The TrimUI apps' shared USB audio, MIDI, clock, link and log (a copy; see above) |
 
@@ -695,10 +701,10 @@ d-pad reaching every setting, X / B and L2's fine steps, the dice on one column'
 PLAY's d-pad round the six rings, with X, B, Y, A and L2 + A on a ring, START + A both ways, and that `settings.cfg`
 keeps the page, the ring and each page's row.
 
-`radioscan --routetest` checks Multichannel's routing: the layouts on 2, 4 and 8 channel interfaces (a lane past the
-interface's channels dropped, nothing written past them), mono and pair inputs, an input past the interface's
-channels silent, the hand-over of a new routing to the audio thread, and that Multichannel off gives exactly the same
-samples as the stereo path before it.
+`radioscan --routetest` checks the routing: the OFF and STEMS presets on 1 to 8 channel interfaces (a lane past
+the interface's channels kept in the mix only, nothing written past them), mono and pair inputs, an input past the
+interface's channels silent, the old `multichannel` settings read into the page, the hand-over of a new routing to
+the audio thread and its dip, and that OFF gives exactly the same samples as the stereo path before it.
 
 `radioscan --update [--force]` checks for a newer release and installs it into `RADIOSCAN_DIR`, the way the app
 does. `tools/fake_github.py` serves a local zip as GitHub's latest release, redirect and all; point

@@ -854,10 +854,10 @@ int input_test(void)
     return !ok;
 }
 
-/* --routetest: MULTICHANNEL's routing (route.c) and the every-channel sound path. The layouts on 2, 4 and 8 channel
- * interfaces, nothing written past out_ch, mono and pair inputs, an input past in_ch silent, the off setting exactly
- * brickio's own stereo rules, the table's hand-over, the stems leaving the mix as it was, and the whole sound path
- * with MULTICHANNEL off giving the same samples as the stereo path before it */
+/* --routetest: the routing (route.c, on brickio's routing page) and the every-channel sound path. The presets on 1 to 8
+ * channel interfaces, nothing written past out_ch, mono and pair inputs, an input past in_ch silent, OFF exactly
+ * brickio's own stereo rules, the hand-over and its dip, settings.cfg's MULTICHANNEL read into the page, the stems
+ * leaving the mix as it was, and the whole sound path with OFF giving the same samples as the stereo path before it */
 #define RT_FR 64
 static int rt_check(const char *what, int ok)
 {
@@ -865,16 +865,22 @@ static int rt_check(const char *what, int ok)
     return ok;
 }
 /* the mix (lane 0) and the stems (1-3) as constants, scattered onto out_ch channels; the buffer's guard past them */
-static int rt_scatter_case(const Route *r, int och, const float *want)
+static void rt_plan(UarPlan *p, const UarRouting *r, int ich, int och, int in_pair, int out_pair)
 {
+    uar_resolve(p, r, RT_LANES, NULL, ich, och, in_pair, out_pair);
+}
+static int rt_scatter_case(const UarRouting *r, int out_pair, int och, const float *want)
+{
+    UarPlan p;
+    rt_plan(&p, r, 2, och, 0, out_pair);
     static float mix[RT_FR * 2], st[3][RT_FR * 2], out[RT_FR * 16 + 16];
     for (int i = 0; i < RT_FR; i++) {
         mix[i * 2] = 0.1f, mix[i * 2 + 1] = 0.2f;
         for (int k = 0; k < 3; k++) st[k][i * 2] = 0.3f + 0.2f * k, st[k][i * 2 + 1] = 0.4f + 0.2f * k;
     }
     for (size_t i = 0; i < sizeof out / sizeof out[0]; i++) out[i] = i < (size_t)RT_FR * (size_t)och ? 0.f : 9.f;
-    const float *lane[RT_LANES] = {NULL, st[0], st[1], st[2]};
-    rt_scatter(r, mix, lane, RT_FR, out, och);
+    const float *lane[RT_LANES] = {st[0], st[1], st[2]};
+    rt_scatter(&p, mix, lane, RT_FR, out, och);
     int ok = 1;
     for (int i = 0; i < RT_FR; i++)
         for (int c = 0; c < och; c++) ok &= fabsf(out[i * och + c] - want[c]) < 1e-6f;
@@ -882,13 +888,15 @@ static int rt_scatter_case(const Route *r, int och, const float *want)
     return ok;
 }
 /* in_ch channels, channel c carrying (c + 1) / 10; what voice A and B hear (their first frame's left and right) */
-static unsigned rt_gather_case(const Route *r, int ich, float *al, float *ar, float *bl, float *br, int *same)
+static unsigned rt_gather_case(const UarRouting *r, int in_pair, int ich, float *al, float *ar, float *bl, float *br, int *same)
 {
+    UarPlan p;
+    rt_plan(&p, r, ich, 2, in_pair, 0);
     static float in[RT_FR * 16], a[RT_FR * 2], b[RT_FR * 2];
     for (int i = 0; i < RT_FR; i++)
         for (int c = 0; c < ich; c++) in[i * ich + c] = (c + 1) / 10.0f;
     memset(a, 0, sizeof a), memset(b, 0, sizeof b);
-    unsigned has = rt_gather(r, ich > 0 ? in : NULL, ich, RT_FR, a, b, same);
+    unsigned has = rt_gather(&p, ich > 0 ? in : NULL, ich, RT_FR, a, b, same);
     const float *bb = *same ? a : b;
     *al = has & 1 ? a[2] : 0, *ar = has & 1 ? a[3] : 0, *bl = has & 2 ? bb[2] : 0, *br = has & 2 ? bb[3] : 0;
     return has;
@@ -925,7 +933,7 @@ static void rt_run(McIo *io, int blocks, float *mix, float *dev)
         if (io) {
             io->in = io->in_ch == 2 ? in2 : in8;
             io->out = dev + (size_t)b * 256 * (size_t)io->out_ch;
-            io->lanes = rt_lanes_live(&io->r, io->out_ch);
+            io->lanes = rt_lanes_live(&io->pl);
             make_sound(NULL, mix + b * 256 * 2, NULL, 256, io);
         } else
             make_sound(in2, mix + b * 256 * 2, NULL, 256, NULL);
@@ -1123,80 +1131,98 @@ int ui_test(void)
 int route_test(void)
 {
     audio_rate = 48000;
-    int ok = 1, ic[2] = {0, 0};
-    Route r;
-    /* the layouts: on, 1-2 mix, 3-4 A, 5-6 B, 7-8 morph; a lane past out_ch dropped */
-    rt_build(&r, 1, 0, 0, ic);
+    int ok = 1;
+    UarRouting r;
+    UarPlan p;
+    UarPage pg = rpage;
+    pg.r = &r, pg.changed = NULL, pg.channels = NULL;
+    /* the presets: OFF, STEMS (1-2 mix, 3-4 A, 5-6 B, 7-8 morph); a lane past out_ch stays in the mix only */
+    rt_default(&r);
+    ok &= rt_check("the default is OFF", uar_page_which(&pg) == RT_P_OFF);
+    uar_page_apply(&pg, RT_P_STEMS);
+    ok &= rt_check("STEMS", uar_page_which(&pg) == RT_P_STEMS && r.l[RT_X].out == UAR_OUT_PAIR + 3 && r.l[RT_A].keep);
     const float on8[8] = {0.1f, 0.2f, 0.3f, 0.4f, 0.5f, 0.6f, 0.7f, 0.8f};
     const float on4[4] = {0.1f, 0.2f, 0.3f, 0.4f}, on2[2] = {0.1f, 0.2f}, on6[6] = {0.1f, 0.2f, 0.3f, 0.4f, 0.5f, 0.6f};
-    const float on3[3] = {0.1f, 0.2f, 0.3f}, mono[1] = {0.15f};
-    ok &= rt_check("layout on, 8 ch: mix, A, B, morph", rt_scatter_case(&r, 8, on8) && rt_lanes_live(&r, 8) == 15);
-    ok &= rt_check("layout on, 6 ch: the morph dropped", rt_scatter_case(&r, 6, on6) && rt_lanes_live(&r, 6) == 7);
-    ok &= rt_check("layout on, 4 ch: B and the morph dropped", rt_scatter_case(&r, 4, on4) && rt_lanes_live(&r, 4) == 3);
-    ok &= rt_check("layout on, 3 ch: A's left alone, nothing past ch 3", rt_scatter_case(&r, 3, on3));
-    ok &= rt_check("layout on, 2 ch (the speaker): the mix alone", rt_scatter_case(&r, 2, on2) && rt_lanes_live(&r, 2) == 1);
-    ok &= rt_check("layout on, 1 ch: the mix summed", rt_scatter_case(&r, 1, mono) && rt_lanes_live(&r, 1) == 1);
-    /* off: the mix on the Out Channels pair, the stems nowhere; a pair the interface hasn't falls back to 1-2 */
-    rt_build(&r, 0, 0, 1, ic);
+    const float on3[3] = {0.1f, 0.2f, 0.35f}, mono[1] = {0.15f};
+    rt_plan(&p, &r, 0, 8, 0, 0);
+    ok &= rt_check("stems, 8 ch: mix, A, B, morph", rt_scatter_case(&r, 0, 8, on8) && rt_lanes_live(&p) == 7);
+    rt_plan(&p, &r, 0, 6, 0, 0);
+    ok &= rt_check("stems, 6 ch: the morph in the mix only", rt_scatter_case(&r, 0, 6, on6) && rt_lanes_live(&p) == 3);
+    rt_plan(&p, &r, 0, 4, 0, 0);
+    ok &= rt_check("stems, 4 ch: B and the morph in the mix only", rt_scatter_case(&r, 0, 4, on4) && rt_lanes_live(&p) == 1);
+    ok &= rt_check("stems, 3 ch: A on 3 alone, (L + R) / 2, nothing past ch 3", rt_scatter_case(&r, 0, 3, on3));
+    rt_plan(&p, &r, 0, 2, 0, 0);
+    ok &= rt_check("stems, 2 ch (the speaker): the mix alone", rt_scatter_case(&r, 0, 2, on2) && rt_lanes_live(&p) == 0);
+    rt_plan(&p, &r, 0, 1, 0, 0);
+    ok &= rt_check("stems, 1 ch: the mix summed", rt_scatter_case(&r, 0, 1, mono) && rt_lanes_live(&p) == 0);
+    /* OFF: the mix on the Out Channels pair, the stems nowhere; a pair the interface hasn't falls back to 1-2 */
+    rt_default(&r);
     const float off4[4] = {0, 0, 0.1f, 0.2f}, off8[8] = {0, 0, 0.1f, 0.2f, 0, 0, 0, 0};
-    ok &= rt_check("off, pair 3-4 on 4 and 8 ch", rt_scatter_case(&r, 4, off4) && rt_scatter_case(&r, 8, off8));
-    ok &= rt_check("off, pair 3-4 on 2 ch: on 1-2", rt_scatter_case(&r, 2, on2));
-    ok &= rt_check("off, mono interface: summed", rt_scatter_case(&r, 1, mono));
-    rt_build(&r, 0, 0, 0, ic);
+    ok &= rt_check("off, pair 3-4 on 4 and 8 ch", rt_scatter_case(&r, 1, 4, off4) && rt_scatter_case(&r, 1, 8, off8));
+    ok &= rt_check("off, pair 3-4 on 2 ch: on 1-2", rt_scatter_case(&r, 1, 2, on2));
+    ok &= rt_check("off, mono interface: summed", rt_scatter_case(&r, 1, 1, mono));
     const float off_8[8] = {0.1f, 0.2f, 0, 0, 0, 0, 0, 0};
-    ok &= rt_check("off on 8 ch: 1-2 only", rt_scatter_case(&r, 8, off_8));
+    ok &= rt_check("off on 8 ch: 1-2 only", rt_scatter_case(&r, 0, 8, off_8));
 
     /* the inputs: a pair to left and right, a mono channel to both sides, past in_ch silent */
     float al, ar, bl, br;
     int same;
-    ic[0] = rt_input_parse("3"), ic[1] = rt_input_parse("5-6");
-    rt_build(&r, 1, 0, 0, ic);
-    unsigned has = rt_gather_case(&r, 8, &al, &ar, &bl, &br, &same);
+    uar_page_apply(&pg, RT_P_STEMS);
+    r.l[RT_A].in = (unsigned char)rt_input_parse("3"), r.l[RT_B].in = (unsigned char)rt_input_parse("5-6");
+    unsigned has = rt_gather_case(&r, 0, 8, &al, &ar, &bl, &br, &same);
     ok &= rt_check("input A mono 3, B pair 5-6 on 8 ch",
                    has == 3 && !same && near(al, 0.3f) && near(ar, 0.3f) && near(bl, 0.5f) && near(br, 0.6f));
-    has = rt_gather_case(&r, 4, &al, &ar, &bl, &br, &same);
+    has = rt_gather_case(&r, 0, 4, &al, &ar, &bl, &br, &same);
     ok &= rt_check("on 4 ch: A hears 3, B (5-6) silent", has == 1 && near(al, 0.3f) && bl == 0 && br == 0);
-    has = rt_gather_case(&r, 2, &al, &ar, &bl, &br, &same);
+    has = rt_gather_case(&r, 0, 2, &al, &ar, &bl, &br, &same);
     ok &= rt_check("on 2 ch: both silent", has == 0 && al == 0 && bl == 0);
-    ic[0] = rt_input_parse("7-8"), ic[1] = rt_input_parse("7-8");
-    rt_build(&r, 1, 0, 0, ic);
-    has = rt_gather_case(&r, 8, &al, &ar, &bl, &br, &same);
+    r.l[RT_A].in = r.l[RT_B].in = (unsigned char)rt_input_parse("7-8");
+    has = rt_gather_case(&r, 0, 8, &al, &ar, &bl, &br, &same);
     ok &= rt_check("both on 7-8: one input, shared", has == 3 && same && near(al, 0.7f) && near(ar, 0.8f) && near(br, 0.8f));
-    has = rt_gather_case(&r, 7, &al, &ar, &bl, &br, &same);
+    has = rt_gather_case(&r, 0, 7, &al, &ar, &bl, &br, &same);
     ok &= rt_check("7-8 on 7 ch: channel 7 to both sides", has == 3 && near(al, 0.7f) && near(ar, 0.7f));
-    ic[0] = rt_input_parse("1-2"), ic[1] = rt_input_parse("2");
-    rt_build(&r, 1, 0, 0, ic);
-    has = rt_gather_case(&r, 1, &al, &ar, &bl, &br, &same);
+    r.l[RT_A].in = (unsigned char)rt_input_parse("1-2"), r.l[RT_B].in = (unsigned char)rt_input_parse("2");
+    has = rt_gather_case(&r, 0, 1, &al, &ar, &bl, &br, &same);
     ok &= rt_check("mono interface: 1-2 is channel 1 both sides, 2 silent", has == 1 && near(al, 0.1f) && near(ar, 0.1f));
-    has = rt_gather_case(&r, 0, &al, &ar, &bl, &br, &same);
+    has = rt_gather_case(&r, 0, 0, &al, &ar, &bl, &br, &same);
     ok &= rt_check("no input: nothing heard", has == 0);
-    rt_build(&r, 0, 2, 0, ic); /* off: the In Channels pair (5-6) for both; a pair the interface hasn't, 1-2 */
-    has = rt_gather_case(&r, 8, &al, &ar, &bl, &br, &same);
+    rt_default(&r); /* off: the In Channels pair (5-6) for both; a pair the interface hasn't, 1-2 */
+    has = rt_gather_case(&r, 2, 8, &al, &ar, &bl, &br, &same);
     int off_in = has == 3 && same && near(al, 0.5f) && near(ar, 0.6f);
-    has = rt_gather_case(&r, 2, &al, &ar, &bl, &br, &same);
+    has = rt_gather_case(&r, 2, 2, &al, &ar, &bl, &br, &same);
     off_in &= has == 3 && near(al, 0.1f) && near(ar, 0.2f);
-    has = rt_gather_case(&r, 1, &al, &ar, &bl, &br, &same);
+    has = rt_gather_case(&r, 2, 1, &al, &ar, &bl, &br, &same);
     off_in &= has == 3 && near(al, 0.1f) && near(ar, 0.1f);
     ok &= rt_check("off: the In Channels pair for both voices, brickio's fallbacks", off_in);
-    int names = 1;
-    for (int i = 0; i < RT_INPUTS; i++) {
-        char b[8];
-        names &= rt_input_parse(rt_input_name(i, b, sizeof b)) == i;
-    }
-    ok &= rt_check("the 12 input choices name and parse back", names && rt_input_parse("9") < 0);
+    static const char *const names[12] = {"1-2", "1", "2", "3-4", "3", "4", "5-6", "5", "6", "7-8", "7", "8"};
+    int parsed = 1;
+    for (int i = 0; i < 12; i++) parsed &= rt_input_parse(names[i]) >= UAR_IN_PAIR;
+    ok &= rt_check("the 12 input choices parse", parsed && rt_input_parse("9") < 0 && rt_input_parse("2-3") < 0);
 
-    /* the hand-over: a table is published only once the audio thread has taken the one before */
-    RouteBox box;
-    Route t, a0, a1;
-    rt_build(&a0, 0, 0, 0, ic), rt_build(&a1, 1, 0, 0, ic);
-    rt_box_init(&box, &a0);
-    int hand = rt_box_publish(&box, &a1);
-    hand &= !rt_box_publish(&box, &a0); /* not taken yet: refused, nothing written */
-    rt_box_take(&box, &t);
-    hand &= t.mc == 1 && rt_box_publish(&box, &a0);
-    rt_box_take(&box, &t);
-    hand &= t.mc == 0;
-    ok &= rt_check("the hand-over: published, refused until taken, taken", hand);
+    /* settings.cfg's MULTICHANNEL before the page: off is OFF, on is STEMS with the voices' inputs */
+    int lin2[2] = {rt_input_parse("3"), rt_input_parse("5-6")};
+    rt_legacy(&r, 0, lin2);
+    int legacy = uar_page_which(&pg) == RT_P_OFF;
+    rt_legacy(&r, 1, lin2);
+    legacy &= uar_page_which(&pg) == RT_P_STEMS && r.l[RT_A].in == UAR_IN_CH + 2 && r.l[RT_B].in == UAR_IN_PAIR + 2;
+    ok &= rt_check("settings.cfg's multichannel=0 / 1 with in_a, in_b", legacy);
+
+    /* the hand-over: published, taken whole; a change dips out over 10 ms and back in */
+    {
+        static UarBox box;
+        static UarFollow fol;
+        float g0, g1;
+        rt_default(&r);
+        uar_box_publish(&box, &r);
+        uar_follow(&fol, &box, 256, 48000, &g0, &g1);
+        int hand = g0 == 1.f && g1 == 1.f && !memcmp(&fol.cur, &r, sizeof r);
+        uar_page_apply(&pg, RT_P_STEMS);
+        uar_box_publish(&box, &r);
+        int blocks = 0;
+        while (memcmp(&fol.cur, &r, sizeof r) && blocks < 10) uar_follow(&fol, &box, 256, 48000, &g0, &g1), blocks++;
+        hand &= blocks >= 2 && blocks <= 4 && g1 == 0.f;
+        ok &= rt_check("the hand-over: taken whole, a change made while silent", hand);
+    }
 
     /* the stems leave the mix as it was, and carry the voices */
     static float zin[480 * 2], ain[480 * 2], bin[480 * 2], m0[480 * 2], m1[480 * 2], sa[480 * 2], sb[480 * 2], sx[480 * 2];
@@ -1231,8 +1257,8 @@ int route_test(void)
     stream_set_live(live_read);
     rt_run(NULL, NB, ref, NULL);
     McIo io = {NULL, 2, NULL, 2};
-    int c2[2] = {0, 0};
-    rt_build(&io.r, 0, 0, 0, c2);
+    rt_default(&r);
+    rt_plan(&io.pl, &r, 2, 2, 0, 0);
     memset(dev, 0, sizeof dev);
     rt_run(&io, NB, got, dev);
     float pk = 0;
@@ -1240,7 +1266,9 @@ int route_test(void)
     for (int i = 0; i < NB * 256 * 2; i++) off_same &= dev[i] == got[i], pk = fmaxf(pk, fabsf(ref[i]));
     ok &= rt_check("off on 2 ch: the same samples as the stereo path, on 1-2", off_same && pk > 0.05f);
     io.in_ch = 8, io.out_ch = 8;
-    rt_build(&io.r, 1, 0, 0, c2);
+    uar_page_apply(&pg, RT_P_STEMS);
+    r.l[RT_A].in = r.l[RT_B].in = UAR_IN_PAIR;
+    rt_plan(&io.pl, &r, 8, 8, 0, 0);
     memset(dev, 0, sizeof dev);
     rt_run(&io, NB, got, dev);
     int on_same = !memcmp(ref, got, sizeof ref), mix12 = 1;
@@ -1253,8 +1281,8 @@ int route_test(void)
                    on_same && mix12 && lp[1] > 0.01f && lp[2] > 0.01f && lp[3] > 0.0001f);
     printf("routetest on 8 ch: peaks 3-4 %.3f, 5-6 %.3f, 7-8 %.4f\n", lp[1], lp[2], lp[3]);
     /* each voice its own input: A on mono 3, B on 5-6, through their stages */
-    int c3[2] = {rt_input_parse("3"), rt_input_parse("5-6")};
-    rt_build(&io.r, 1, 0, 0, c3);
+    r.l[RT_A].in = (unsigned char)rt_input_parse("3"), r.l[RT_B].in = (unsigned char)rt_input_parse("5-6");
+    rt_plan(&io.pl, &r, 8, 8, 0, 0);
     in_set.lowcut = 0;
     rt_run(&io, 4, got, dev);
     int own = live_in[0] == bufIn && live_in[1] == bufIn2, k = 255;
@@ -1263,6 +1291,7 @@ int route_test(void)
     own &= near(bufIn2[k * 2], 0.3f * sinf(ph * 0.05f)) && near(bufIn2[k * 2 + 1], 0.3f * sinf(ph * 0.06f));
     ok &= rt_check("each voice its own input: A mono 3 to both sides, B 5-6", own);
     io.in_ch = 4;
+    rt_plan(&io.pl, &r, 4, 8, 0, 0);
     rt_run(&io, 2, got, dev);
     ok &= rt_check("B's 5-6 on a 4 ch input: B hears nothing", live_in[0] == bufIn && live_in[1] == NULL);
 

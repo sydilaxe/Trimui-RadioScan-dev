@@ -367,11 +367,10 @@ static void draw_mix_page(void)
 
 /* the parameter selected on a list page (VOICES, RHYTHM, ENGINE), or -1 */
 static const char *const ar_names[AR_COUNT] = {"DEVICES", "Output", "Input", "Out Channels", "In Channels",
-                                               "Multichannel", "Buffer", "Latency Test", "LIVE INPUT", "Voice A Input",
-                                               "Voice B Input", "In Gain", "In Channels Used", "Hum Filter", "Low Cut",
+                                               "Routing", "Buffer", "Latency Test", "LIVE INPUT", "In Gain",
+                                               "In Channels Used", "Hum Filter", "Low Cut",
                                                "Noise Gate", "CLOCK OUT AND MIDI CLOCK", "", "", "", "", "", "", "",
-                                               "", "", "RECORDING (MENU + A)", "Record", "Rec Stems", "Rec As Station",
-                                               "MIDI AND LOG", "MIDI Map", "Log"};
+                                               "", "", "MIDI AND LOG", "MIDI Map", "Log"};
 /* the clock-out and MIDI-clock rows are settings (settings.cfg, MIDI learn aside): AR_OUTPUT .. AR_MIDI_OUT_DIV */
 _Static_assert(AR_MIDI_OUT_DIV - AR_OUTPUT == P_MIDI_OUT_DIV - P_OUTPUT, "AUDIO's clock rows follow the params");
 int ar_param(int r) { return r >= AR_OUTPUT && r <= AR_MIDI_OUT_DIV ? P_OUTPUT + (r - AR_OUTPUT) : -1; }
@@ -400,32 +399,13 @@ static void audio_row_value(int r, char *v, int n)
     case AR_INPAIR: {
         int ch = r == AR_INPAIR ? a.in_ch : a.out_ch, pr = r == AR_INPAIR ? a.in_pair : a.out_pair;
         if (!use_bio || ch <= 0) snprintf(v, n, "-");
-        else snprintf(v, n, "%d-%d of %d%s", pr * 2 + 1, pr * 2 + 2, ch, mc_on ? " (latency test)" : "");
+        else snprintf(v, n, "%d-%d of %d", pr * 2 + 1, pr * 2 + 2, ch);
         break;
     }
-    case AR_MC: { /* on: the lanes this interface has channels for, and those it hasn't */
-        if (!mc_on) { snprintf(v, n, "OFF: the mix on Out Channels"); break; }
-        if (!use_bio) { snprintf(v, n, "ON (not on the SDL path)"); break; }
-        static const char *const lane[RT_LANES] = {"mix", "A", "B", "morph"};
-        Route rt;
-        rt_build(&rt, 1, 0, 0, in_choice);
-        unsigned m = rt_lanes_live(&rt, a.out_ch);
-        int k = snprintf(v, n, "ON:");
-        for (int l = 0; l < RT_LANES && k < n; l++)
-            if (m & 1u << l) k += snprintf(v + k, n - k, " %d-%d %s", l * 2 + 1, l * 2 + 2, lane[l]);
-        for (int l = 0, first = 1; l < RT_LANES && k < n; l++)
-            if (!(m & 1u << l)) k += snprintf(v + k, n - k, "%s%s", first ? "; no ch for " : ", ", lane[l]), first = 0;
+    case AR_MC: /* the routing page's preset; A opens it */
+        if (!use_bio) { snprintf(v, n, "%s (not on the SDL path)", uar_page_preset_name(&rpage)); break; }
+        uar_row_value(v, n, &rpage);
         break;
-    }
-    case AR_IN_A:
-    case AR_IN_B: {
-        int o = r == AR_IN_B, c = in_choice[o];
-        char nm[8];
-        if (!mc_on) snprintf(v, n, "the In Channels pair (multichannel off)");
-        else if (use_bio && a.in_name[0] && !rt_input_fits(c, a.in_ch)) snprintf(v, n, "%s%s  not on this interface", rt_input_name(c, nm, sizeof nm), rt_input_is_mono(c) ? " (mono)" : "");
-        else snprintf(v, n, "%s%s", rt_input_name(c, nm, sizeof nm), rt_input_is_mono(c) ? " (mono, to both sides)" : "");
-        break;
-    }
     case AR_BUFFER:
         if (!use_bio) snprintf(v, n, "%d frames (RS_BUFFER)", audio_buffer);
         else snprintf(v, n, "%s%d frames, ~%.0f ms", a.buffer_auto ? "AUTO " : "", a.buffer, a.latency_ms);
@@ -534,21 +514,7 @@ void audio_adjust(int r, int dir)
     case AR_OUTPAIR: if (use_bio) ua_cycle_pair(0, dir); live_changed = 0; break;
     case AR_INPAIR: if (use_bio) ua_cycle_pair(1, dir); live_changed = 0; break;
     case AR_BUFFER: if (use_bio) ua_cycle_buffer(dir); live_changed = 0; break;
-    case AR_MC:
-        mc_on = !mc_on, live_changed = 0, ui.dirty_settings = 1;
-        ev("multichannel %s", mc_on ? "on" : "off");
-        route_update();
-        break;
-    case AR_IN_A:
-    case AR_IN_B: {
-        int o = r == AR_IN_B;
-        live_changed = 0;
-        if (!mc_on) { toast("each voice's input: turn Multichannel on"); break; }
-        in_choice[o] = (in_choice[o] + dir + RT_INPUTS) % RT_INPUTS;
-        ui.dirty_settings = 1;
-        route_update();
-        break;
-    }
+    case AR_MC: uar_row_adjust(dir, &rpage); live_changed = 0; ui.dirty_settings = 1; break;
     case AR_GAIN: in_set.gain_db = in_set.gain_db + dir * (ui.held[B_L2] ? 1 : 3); if (ui.held[B_L2]) pn_use(&ui.nav, PN_L2); break;
     case AR_INMODE: in_set.mode = (in_set.mode + dir + IN_MODES) % IN_MODES; break;
     case AR_HUM: in_set.hum = (in_set.hum + dir + 3) % 3; break;
@@ -573,6 +539,7 @@ void audio_press_a(int r)
 {
     if (r == AR_LATENCY && use_bio) { ua_latency_test(); toast("latency test: a cable from the output to the input"); }
     else if (r == AR_MIDIMAP) { midimap_reset(); toast("MIDI map: RadioScan's own (docs/MIDI.md)"); }
+    else if (r == AR_MC) uar_page_open(&rpage, 1);
     else if (r == AR_REC) rec_toggle();
     else audio_adjust(r, 1);
 }
@@ -582,13 +549,11 @@ void audio_press_a(int r)
  * the AUDIO page has it */
 static void pop_value(char *b, int n, void *ud) { audio_row_value((int)(intptr_t)ud, b, n); }
 static void pop_adjust(int dir, void *ud) { audio_adjust((int)(intptr_t)ud, dir); }
-/* folded (brickio 0.7.3): each voice's input under MULTICHANNEL (one press: OFF or ON), the input's stage under IN
- * GAIN; A on either shows them */
+/* ROUTING (the routing page's preset: left / right step it, A opens the page), then the input's stage folded under
+ * IN GAIN (brickio 0.7.3: A shows it) */
 #define POP(l, r, f) {l, pop_value, pop_adjust, NULL, (void *)(intptr_t)(r), f}
 static const UapRow pop_rows[] = {
-    POP("MULTICHANNEL", AR_MC, UAP_ROW_FOLD),
-    POP("VOICE A IN", AR_IN_A, UAP_ROW_DETAIL),
-    POP("VOICE B IN", AR_IN_B, UAP_ROW_DETAIL),
+    {"ROUTING", uar_row_value, uar_row_adjust, uar_row_press, &rpage, 0},
     POP("IN GAIN", AR_GAIN, UAP_ROW_FOLD),
     POP("IN CH USED", AR_INMODE, UAP_ROW_DETAIL),
     POP("HUM FILTER", AR_HUM, UAP_ROW_DETAIL),
@@ -605,6 +570,23 @@ void pop_draw(void)
     UapDraw d = {pop_fill, pop_text, FONT_W, FONT_H + 2, 0, C_BG, C_PANEL2, C_LEAF, C_TEXT, C_DIM, C_SEL, C_AMBER, C_RUST,
                  NULL};
     uap_draw(&d, 0, 0, SCREEN_W, SCREEN_H);
+}
+/* the routing page, over any page (the audio pop-up over it) */
+void rpage_draw(void)
+{
+    UapDraw d = {pop_fill, pop_text, FONT_W, FONT_H + 2, 0, C_BG, C_PANEL2, C_LEAF, C_TEXT, C_DIM, C_SEL, C_AMBER, C_RUST,
+                 NULL};
+    uar_page_draw(&rpage, &d, 0, 0, SCREEN_W, SCREEN_H);
+}
+/* a button while it's open (and the pop-up isn't): everything but START and MENU */
+int rpage_button(int b)
+{
+    static const int map[B_COUNT] = {[B_UP] = UAP_UP + 1, [B_DOWN] = UAP_DOWN + 1, [B_LEFT] = UAP_LEFT + 1,
+                                     [B_RIGHT] = UAP_RIGHT + 1, [B_A] = UAP_A + 1, [B_B] = UAP_B + 1, [B_X] = UAP_X + 1,
+                                     [B_Y] = UAP_Y + 1, [B_L1] = UAP_L1 + 1, [B_R1] = UAP_R1 + 1};
+    if (!uar_page_is_open(&rpage) || uap_is_open() || b == B_START) return 0;
+    if (map[b]) uar_page_button(&rpage, map[b] - 1);
+    return 1;
 }
 /* a button while it's open: everything but START (a tap still starts and stops) */
 int pop_button(int b)

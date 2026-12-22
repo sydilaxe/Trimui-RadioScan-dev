@@ -42,11 +42,15 @@ pages are drawn into a software surface as on the Miyoo and scaled to the screen
 buttons come in as MustardOS's "muOS-Keys" joystick (any other controller is ignored), with the Brick or
 Brick Pro numbering told apart by the controller's product id, else MustardOS's board name (`RS_JOYMAP` remaps
 them); the sound goes through brickio's `usbaudio` (`bio_process_mc`, every channel: brickio 0.7's `process_mc`), routed by
-`src/route.c` (MULTICHANNEL on the AUDIO page, off by default: the mix on the Out Channels pair and the input from the
-In Channels pair, as before; on, 1-2 the mix, 3-4 voice A, 5-6 voice B, 7-8 the morph output from `synth_set_stems`,
-and each voice's live input its own pair or mono channel). The table is built on the main thread (`route_update`) and
-handed over through `RouteBox` (two copies, an atomic index): the callback never waits on it, allocates or logs.
-`radioscan --routetest` checks the layouts, the inputs and that MULTICHANNEL off gives the same samples as the stereo
+`src/route.c` on brickio's routing page (`uaroute`, the same page in every app: lanes VOICE A, VOICE B and MORPH,
+presets OFF and STEMS, kept in `routing.txt` beside `settings.cfg`; settings.cfg's old `multichannel`/`in_a`/`in_b`
+are read once into it). OFF is the old stereo path: the mix on the Out Channels pair and the input from the In
+Channels pair; STEMS puts voice A on 3-4, voice B on 5-6 and the morph output from `synth_set_stems` on 7-8, each lane
+`UAR_LANE_MIXED` (always in the mix too). The AUDIO page's Routing row and the pop-up's ROUTING row open it (A). The
+main thread publishes the routing (`UarBox`, in `rt_changed`/`routing_load`) and the pop-up's pairs
+(`route_update`); the callback follows it with a 10 ms dip (`UarFollow`) and resolves the plan for the interface
+each callback (`uar_resolve`): it never waits, allocates or logs. `radioscan --routetest` checks the presets, the
+inputs, the legacy settings and that OFF gives the same samples as the stereo
 path. The settings pages are two-column grids (`build_grid`: voice A left, voice B right on VOICES, RHYTHM and MOD;
 the clock-out and MIDI-clock params are AUDIO rows, `ar_param`); `radioscan --uitest` checks them and PLAY's ring grid. The buttons go through brickio's `padnav` (`ui.nav`): it paces held buttons' repeats (`held_keys_update`) and says when L2 or START was tapped alone (grab, start / stop); RadioScan's `B_*` buttons are `PN_*` in the same order. A USB interface's output takes over and its input
 is the live feed `input://` (the INPUT station; `link://`, BRICK LINK, is a leading Brick's sound), conditioned by

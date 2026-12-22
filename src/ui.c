@@ -830,6 +830,7 @@ void on_press(int b)
         if (b == B_Y) { if (ui.overlay == OV_NONE) help_open(); return; }
     }
     if (pop_button(b)) return;
+    if (rpage_button(b)) return;
     if (ui.overlay == OV_KEYBOARD) { kb_input(b); return; }
     if (ui.overlay == OV_SCANMENU) { scan_menu_input(b); return; }
     if (ui.overlay == OV_SCANRESULTS) { scan_results_input(b); return; }
