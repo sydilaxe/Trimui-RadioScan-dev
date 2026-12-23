@@ -16,7 +16,7 @@ Pro's sticks walk the stations and move morph and the filter, springing back or 
 [brickio](https://github.com/sydilaxe/Brickio-dev), shared with Columbia Street, Jaffedrone and Conduit. Settings and
 station lists from the Miyoo load as they are.
 
-**Latest release:** [v0.9.0](../../releases/tag/v0.9.0) · [all releases](../../releases) · each release has this
+**Latest release:** [v1.1.0](../../releases/tag/v1.1.0) · [all releases](../../releases) · each release has this
 README as a PDF manual beside the package (`RadioScan-manual.pdf`)
 
 ## How it works
@@ -277,7 +277,7 @@ the selected one (hold L2 for fine steps), Y rolls the dice on its section (MENU
 | D-pad | move round the page: up / down a setting, left / right the other column (RADIO: up / down a station, left / right a group, L2 + left / right the view) |
 | X / B | the selected setting up / down (held: it keeps going); hold L2 for fine steps |
 | tap L2 | grab a fresh slice for the voice of the selected setting (both when it isn't a voice setting); on RADIO it sets the station's kind, on AUDIO it does nothing |
-| Y | roll the dice on the selected section (one column's: voice A's or voice B's) |
+| Y | roll the dice on the selected section (one column's: voice A's or voice B's), its hidden rows too |
 | hold L2 + Y | mutate the selected section: a small random nudge to each setting; held, it keeps going (one undo for the whole hold) |
 | A | the settings pages: **BASIC** (the main settings, the default) or **ALL** of them (see below) |
 | F1 / F2 | new Euclidean patterns / dice on the sound, as on PLAY (L2 + F1 / F2: put back what a stick moved) |
@@ -602,7 +602,8 @@ works from any page:
 - **MIDI learn:** on any setting of VOICES, RHYTHM, CROSS, ENGINE, MOD or MIX, press **R2** (the panel says *LEARN: move a
   CC*) and move a knob: that CC is the setting's now, and its only one. R2 again cancels; X while learning leaves
   the setting with no CC. The panel shows each setting's CC. The map is kept in `midimap.txt` in the app folder;
-  **AUDIO → MIDI Map** (A) or deleting the file puts RadioScan's own back.
+  **AUDIO → MIDI Map** (A) or deleting the file puts RadioScan's own back. A CC a newer version adds (the macros'
+  75-79) joins a kept map where that CC is still free.
 
 - **Clock** (AUDIO, CLOCK OUT AND MIDI CLOCK): **MIDI Clock** picks which way it goes. **AUTO** (the default) sends clock (24 a
   quarter note), START and STOP to every MIDI port while the rhythms run, and follows a clock that comes in

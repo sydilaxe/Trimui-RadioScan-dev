@@ -56,7 +56,8 @@ void midimap_save(void)
     fprintf(f, "# RadioScan's MIDI map: cc <number> <setting>, any channel (MIDI LEARN writes it; delete it for the default)\n");
     for (int c = 0; c < 128; c++)
         if (midi_map[c] >= 0) fprintf(f, "cc %d %s\n", c, target_key(midi_map[c]));
-    if (midimap_cc_of(MIDI_MORPH) < 0) fprintf(f, "nocc %s\n", target_key(MIDI_MORPH)); /* OFF, not an older file */
+    for (int i = 0; i < NMIDI_CC; i++) /* a default taken away (learn's "no CC"), so it isn't put back as new */
+        if (midimap_cc_of(midi_cc_default[i].id) < 0) fprintf(f, "nocc %s\n", target_key(midi_cc_default[i].id));
     fclose(f);
 }
 
@@ -68,15 +69,23 @@ void midimap_load(void)
     if (!f) return;
     for (int c = 0; c < 128; c++) midi_map[c] = -1;
     char l[256], key[96];
-    int cc, n = 0, morph_said = 0;
+    static unsigned char said[MIDI_MORPH + 1];
+    memset(said, 0, sizeof said);
+    int cc, n = 0;
     while (fgets(l, sizeof l, f)) {
-        if (sscanf(l, "nocc %95s", key) == 1 && !strcmp(key, target_key(MIDI_MORPH))) morph_said = 1;
-        if (sscanf(l, "cc %d %95s", &cc, key) == 2 && cc >= 0 && cc < 128)
+        int nocc = sscanf(l, "nocc %95s", key) == 1, yes = sscanf(l, "cc %d %95s", &cc, key) == 2 && cc >= 0 && cc < 128;
+        if (nocc || yes)
             for (int i = 0; i <= MIDI_MORPH; i++)
-                if (!strcmp(target_key(i), key)) { midi_map[cc] = (short)i; n++; morph_said |= i == MIDI_MORPH; }
+                if (!strcmp(target_key(i), key)) {
+                    said[i] = 1;
+                    if (yes) midi_map[cc] = (short)i, n++;
+                }
     }
     fclose(f);
-    if (!morph_said && midi_map[1] < 0) midi_map[1] = MIDI_MORPH; /* a file from before the morph was in it: the mod wheel */
+    /* defaults newer than the file (the morph's mod wheel, the macros' 75-79): theirs, where the CC is free */
+    for (int i = 0; i < NMIDI_CC; i++)
+        if (!said[midi_cc_default[i].id] && midi_map[midi_cc_default[i].cc] < 0)
+            midi_map[midi_cc_default[i].cc] = midi_cc_default[i].id;
     fprintf(stderr, "radioscan: MIDI map from midimap.txt, %d CCs\n", n);
 }
 
