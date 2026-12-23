@@ -15,6 +15,26 @@ RadioScan checks for new releases when it starts and offers to update itself.
 
 **The manual:** `RadioScan-manual.pdf`, attached here, is this version's manual (made from the README).
 
+**New in 1.1: big controls, and simpler pages**
+- **Macros**: CHOP (shorter, harder gates, then stutters), DRIFT (tape wobble), DIRT (drive, fold, then crush), AIR
+  (echo, space, width) and BLEND (the voices into each other). Each moves many settings at once and plays over the
+  top of them, so turning it back to 0 gives your sound back. On PLAY (D-pad down past the stages), on ENGINE, on
+  MIDI CC 75-79 and on the Brick Pro's right stick; kept in scenes, so the scene morph sweeps them too.
+- **Eight starting points** that show the macros off (Tape Ghost, Shortwave Chop, Numbers Station, Cathedral Radio,
+  Broken Transmitter, Two Voices Talk, Glitch Choir, Start Here): they change the engine, not your stations. A first
+  start finds them in the scenes; **L2 + A** on SCENES tries the next one (MENU + L1 takes it back).
+- **Input followers**: two of them turn an input's level (MAIN IN, or one interface channel) into movement of an
+  effect, a macro, or a voice's level or pitch; a negative depth ducks. AUDIO's Follower In rows, MOD's FOLLOWER
+  sections.
+- **BASIC / ALL**: the settings pages open on the main settings; **A** shows them all (and back). Rows that do
+  nothing as things are set (a rhythm's settings while it's off, an LFO's with no destination, the clock-out rows in
+  STEREO) are left out until they would.
+- **Mutation (L2 + Y)**: a gentle dice on a stage or section; held, the sound keeps wandering; one undo for the hold.
+- **Sticks (Brick Pro)**: they nudge what they play, faster the further they're pushed; SPRING BACK or STAY for each
+  stick on AUDIO; **L2 + a stick's click** puts back what it moved.
+- HLS stations keep their connection; a station that fails is left for a minute.
+- Installs of v1.0 and v0.1.2 are offered this update.
+
 **iPad over USB (brickio)**: plug the Brick's bottom USB-C port into an iPad, then set **IPAD USB** in the audio pop-up to RECORD (iPad apps such as AUM or GarageBand record the Brick's output) or SAMPLE (the iPad's audio comes in as the Brick's input). MIDI runs both ways in either setting. One audio direction at a time is the Brick's hardware limit. OFF gives the port back. Tested on the Brick Pro.
 
 **Controls shared with the other apps** (brickio 0.7.5's `padnav`): the buttons do what they did; the timing of a
