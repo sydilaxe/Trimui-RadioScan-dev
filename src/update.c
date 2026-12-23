@@ -70,7 +70,7 @@ int update_check(void)
     const char *api = getenv("RS_UPDATE_API"); /* for testing against a local server */
     char *body = NULL, tag[sizeof us.latest] = "", url[1024], err[128];
     set_state(UP_CHECKING);
-    long n = http_fetch(api ? api : API_LATEST, &body, 1L << 20, err, sizeof err);
+    long n = http_fetch_strict(api ? api : API_LATEST, &body, 1L << 20, err, sizeof err);
     if (n < 0) {
         snprintf(us.err, sizeof us.err, "update check: %s", err);
         set_state(UP_CHECK_FAILED);
@@ -101,6 +101,7 @@ static long download(const char *url, unsigned char **out, char *err, size_t err
     HttpConn *c = calloc(1, sizeof *c);
     if (!c) return -1;
     *out = NULL;
+    c->strict = 1; /* what comes down is run */
     if (http_open(c, url, 0, err, errlen)) { free(c); return -1; }
     long want = c->content_length, cap = want > 0 ? want : 1L << 20, len = 0;
     unsigned char *b = want <= MAX_ZIP ? malloc(cap) : NULL;
@@ -434,9 +435,9 @@ int update_unzip(const unsigned char *zip, long len, const char *dir, char *err,
         snprintf(tmp, sizeof tmp, "%s.new", path); /* fits: tmp is 10 bytes longer than path */
         if (bad) { free(buf); snprintf(err, errlen, "couldn't unpack %s", rel); goto out; }
         if (write_file(tmp, buf, (long)usize)) {
+            snprintf(err, errlen, "couldn't write %s (%s)", rel, strerror(errno));
             free(buf);
             unlink(tmp);
-            snprintf(err, errlen, "couldn't write %s (%s)", rel, strerror(errno));
             goto out;
         }
         free(buf);

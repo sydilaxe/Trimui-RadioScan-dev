@@ -44,7 +44,7 @@ int net_init(const char *ca_bundle_path)
     mbedtls_x509_crt_init(&g_ca);
     int rc = mbedtls_x509_crt_parse_file(&g_ca, ca_bundle_path);
     g_ca_loaded = rc >= 0 && g_ca.version != 0;
-    if (!g_ca_loaded) fprintf(stderr, "net: could not load CA bundle %s (HTTPS will be unverified)\n", ca_bundle_path);
+    if (!g_ca_loaded) fprintf(stderr, "net: could not load CA bundle %s (no updates; stations' HTTPS will be unverified)\n", ca_bundle_path);
     return g_ca_loaded ? 0 : -1;
 }
 
@@ -87,6 +87,7 @@ static void tls_free(HttpConn *c)
 
 static int tls_start(HttpConn *c, const char *host, char *err, size_t errlen)
 {
+    if (c->strict && !g_ca_loaded) { snprintf(err, errlen, "TLS: no CA certificates (cacert.pem)"); return -1; }
     pthread_once(&g_psa_once, psa_init_once);
     struct TlsSession *t = calloc(1, sizeof *t);
     if (!t) return -1;
@@ -356,7 +357,7 @@ static int open_follow(HttpConn *c, const char *url, int want_icy, char *err, si
 {
     char cur[4096];
     volatile int *af = c->abort_flag;
-    int av = c->abort_value;
+    int av = c->abort_value, strict = c->strict;
     snprintf(cur, sizeof cur, "%s", url);
     int retried = 0;
     for (int hop = 0; hop < 6; hop++) {
@@ -365,6 +366,7 @@ static int open_follow(HttpConn *c, const char *url, int want_icy, char *err, si
         c->tls = NULL;
         c->abort_flag = af;
         c->abort_value = av;
+        c->strict = strict;
         int r = open_once(c, cur, want_icy, err, errlen, k);
         if (r == -2 && !retried) { /* the kept connection had gone: once more, on a new one */
             http_close(c);
@@ -381,6 +383,11 @@ static int open_follow(HttpConn *c, const char *url, int want_icy, char *err, si
                 snprintf(next, sizeof next, "%s://%s:%d%s", tls ? "https" : "http", host, port, c->location);
             } else {
                 snprintf(next, sizeof next, "%s", c->location);
+            }
+            if (strict && !strncasecmp(cur, "https://", 8) && strncasecmp(next, "https://", 8)) {
+                snprintf(err, errlen, "redirected away from HTTPS");
+                http_close(c);
+                return -1;
             }
             snprintf(cur, sizeof cur, "%s", next);
             http_close(c);
@@ -433,10 +440,11 @@ void http_close(HttpConn *c)
     c->fd = -1;
 }
 
-long http_fetch(const char *url, char **out, long max_bytes, char *err, size_t errlen)
+static long fetch(const char *url, char **out, long max_bytes, char *err, size_t errlen, int strict)
 {
     HttpConn c;
     memset(&c, 0, sizeof c);
+    c.strict = strict;
     *out = NULL;
     if (http_open(&c, url, 0, err, errlen)) return -1;
     int broken;
@@ -444,6 +452,16 @@ long http_fetch(const char *url, char **out, long max_bytes, char *err, size_t e
     http_close(&c);
     if (len < 0) snprintf(err, errlen, "Read failed");
     return len;
+}
+
+long http_fetch(const char *url, char **out, long max_bytes, char *err, size_t errlen)
+{
+    return fetch(url, out, max_bytes, err, errlen, 0);
+}
+
+long http_fetch_strict(const char *url, char **out, long max_bytes, char *err, size_t errlen)
+{
+    return fetch(url, out, max_bytes, err, errlen, 1);
 }
 
 long http_read_all(HttpConn *c, char **out, long max_bytes, int *broken)

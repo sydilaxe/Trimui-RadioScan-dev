@@ -212,6 +212,12 @@ jobs:
           (cd rel && zip -qr RadioScan-mustardos.muxapp RadioScan)
           python3 tools/fake_github.py rel --port 8767 --tag v9.9.9 --asset RadioScan-mustardos.muxapp &
           for i in $(seq 1 30); do curl -s -o /dev/null http://127.0.0.1:8767/latest.json && break; sleep 1; done
+          # without its CA certificates the updater can't tell whose server it is: HTTPS must not open at all
+          mkdir -p nocert
+          if RS_UPDATE_API=https://127.0.0.1:8767/latest.json RADIOSCAN_DIR=nocert ./build/desktop/radioscan --update > nocert.txt 2>&1; then
+            echo "::error::the updater opened HTTPS without CA certificates"; exit 1
+          fi
+          grep -q "update check: TLS: no CA certificates" nocert.txt || { cat nocert.txt; exit 1; }
           mkdir -p u && cp Apps/RadioScan/cacert.pem mustardos/mux_launch.sh u/ && echo 'Mine|http://example.com/mine|music' > u/stations.txt
           RS_UPDATE_API=http://127.0.0.1:8767/latest.json RADIOSCAN_DIR=u ./build/desktop/radioscan --update
           cmp u/radioscan rel/RadioScan/radioscan
