@@ -1000,8 +1000,8 @@ itself never touches the SD card on a button press.
   on the RADIO page) or scan for a replacement.
 - The voice detector uses simple speech features (pauses between syllables, fricative bursts). It works well on
   clear talk against dense music, but a sparse solo instrument or a busy talk show can fool it.
-- The TrimUI build hasn't been tested on hardware yet: the button numbers and the screen come from the other
-  TrimUI ports. If something is off, `log.txt` lists the controller, screen and audio device RadioScan found.
+- The TrimUI build has run on a TrimUI Brick. If something is off, `log.txt` lists the controller, screen and audio
+  device RadioScan found.
 
 ## Credits
 

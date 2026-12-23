@@ -24,6 +24,8 @@ typedef struct {
     long content_length;   /* -1 if the server didn't say */
     volatile int *abort_flag; /* optional: read() returns -1 once *abort_flag != abort_value */
     int abort_value;
+    int strict;            /* optional, set before http_open: the server must be checked (no CA certificates: no HTTPS) and a
+                            * redirect may not leave HTTPS. For the updater, whose download is run; stations go on as they can */
     /* keep-alive (http_open_keep): the connection can serve the next request once its body is read to the end */
     int keep, reusable;
     long body_left;        /* a kept request's body bytes still to come (-1: to the end of the connection) */
@@ -38,7 +40,8 @@ typedef struct {
     int port, secure;
 } HttpKeep;
 
-/* Load CA certificates (PEM bundle). Call once at startup; safe to skip (HTTPS then unverified). */
+/* Load CA certificates (PEM bundle). Call once at startup; safe to skip (HTTPS is then unverified, and a
+ * strict connection refuses it). */
 int net_init(const char *ca_bundle_path);
 
 /* Open url (follows up to 5 redirects). Returns 0 on success (2xx), -1 on error with err filled. */
@@ -57,6 +60,8 @@ void http_keep_close(HttpKeep *k);
 long http_read_all(HttpConn *c, char **out, long max_bytes, int *broken);
 /* Fetch a whole (small) body into a malloc'd NUL-terminated buffer. Returns length or -1. */
 long http_fetch(const char *url, char **out, long max_bytes, char *err, size_t errlen);
+/* http_fetch on a strict connection (HttpConn.strict). */
+long http_fetch_strict(const char *url, char **out, long max_bytes, char *err, size_t errlen);
 /* Percent-encode s into dst. */
 void url_encode(const char *s, char *dst, size_t n);
 
