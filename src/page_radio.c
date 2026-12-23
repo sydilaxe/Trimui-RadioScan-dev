@@ -15,6 +15,7 @@ const char *const radio_view_names[RV_COUNT] = {"AS LISTED", "BY KIND", "BY FORM
 
 /* ------------------------------------------------------------------ RECENT */
 static char recent[RECENT_MAX][512];
+static int recent_at[RECENT_MAX]; /* where each was in the list last time (a hint: see stations_find_url_hint) */
 static int nrecent;
 
 void recent_push(const char *url)
@@ -23,8 +24,9 @@ void recent_push(const char *url)
     int k = 0;
     while (k < nrecent && strcmp(recent[k], url)) k++;
     if (k == nrecent) k = nrecent < RECENT_MAX ? nrecent++ : RECENT_MAX - 1; /* new: the oldest goes */
-    for (; k > 0; k--) memcpy(recent[k], recent[k - 1], sizeof recent[0]);
+    for (; k > 0; k--) memcpy(recent[k], recent[k - 1], sizeof recent[0]), recent_at[k] = recent_at[k - 1];
     snprintf(recent[0], sizeof recent[0], "%s", url);
+    recent_at[0] = -1;
     ui.dirty_settings = 1;
 }
 int recent_count(void) { return nrecent; }
@@ -68,7 +70,7 @@ static void build_view(RadioView *v)
     }
     if (ui.radio_view == RV_RECENT) {
         for (int k = 0; k < nrecent; k++) {
-            int i = stations_find_url(&stations, recent[k]);
+            int i = stations_find_url_hint(&stations, recent[k], &recent_at[k]);
             if (i < 0) continue;
             if (!v->ng) add_group(v, "RECENT", C_LEAF);
             v->row[v->n++] = i;

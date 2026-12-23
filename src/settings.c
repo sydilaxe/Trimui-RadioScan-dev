@@ -156,14 +156,14 @@ int station_param(int o) { return (int)synth_get_param(syn, P_A_STATION + o * OS
  * a URL that says nothing), for the RADIO page's FORMAT groups and stations.txt */
 void learn_formats(void)
 {
-    static int heard[2] = {-1, -1}; /* the station each voice was last heard playing */
+    static char heard[2][512]; /* the station each voice was last heard playing (by URL: the list can move) */
     for (int o = 0; o < 2; o++) {
         int idx = ui.tuned[o];
-        if (idx < 0 || idx >= stations.count) { heard[o] = -1; continue; }
+        if (idx < 0 || idx >= stations.count) { heard[o][0] = 0; continue; }
         Station *s = &stations.items[idx];
         if (stream_state(st[o]) != ST_PLAYING) continue;
-        if (heard[o] != idx) { /* a station heard: the RECENT list, and alive after all */
-            heard[o] = idx;
+        if (strcmp(heard[o], s->url)) { /* a station heard: the RECENT list, and alive after all */
+            snprintf(heard[o], sizeof heard[o], "%s", s->url);
             recent_push(s->url);
             if (s->dead) s->dead = 0, save_stations();
         }
@@ -174,6 +174,24 @@ void learn_formats(void)
     }
 }
 
+/* the station indexes held outside the list (each voice's station, the one tuned, a hop, a pending change), after
+ * the list changed: map(x, a, b) says where station x is now, -1 gone. A voice whose station went is let go. */
+static int map_swap(int x, int a, int b) { return x == a ? b : x == b ? a : x; }
+static int map_drop(int x, int a, int b) { (void)b; return x == a ? -1 : x > a ? x - 1 : x; }
+static void stations_remap(int (*map)(int, int, int), int a, int b)
+{
+    for (int o = 0; o < 2; o++) {
+        int cur = station_param(o), now = cur >= 0 ? map(cur, a, b) : cur;
+        if (ui.tuned[o] >= 0) ui.tuned[o] = map(ui.tuned[o], a, b);
+        if (hop_to[o] >= 0) hop_to[o] = map(hop_to[o], a, b);
+        if (ui.pending_station[o] >= 0 && (ui.pending_station[o] = map(ui.pending_station[o], a, b)) < 0)
+            ui.pending_station[o] = -2; /* its station went: nothing pending */
+        if (cur >= 0 && now < 0) tune_now(o, -1);
+        else synth_set_param(syn, P_A_STATION + o * OSC_STRIDE, (float)now);
+    }
+    ui.dirty_settings = 1;
+}
+
 /* the stations' order: idx moved one place up (d -1) or down (+1), everything that points at a station kept on it */
 int move_station(int idx, int d)
 {
@@ -182,17 +200,8 @@ int move_station(int idx, int d)
     scan_cancel(0);
     scan_cancel(1);
     stations_swap(&stations, idx, j);
-#define MAP(x) ((x) == idx ? j : (x) == j ? idx : (x))
-    for (int o = 0; o < 2; o++) {
-        int cur = station_param(o);
-        synth_set_param(syn, P_A_STATION + o * OSC_STRIDE, (float)MAP(cur));
-        ui.tuned[o] = MAP(ui.tuned[o]);
-        hop_to[o] = MAP(hop_to[o]);
-        ui.pending_station[o] = MAP(ui.pending_station[o]);
-    }
-#undef MAP
+    stations_remap(map_swap, idx, j);
     save_stations_soon();
-    ui.dirty_settings = 1;
     return j;
 }
 
@@ -311,14 +320,10 @@ void delete_station(int idx)
     scan_cancel(0);
     scan_cancel(1);
     stations_remove(&stations, idx);
-    for (int o = 0; o < 2; o++) {
-        int cur = station_param(o);
-        if (cur == idx) tune_now(o, -1);
-        else if (cur > idx) { synth_set_param(syn, P_A_STATION + o * OSC_STRIDE, (float)(cur - 1)); ui.tuned[o] = cur - 1; }
+    stations_remap(map_drop, idx, 0);
+    for (int o = 0; o < 2; o++)
         if (ui.tuned[o] != station_param(o)) tune_now(o, station_param(o)); /* was scanning elsewhere: home */
-    }
     save_stations();
-    ui.dirty_settings = 1;
 }
 
 /* ================================================================== directory scan thread */

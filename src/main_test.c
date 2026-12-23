@@ -1769,22 +1769,40 @@ int feature_test(void)
         mask[P_TONE] = 0;
     }
 
-    /* the morph's CC is a setting's if the setting learned it */
+    /* the morph's CC: in the MIDI map (CC 1 by default), learnt like a setting's; a setting learning its CC takes it;
+     * an older scenes.txt's morph_cc moves into midimap.txt once */
     {
         scene_save(4), synth_set_param(syn, P_TONE, -0.9f), scene_save(5);
-        scn.morph_from = 4, scn.morph_to = 5, scn.morph_cc = 1;
-        short was = midi_map[1];
-        midi_map[1] = P_RESO;
-        synth_set_param(syn, P_RESO, 0.3f);
+        scn.morph_from = 4, scn.morph_to = 5;
+        midimap_load(); /* midimap.txt in the test's folder */
+        midimap_reset();
+        unsigned char cc1[] = {0xb0, 1, 100}, cc2[] = {0xb0, 2, 50};
+        midi_feed(cc1, 3), midi_drain();
+        int def = midimap_cc_of(MIDI_MORPH) == 1 && fabsf(morph_amt - 100 / 127.0f) < 1e-5f;
+        learn_toggle(MIDI_MORPH);
+        midi_feed(cc2, 3), midi_drain(); /* learnt */
+        midi_feed(cc2, 3), midi_drain(); /* plays it */
+        int learnt = midimap_cc_of(MIDI_MORPH) == 2 && midi_map[1] < 0 && fabsf(morph_amt - 50 / 127.0f) < 1e-5f;
+        learn_toggle(P_RESO);
+        midi_feed(cc2, 3), midi_drain(); /* Reso takes CC 2: the morph has none */
         float amt = morph_amt;
-        unsigned char cc1[] = {0xb0, 1, 100};
-        midi_feed(cc1, 3), midi_drain();
-        int mapped = morph_amt == amt && synth_get_param(syn, P_RESO) != 0.3f;
-        midi_map[1] = -1;
-        midi_feed(cc1, 3), midi_drain();
-        int morphs = fabsf(morph_amt - 100 / 127.0f) < 1e-5f;
-        midi_map[1] = was;
-        ok &= ft_check("scene morph CC: a setting that learned the CC keeps it; else the CC morphs", mapped && morphs);
+        midi_feed(cc2, 3), midi_drain();
+        int taken = midi_map[2] == P_RESO && midimap_cc_of(MIDI_MORPH) < 0 && morph_amt == amt;
+        { /* the line as an older version wrote it, among the top lines */
+            static char was[65536];
+            FILE *sf = fopen(scenes_path_for_test(), "r");
+            size_t got = sf ? fread(was, 1, sizeof was - 1, sf) : 0;
+            if (sf) fclose(sf);
+            if ((sf = fopen(scenes_path_for_test(), "w"))) fprintf(sf, "morph_cc=7\n"), fwrite(was, 1, got, sf), fclose(sf);
+        }
+        midimap_load();
+        scenes_load(dir);
+        int moved = midimap_cc_of(MIDI_MORPH) == 7 && midi_map[2] == P_RESO;
+        scenes_load(dir); /* again: the line is gone, the map stays */
+        moved &= midimap_cc_of(MIDI_MORPH) == 7;
+        ok &= ft_check("scene morph CC: CC 1 by default, learnt like a setting's, taken by a setting that learns it; "
+                       "an old scenes.txt's moves to midimap.txt", def && learnt && taken && moved);
+        midimap_reset();
         scn.morph_from = 0, scn.morph_to = 1;
         scene_clear(4), scene_clear(5);
     }
@@ -1943,6 +1961,17 @@ int feature_test(void)
                 station_param(1) == 1 && ui.tuned[1] == 1;
     move_station(2, -1); /* back */
     ok &= ft_check("RADIO: L2 + down moves a station down the list, the voices on theirs", moved && station_param(0) == 1);
+    { /* and a station deleted before them: the voices keep theirs, a hop too */
+        StationList keep = stations;
+        hop_to[1] = 3;
+        delete_station(0);
+        int del = station_param(0) == 0 && ui.tuned[0] == 0 && station_param(1) == 1 && hop_to[1] == 2;
+        hop_to[1] = -1;
+        stations = keep;
+        synth_set_param(syn, P_A_STATION, 1), ui.tuned[0] = 1; /* as they were (no streams in this test) */
+        synth_set_param(syn, P_B_STATION, 2), ui.tuned[1] = 2;
+        ok &= ft_check("RADIO: a station deleted before the voices' stations: they keep theirs, and a hop its", del);
+    }
 
     /* find: the first with the text as it's typed, from the one after the selection */
     ui.radio_sel = 0;
@@ -1989,10 +2018,14 @@ int feature_test(void)
         int saved = back.items[0].dead && !back.items[1].dead;
         ok &= ft_check("station check: unreachable and missing dead, a file there alive, live left alone; a DEAD group; |dead kept",
                        chk && dg && saved);
-        int sk = 0, h1 = lost_hop_next(0, &sk), h2 = lost_hop_next(0, &sk); /* from the dead one: 1, then 3 */
-        int sk2 = 0, h3 = lost_hop_next(3, &sk2);                             /* from the last: round to 1 */
-        ok &= ft_check("Station Lost on HOP: the next in the pool that isn't dead, then the one after, round the end",
-                       h1 == 1 && h2 == 3 && h3 == 1);
+        Uint32 t0 = SDL_GetTicks();
+        int h1 = lost_hop_next(0, t0); /* from the dead one: 1 */
+        stations.items[1].wont_until = (t0 + 60000) | 1; /* 1 won't play (radio scan's hop said so) */
+        int h2 = lost_hop_next(0, t0), h3 = lost_hop_next(3, t0); /* then 3; from the last, round to 3 itself: none */
+        int h4 = lost_hop_next(3, t0 + 61000);                     /* a minute on: 1 again */
+        stations.items[1].wont_until = 0;
+        ok &= ft_check("Station Lost on HOP: the next in the pool that isn't dead or just failed, round the end",
+                       h1 == 1 && h2 == 3 && h3 < 0 && h4 == 1);
         ui.radio_view = RV_LIST;
         stations = keep;
         stream_set_file_root(app_dir);

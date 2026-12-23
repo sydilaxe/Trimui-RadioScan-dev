@@ -225,7 +225,8 @@ extern StationList stations;
 extern char app_dir[PATH_MAX], stations_path[PATH_MAX + 16], settings_path[PATH_MAX + 16];
 extern const char *const tab_names[TAB_COUNT];
 extern UiState ui;
-extern short midi_map[128];
+extern short midi_map[128]; /* each CC's setting (a P_ id), MIDI_MORPH, or -1 */
+#define MIDI_MORPH P_COUNT   /* midi_map's target for the scene morph */
 extern char midimap_path[PATH_MAX + 16];
 extern int update_auto;
 extern const char *const button_names[B_COUNT];
@@ -398,8 +399,10 @@ int check_running(void);
 void check_status(char *b, int n);
 
 /* ------------------------------------------------------------------ src/logic.c: tempo, Wi-Fi sync, radio scan, the sticks and lights, the log */
-/* Station Lost on HOP: the station after cur in the scan pool that isn't dead, *skip past the ones tried before */
-int lost_hop_next(int cur, int *skip);
+/* a station that failed to play a minute ago or less (radio scan and hops leave it for that long) */
+int station_wont_play(int idx, Uint32 now);
+/* Station Lost on HOP: the station after cur in the scan pool that isn't dead and hasn't just failed */
+int lost_hop_next(int cur, Uint32 now);
 
 extern const SyncClock sync_clock;
 extern const MidiClock midi_clock;
@@ -423,6 +426,8 @@ int midimap_default_count(void);
 void midimap_default(void);
 void midimap_load(void);
 int midimap_cc_of(int id);
+void midimap_save(void);
+const char *midimap_target_name(int id); /* a setting's label, or "the morph" */
 void learn_toggle(int id);
 void learn_forget(void);
 void midimap_reset(void);
@@ -459,7 +464,6 @@ typedef struct {
 typedef struct {
     int change, glide, loop;     /* scene_change_names, scene_glide_names; loop 0 / 1 */
     int morph_from, morph_to;    /* the scene morph: between these two scenes (0-7) */
-    int morph_cc;                /* the MIDI CC that plays it (-1: none; 1, the mod wheel, by default) */
 } SceneSettings;
 typedef struct { int scene, bars; } SeqStep;               /* scene -1: the end; bars: an index into seq_bar_choices */
 
@@ -494,6 +498,7 @@ float seq_progress(void);
 void scenes_update(void);
 void scenes_save(void);
 void scenes_load(const char *dir);
+const char *scenes_path_for_test(void);
 
 /* ------------------------------------------------------------------ src/page_radio.c: the RADIO page */
 

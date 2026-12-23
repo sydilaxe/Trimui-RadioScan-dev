@@ -5,7 +5,7 @@
  * Notes on channel 1 play voice A's pitch, on channel 2 voice B's: middle C (60) is the voice's own PITCH, each key
  * a semitone from it. While keys are held the voice follows the last one; with all let go it goes back to its PITCH.
  * The important voice, engine and mix settings each have a CC, on any channel and from any page. The numbers are
- * ones MIDI leaves free: 14-25 voice A, 102-113 voice B (the same order), 3 / 9 their rhythms on and off, and
+ * ones MIDI leaves free (and the mod wheel, CC 1, for the scene morph): 14-25 voice A, 102-113 voice B (the same order), 3 / 9 their rhythms on and off, and
  * 26-31, 85-90 and 114-119 the engine and mix. A CC's 0-127 spans the setting's range, along its own curve (a
  * size or rate steps evenly in octaves); a choice or an on / off takes the nearest. */
 #define V(o, F) (P_A_##F + (o) * OSC_STRIDE)
@@ -13,6 +13,7 @@ static const struct {
     unsigned char cc;
     short id;
 } midi_cc_default[] = {
+    {1, MIDI_MORPH}, /* the mod wheel: the SCENES page's morph */
     {3, P_A_GATE_ON},    {9, P_B_GATE_ON},
     {14, V(0, MODE)},    {15, V(0, TUNE)},    {16, V(0, SIZE)},    {17, V(0, TEXTURE)},  {18, V(0, DIR)},
     {19, V(0, FOCUS)},   {20, V(0, LEVEL)},   {21, V(0, MUTE)},    {22, V(0, PAN)},      {23, V(0, DRIVE)},
@@ -31,7 +32,7 @@ static const struct {
 int midimap_default_count(void) { return NMIDI_CC; }
 
 /* The CCs in use: RadioScan's own above, unless MIDI LEARN has changed them (R2 on a setting, then move a knob), kept
- * in midimap.txt ("cc <number> <setting's key>" a line; the file is the whole map). A setting has one CC, on any
+ * in midimap.txt ("cc <number> <setting's key>" a line, "scene_morph" for the morph; the file is the whole map). A setting has one CC, on any
  * channel; the AUDIO page's MIDI MAP puts RadioScan's back. */
 
 void midimap_default(void)
@@ -40,13 +41,20 @@ void midimap_default(void)
     for (int i = 0; i < NMIDI_CC; i++) midi_map[midi_cc_default[i].cc] = midi_cc_default[i].id;
 }
 
-static void midimap_save(void)
+const char *midimap_target_name(int id)
+{
+    return id == MIDI_MORPH ? "the morph" : param_label(id, synth_params(syn));
+}
+
+static const char *target_key(int id) { return id == MIDI_MORPH ? "scene_morph" : param_info[id].key; }
+
+void midimap_save(void)
 {
     FILE *f = fopen(midimap_path, "w");
     if (!f) { toast("could not save midimap.txt"); return; }
     fprintf(f, "# RadioScan's MIDI map: cc <number> <setting>, any channel (MIDI LEARN writes it; delete it for the default)\n");
     for (int c = 0; c < 128; c++)
-        if (midi_map[c] >= 0) fprintf(f, "cc %d %s\n", c, param_info[midi_map[c]].key);
+        if (midi_map[c] >= 0) fprintf(f, "cc %d %s\n", c, target_key(midi_map[c]));
     fclose(f);
 }
 
@@ -61,8 +69,8 @@ void midimap_load(void)
     int cc, n = 0;
     while (fgets(l, sizeof l, f))
         if (sscanf(l, "cc %d %95s", &cc, key) == 2 && cc >= 0 && cc < 128)
-            for (int i = 0; i < P_COUNT; i++)
-                if (!strcmp(param_info[i].key, key)) { midi_map[cc] = (short)i; n++; }
+            for (int i = 0; i <= MIDI_MORPH; i++)
+                if (!strcmp(target_key(i), key)) { midi_map[cc] = (short)i; n++; }
     fclose(f);
     fprintf(stderr, "radioscan: MIDI map from midimap.txt, %d CCs\n", n);
 }
@@ -82,14 +90,14 @@ void learn_toggle(int id)
 {
     if (id < 0) return;
     learn_id = learn_id == id ? -1 : id;
-    if (learn_id >= 0) toast("MIDI LEARN: move a knob for %s  (R2: cancel, X: no CC)", param_label(id, synth_params(syn)));
+    if (learn_id >= 0) toast("MIDI LEARN: move a knob for %s  (R2: cancel, X: no CC)", midimap_target_name(id));
     else toast("MIDI LEARN off");
 }
 void learn_forget(void)
 {
     int c = midimap_cc_of(learn_id);
     if (c >= 0) midi_map[c] = -1, midimap_save();
-    toast("%s: no CC", param_label(learn_id, synth_params(syn)));
+    toast("%s: no CC", midimap_target_name(learn_id));
     learn_id = -1;
 }
 
@@ -133,17 +141,17 @@ static int midi_cc(int ch, int cc, int v)
             if (midi_map[c] == learn_id) midi_map[c] = -1;
         midi_map[cc] = (short)learn_id;
         midimap_save();
-        toast("CC %d: %s", cc, param_label(learn_id, synth_params(syn)));
-        ev("MIDI LEARN: CC %d is %s", cc, param_info[learn_id].key);
+        toast("CC %d: %s", cc, midimap_target_name(learn_id));
+        ev("MIDI LEARN: CC %d is %s", cc, target_key(learn_id));
         learn_id = -1;
-        return 1;
-    }
-    if (cc == scn.morph_cc && midi_map[cc] < 0 && morph_ready()) { /* the scene morph's CC (the mod wheel unless the SCENES page says) */
-        morph_set(v / 127.0f);
         return 1;
     }
     int id = midi_map[cc];
     if (id < 0) return 0;
+    if (id == MIDI_MORPH) { /* the scene morph (the mod wheel unless learnt elsewhere) */
+        if (morph_ready()) morph_set(v / 127.0f);
+        return 1;
+    }
     float x = midi_cc_value(id, v);
     if (id == P_BPM && (sync_status()->following || midi_following())) return 1; /* the lead unit sets the tempo */
     if (x != synth_get_param(syn, id)) {
@@ -220,6 +228,10 @@ int midi_chart(void)
     printf("| CC | Setting | Range |\n|---|---|---|\n");
     for (int i = 0; i < NMIDI_CC; i++) {
         int id = midi_cc_default[i].id;
+        if (id == MIDI_MORPH) {
+            printf("| %d | Scene morph (SCENES) | 0 to 1, from MORPH FROM to MORPH TO |\n", midi_cc_default[i].cc);
+            continue;
+        }
         const ParamInfo *pi = &param_info[id];
         const char *who = id >= P_A_STATION && id < P_B_STATION ? "Voice A " : id >= P_B_STATION && id < P_BPM ? "Voice B " : "";
         printf("| %d | %s%s | ", midi_cc_default[i].cc, who, pi->label);

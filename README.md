@@ -404,12 +404,12 @@ start from the downbeat starts it again from step 1. Each recall can be undone (
 **Scene morph (the MORPH row under the settings):** the sound between two scenes. **MORPH FROM** and **MORPH TO**
 choose the scenes (X / B step through the saved ones), **MORPH** is how far from one to the other (X / B, L2 for
 fine steps; A jumps to the other end), and **MORPH CC** the MIDI CC that plays it from any page (CC 1, the mod wheel,
-by default; OFF for none). On the Brick Pro, the right stick across moves it while the SCENES page is up (as far and
+by default): X / B step it to a CC no setting has (or OFF), R2 learns it from a knob as on a setting. It's kept in
+`midimap.txt` with the settings' CCs (a setting that learns its CC takes it over). On the Brick Pro, the right stick across moves it while the SCENES page is up (as far and
 as fast as it's pushed; it stays where it's left). Each setting is on its way from one scene's value to the other's
 (a rate or size in even steps of its curve, a count rounded); a choice, the octave and each voice's station change
 over at half-way (the station as a hop). The morph is played, not stored: its first move is one undo step (MENU + L1
-brings back the sound from before it), and its moves after that make none until something else changes. A CC that a
-setting has learned (MIDI learn) stays that setting's: the morph's CC only plays the morph while no setting has it.
+brings back the sound from before it), and its moves after that make none until something else changes.
 
 **Undo (MENU + L1 / R1):** 32 steps back. A setting you change, on any page, in a pop-up, with PLAY's gestures or a
 MIDI CC, is a step: moving it on (a held button, a knob turned) stays one step until it rests for 1.5 s or you move
