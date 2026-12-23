@@ -657,7 +657,8 @@ int main(int argc, char **argv)
             ui.screen = SCR_PLAY, ui.held[B_UP] = 0, ui.macro = 1;
             synth_set_param(syn, P_M_CHOP, 0.3f), synth_set_param(syn, P_M_DRIFT, 0.7f), synth_set_param(syn, P_M_AIR, 1);
         }
-        if (!strcmp(shot_view, "edit")) ui.tab = shot_tab;
+        if (!strcmp(shot_view, "edit")) ui.tab = shot_tab, ui.advanced = 0;
+        if (!strcmp(shot_view, "editall")) ui.tab = shot_tab, ui.advanced = 1; /* ALL: every setting (A) */
         if (!strcmp(shot_view, "radio")) ui.tab = TAB_RADIO;
         if (!strcmp(shot_view, "radiokind")) ui.tab = TAB_RADIO, ui.radio_view = RV_KIND, ui.radio_sel = 20, ui.radio_scroll = 0;
         if (!strcmp(shot_view, "radiodead")) { /* BY KIND, two stations found dead, at the end of the list */

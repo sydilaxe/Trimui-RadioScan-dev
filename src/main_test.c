@@ -1217,9 +1217,12 @@ int ui_test(void)
         ok &= ui_check("rhythm A off: its settings leave, B's stay on their rows", gate_off && mirrored);
         int stut = !ON_GRID(TAB_RHYTHM, P_A_STUT_MODE);
         synth_set_param(syn, P_A_STUT_ON, 1);
-        stut &= ON_GRID(TAB_RHYTHM, P_A_STUT_MODE);
+        stut &= ON_GRID(TAB_RHYTHM, P_A_STUT_MODE) && ON_GRID(TAB_RHYTHM, P_A_RATE); /* the rate: the stutter's too */
+        ui.advanced = 0;
+        stut &= !ON_GRID(TAB_RHYTHM, P_FADE) && !ON_GRID(TAB_RHYTHM, P_A_ATTACK); /* BASIC: no fade, no attack */
+        ui.advanced = 1;
         int live = !ON_GRID(TAB_VOICES, P_A_SIZE) && ON_GRID(TAB_VOICES, P_B_SIZE); /* A LIVE, B LOOP */
-        ok &= ui_check("stutter off hides its settings; LIVE hides size", stut && live);
+        ok &= ui_check("stutter off hides its settings (not the rate it shares); LIVE hides size", stut && live);
         int clk = ar_hidden(AR_CLK_PPQN) && !ar_hidden(AR_OUTPUT);
         synth_set_param(syn, P_OUTPUT, OUT_MONO_CLOCK);
         clk &= !ar_hidden(AR_CLK_PPQN);

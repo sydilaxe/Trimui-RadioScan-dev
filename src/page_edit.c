@@ -33,7 +33,8 @@ int param_idle(int id)
     const float *p = synth_params(syn);
     int f = field_of(id), base = id - f; /* base: what to add to a P_A_* field for this voice or the cross rhythm */
     if (strstr(param_label(id, p), "(unused)")) return 1; /* LIVE's size and direction, the clock out in STEREO */
-    if (f > P_A_GATE_ON && f < P_A_STUT_ON && !(int)p[base + P_A_GATE_ON]) return 1;
+    if (f > P_A_GATE_ON && f < P_A_STUT_ON && !(int)p[base + P_A_GATE_ON] &&
+        !(f == P_A_RATE && (int)p[base + P_A_STUT_ON])) return 1; /* (the rate is the stutter's too) */
     if (f > P_A_STUT_ON && f <= P_A_STUT_CHANCE && !(int)p[base + P_A_STUT_ON]) return 1;
     for (int k = 0; k < 2; k++) {
         int w = P_A_LFO1_WAVE + k * (P_A_LFO2_WAVE - P_A_LFO1_WAVE);
@@ -68,6 +69,9 @@ int param_shown(int id) { return grid_all || ((ui.advanced || !param_advanced(id
 /* a heading, then the settings from..to that are on the page (and shown) */
 void grid_section(Grid *g, int c, const char *hdr, int from, int to, int page)
 {
+    int any = 0; /* a section with nothing shown (BASIC, or idle) leaves no heading either */
+    for (int i = from; i <= to && !any; i++) any = param_info[i].page == page && param_shown(i);
+    if (!any) return;
     grid_put(g, c, ROW_HEADER, hdr);
     for (int i = from; i <= to; i++)
         if (param_info[i].page == page && param_shown(i)) grid_put(g, c, i, NULL);
@@ -76,6 +80,9 @@ void grid_section(Grid *g, int c, const char *hdr, int from, int to, int page)
  * voice shows it, with a gap on the side that doesn't */
 static void grid_mirror(Grid *g, const char *ha, const char *hb, int from, int to, int page)
 {
+    int any = 0;
+    for (int i = from; i <= to && !any; i++) any = param_info[i].page == page && (param_shown(i) || param_shown(i + OSC_STRIDE));
+    if (!any) return;
     grid_level(g);
     grid_put(g, 0, ROW_HEADER, ha);
     grid_put(g, 1, ROW_HEADER, hb);
@@ -97,10 +104,10 @@ void build_grid(int tab, Grid *g)
     case TAB_RHYTHM:
         grid_put(g, 0, ROW_HEADER, "CLOCK");
         grid_put(g, 0, P_BPM, NULL);
-        grid_put(g, 0, P_FADE, NULL);
+        if (param_shown(P_FADE)) grid_put(g, 0, P_FADE, NULL);
         grid_put(g, 1, ROW_HEADER, "");
         grid_put(g, 1, P_SYNC, NULL);
-        grid_put(g, 1, P_HOP, NULL);
+        if (param_shown(P_HOP)) grid_put(g, 1, P_HOP, NULL);
         grid_mirror(g, "RHYTHM A", "RHYTHM B", P_A_GATE_ON, P_A_STUT_ON - 1, PAGE_RHYTHM);
         grid_mirror(g, "STUTTER A", "STUTTER B", P_A_STUT_ON, P_A_STUT_CHANCE, PAGE_RHYTHM);
         break;
