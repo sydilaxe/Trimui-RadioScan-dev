@@ -469,7 +469,6 @@ void factory_snap(int k, Snap *s)
     }
     for (int o = 0; o < 2 && factory[k].kinds[0]; o++) factory_station(s, o, factory[k].kinds[o]);
 }
-const char *factory_hint(int k) { return factory[k].hint; }
 
 /* L2 + A on SCENES: the next starting point, at once (MENU + L1 takes it back; X then keeps it in a scene) */
 void factory_try(void)

@@ -425,7 +425,7 @@ void draw_help(void)
     char hd[48];
     snprintf(hd, sizeof hd, "HELP: %s", sel_where);
     text(32, 24, hd, C_LEAF, 0);
-    text_right(SCREEN_W - 32, 24, "up/down more   any other key closes", C_PANEL2, 0);
+    text_right(SCREEN_W - 32, 24, "up/down more   any other key closes", C_DIM, 0);
     int y = 50;
     if (sel_name[0]) {
         fill(24, y - 3, SCREEN_W - 48, 22, C_SEL);

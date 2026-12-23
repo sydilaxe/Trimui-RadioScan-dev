@@ -192,9 +192,9 @@ static void draw_tabs(void)
         if (sel) disc(x, 16, 7, C_LEAF);
         else circle(x, 16, 7, C_DIM);
         text(x + 14, 7, tab_names[i], sel ? C_TEXT : C_DIM, 0);
-        x += 14 + (int)strlen(tab_names[i]) * FONT_W + 5;
+        x += 14 + (int)strlen(tab_names[i]) * FONT_W + 16; /* (all eight just fit) */
     }
-    if (!ui.advanced) text(x + 4, 7, "A: all", C_PANEL2, 0);
+    if (!ui.advanced) text(x + 4, 7, "A: all", C_DIM, 0);
 }
 
 /* where a value sits between its parameter's ends, 0..1 (log parameters on a log scale) */
@@ -423,7 +423,7 @@ static void draw_mix_page(void)
     char *val = strstr(line_, full);
     for (char *c = line_; *c && c < val; c++) *c = (char)tolower((unsigned char)*c); /* names in lower case */
     text(24, 340, line_, C_TEXT, 36);
-    text_right(624, 340, "A mute  B fine", C_PANEL2, 0);
+    text_right(624, 340, "A mute  B fine", C_DIM, 0);
 }
 
 /* the parameter selected on a list page (VOICES, RHYTHM, ENGINE), or -1 */
@@ -582,16 +582,16 @@ static void draw_audio_page(void)
                  a.duplex ? (a.have_input ? "DUPLEX" : "PLAYBACK") : a.direct_out ? "DIRECT" : "SHARED",
                  a.resampling ? " RESAMPLED" : a.native ? " NATIVE" : "", kd_loaded() ? "NEW" : "BUILT-IN",
                  a.rt > 0 ? "on" : a.rt < 0 ? "REFUSED" : "-", a.dropouts, a.in_clips ? "  INPUT CLIPS" : "");
-        text(24, 38 + AR_VISIBLE * 18 + 2, b, C_PANEL2, 61);
+        text(24, 38 + AR_VISIBLE * 18 + 2, b, C_DIM, 61);
         if (link_audio) {
             char nm[64] = "";
             int on = midi_link_audio_peer(nm, sizeof nm);
             snprintf(b, sizeof b, "BRICK LINK: %s", on ? nm : "no leading Brick sending");
-            text(24, 38 + AR_VISIBLE * 18 + 20, b, C_PANEL2, 61);
+            text(24, 38 + AR_VISIBLE * 18 + 20, b, C_DIM, 61);
         } else if (!a.in_name[0])
-            text(24, 38 + AR_VISIBLE * 18 + 20, "no input: plug a USB audio interface into the top port", C_PANEL2, 61);
+            text(24, 38 + AR_VISIBLE * 18 + 20, "no input: plug a USB audio interface into the top port", C_DIM, 61);
     } else
-        text(24, 38 + AR_VISIBLE * 18 + 2, "the SDL path (RS_AUDIO_PATH=sdl): no input, no device choice", C_PANEL2, 61);
+        text(24, 38 + AR_VISIBLE * 18 + 2, "the SDL path (RS_AUDIO_PATH=sdl): no input, no device choice", C_DIM, 61);
 }
 
 /* the AUDIO page's rows, changed with left / right (A on LATENCY TEST and MIDI MAP) */
@@ -760,14 +760,14 @@ void draw_edit(void)
         else if (cc >= 0) snprintf(b, sizeof b, "MIDI CC %d", cc);
         else snprintf(b, sizeof b, "MIDI: no CC");
         text(462, 382, b, learn_id >= 0 ? C_AMBER : C_DIM, 17);
-        text(462, 402, learn_id >= 0 ? "R2 cancel X none" : "R2 MIDI learn", C_PANEL2, 17);
-        if (ui.tab != TAB_MIX) text(462, 420, ui.advanced ? "A: BASIC only" : "A: ALL settings", C_PANEL2, 17);
+        text(462, 402, learn_id >= 0 ? "R2 cancel X none" : "R2 MIDI learn", C_DIM, 17);
+        if (ui.tab != TAB_MIX) text(462, 420, ui.advanced ? "A: BASIC only" : "A: ALL settings", C_DIM, 17);
     }
-    if (raw_on) text(16, 456, "L1/R1 page  START+L1/R1 to RAW (the engine isn't heard)", C_PANEL2, 0);
+    if (raw_on) text(16, 456, "L1/R1 page  START+L1/R1 to RAW (the engine isn't heard)", C_DIM, 0);
     else text(16, 456, ui.tab == TAB_MIX ? "L1/R1 page  Y reset  R2 MIDI learn"
                        : ui.tab == TAB_AUDIO ? "X/B set  A test  MENU pop-up"
                        : ui.tab == TAB_SCENES ? "A recall  X save  MENU+Y help"
                        : ui.tab == TAB_RADIO ? "</> group  L2+</> view  SELECT fav"
-                                             : "X/B set  Y dice  L2+Y mutate", C_PANEL2, 0);
+                                             : "X/B set  Y dice  L2+Y mutate", C_DIM, 0);
 }
 

@@ -196,7 +196,6 @@ float synth_fold_preview(float x, float fold);         /* the folder's shape at 
 void synth_set_hand(Synth *s, int which, float v);   /* -1..1 over the top of the setting, 0 lets go */
 void synth_set_follow(Synth *s, int k, float level);  /* audio thread: follower k's input level this block, 0..1 */
 float synth_follow_value(const Synth *s, int k);      /* the follower as it moves, 0..1 (for the screen) */
-float synth_drift_value(const Synth *s, int o);       /* DRIFT's wobble on voice o, -1..1 (for the screen) */
 float synth_played_param(const Synth *s, int id);     /* a value as it plays now: with the LFOs and the hand */
 float synth_cross_amount(const Synth *s);              /* 0..1: how much cross-modulation is on */
 #define LIMIT_RANGE_DB 18.0f                           /* the limiter can push the mix up to +18 dB into its ceiling */

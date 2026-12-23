@@ -14,6 +14,7 @@ const Uint32 C_BG = RGB(15, 23, 18),        /* forest floor at dusk */
     C_SEL = RGB(50, 70, 48),                       /* sunlit moss */
     C_TEXT = RGB(233, 228, 212),                   /* birch bark */
     C_DIM = RGB(138, 152, 126),                    /* sage */
+    C_OFF = RGB(122, 134, 111),                    /* what is off or empty: dimmer, but still to be read */
     C_LEAF = RGB(143, 191, 106),                   /* OSC A: new leaf */
     C_AMBER = RGB(217, 164, 65),                   /* OSC B: autumn */
     C_RUST = RGB(196, 98, 62),                     /* berries / warnings */

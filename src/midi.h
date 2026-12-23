@@ -58,8 +58,6 @@ int midi_link_audio_on(void); /* the leader's sound can come in (BRICK LINK): br
 int midi_link_audio_peer(char *name, int n); /* a leading Brick is sending it now, and its name */
 void midi_tick(void);      /* main thread, each frame: the settings into the clock, ports coming and going */
 int midi_following(void);  /* an outside clock leads */
-int midi_ports(void);      /* the MIDI ports open, links included */
-int midi_links(void);      /* Bricks following this one over the USB clock link */
 /* a message for the screen, any thread (fmt with one %s) */
 void midi_notice(const char *fmt, const char *arg);
 /* messages for the screen ("MIDI: <device>"), main thread */

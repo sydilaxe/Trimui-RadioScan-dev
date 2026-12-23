@@ -41,7 +41,7 @@ Uint32 state_col(int o)
 
 void draw_toast(void)
 {
-    if (SDL_GetTicks() > ui.toast_until) return;
+    if (!ui.toast[0] || SDL_GetTicks() > ui.toast_until) return;
     int w = (int)strlen(ui.toast) * FONT_W + 32;
     if (w > 620) w = 620;
     int x = 320 - w / 2;
@@ -71,7 +71,7 @@ void draw_beat(int x, int y)
         int bx = x - w - 26;
         if (linked) disc(bx, y + 8, 5, C_WATER);
         else circle(bx, y + 8, 5, C_PANEL2);
-        text(bx + 10, y, t, linked ? C_WATER : C_PANEL2, 0);
+        text(bx + 10, y, t, linked ? C_WATER : C_OFF, 0);
     }
 }
 
@@ -352,8 +352,8 @@ static void draw_stut_ring(int o, int cx, int cy, int r) /* o: voice 0, 1 or SEQ
         snprintf(t, sizeof t, "off");
     }
     int lx = o == 1 ? cx - r - 44 : cx + r + 44; /* beside the ring, so the shape stays clear */
-    text_halo(lx, cy - 18, mode, on ? C_DIM : C_PANEL2);
-    text_halo(lx, cy, t, on ? (fl > 0.3f ? C_TEXT : C_DIM) : C_PANEL2);
+    text_halo(lx, cy - 18, mode, on ? C_DIM : C_OFF);
+    text_halo(lx, cy, t, on ? (fl > 0.3f ? C_TEXT : C_DIM) : C_OFF);
 }
 
 /* a gate rhythm, hi5 style, as a ring of steps (outlined when selected) */
@@ -444,7 +444,7 @@ static void draw_voice(int o, int cx, int cy, int R)
     text_halo(cx, cy - 20, mt, C_TEXT);
     if (voice_muted(o)) text_halo(cx, cy - 44, "muted", C_RUST);
     disc(cx, cy + 4, 4, state_col(o));
-    text_halo(cx, cy + 12, t, (int)p[SEQ_PARAM(o, 0)] ? C_DIM : C_PANEL2);
+    text_halo(cx, cy + 12, t, (int)p[SEQ_PARAM(o, 0)] ? C_DIM : C_OFF);
     if ((int)p[SEQ_PARAM(o, 0)]) {
         seq_rate_label(o, t, sizeof t);
         text_halo(cx, cy + 30, t, C_DIM);
@@ -484,7 +484,7 @@ void draw_stages(int x0, int y, int spacing, float rmin, float rmax, int highlig
         circle(cx, y, (int)R, i == highlight ? C_TEXT : mix_col(C_PANEL2, C_LEAF, amt));
         if (i == highlight) circle(cx, y, (int)R + 4, C_TEXT);
         draw_bloom(cx, y, R * 0.2f, R * 0.92f, R, stage_taps[i], col, i == 2 ? synth_get_param(syn, P_FOLD) : 0);
-        if (labels) text_center(cx, y + (int)rmax + 6, stage_names[i], amt > 0.01f ? C_DIM : C_PANEL2, 0);
+        if (labels) text_center(cx, y + (int)rmax + 6, stage_names[i], amt > 0.01f ? C_DIM : C_OFF, 0);
     }
 }
 
@@ -502,7 +502,7 @@ static void draw_macros(int x0, int y, int spacing)
             text(cx - 30, y - 4, "<", C_DIM, 0);
             text(cx + 24, y - 4, ">", C_DIM, 0);
         }
-        text_center(cx, y + 34, macro_names[i], sel ? C_TEXT : v > 0.01f ? C_DIM : C_PANEL2, 0);
+        text_center(cx, y + 34, macro_names[i], sel ? C_TEXT : v > 0.01f ? C_DIM : C_OFF, 0);
     }
 }
 
@@ -535,7 +535,7 @@ static void draw_centre(int cx, int cy)
     text_center(cx, cy - 20, "cross", amount > 0.01f ? C_TEXT : C_DIM, 0);
     char t[16];
     seq_label(SEQ_X, t, sizeof t);
-    text_halo(cx, cy + 12, t, on ? C_DIM : C_PANEL2);
+    text_halo(cx, cy + 12, t, on ? C_DIM : C_OFF);
     if (on) { seq_rate_label(SEQ_X, t, sizeof t); text_halo(cx, cy + 30, t, C_DIM); }
 
     float m = synth_played_param(syn, P_MORPH); /* with the LFOs and the right stick */
@@ -566,7 +566,7 @@ static void draw_centre(int cx, int cy)
         int f = synth_floor(syn);
         centre_fx(cx, &y, &n, p[P_CONVERSE], 1, f == 1 ? C_AMBER : C_LEAF, f == 1 ? "B talks, A waits" : "A talks, B waits");
     }
-    if (n == 0) text_center(cx, y, "no cross-mod", C_PANEL2, 0);
+    if (n == 0) text_center(cx, y, "no cross-mod", C_OFF, 0);
 }
 
 void draw_play(void)
@@ -611,12 +611,12 @@ void draw_play(void)
                        ui.held[B_L2] ? (stut ? "^v steps  <> rate  Y X ratchets  B mode  L1/R1 freeze" :
                                                "^v steps  <> rate  Y X length  B mute  L1/R1 freeze") :
                        ui.macro >= 0 ? "<> macro  ^ stages  X/B more / less  A all / none  Y dice" :
-                       ui.stage >= 0 ? "<> stage  ^v rings / macros  X/B more / less  Y dice  L2+Y mutate" :
+                       ui.stage >= 0 ? "<> stage  ^v rings / macros  X/B set  Y dice  L2+Y mutate" :
                                        "dpad ring  X more  B fewer  A on/off  Y new  L2+Y turn";
     text_center(320, 344, hint, C_DIM, 0);
     for (int o = 0; o < 2; o++) /* a frozen voice says so */
         if ((int)synth_get_param(syn, P_A_FREEZE + o * OSC_STRIDE)) text_halo(o ? VOICE_BX : VOICE_AX, VOICE_Y - 64, "FROZEN", C_WATER);
-    text(16, 455, "L1/R1 pitch  START+A settings  MENU+Y help  SELECT tap", C_PANEL2, 0);
+    text(16, 455, "L1/R1 pitch  START+A settings  MENU+Y help  SELECT tap", C_DIM, 0);
     if (play_popup_open()) draw_play_popup();
 }
 
@@ -632,7 +632,7 @@ void draw_raw(void)
     fill(0, 0, SCREEN_W, SCREEN_H, C_BG);
     text(16, 8, "radioscan", C_DIM, 0);
     text(126, 8, "RAW", C_TEXT, 0);
-    text_right(624, 8, "no engine, no effects", C_PANEL2, 0);
+    text_right(624, 8, "no engine, no effects", C_DIM, 0);
     float x = toward(raw_xf, raw_hand, 0, 1);
     for (int o = 0; o < 2; o++) {
         int x0 = o ? 332 : 24, w = 284, cx = x0 + w / 2;
@@ -686,6 +686,6 @@ void draw_raw(void)
 
     text_center(320, 352, "<> fader (B held: slow)   L1/R1 fade to A/B   A across", C_DIM, 0);
     text_center(320, 374, "Y centre   ^v fade time   L2/R2 + ^v station A/B", C_DIM, 0);
-    text(16, 455, "START play/stop  START+R1 edit  MENU+SELECT leave RAW", C_PANEL2, 0);
+    text(16, 455, "START play/stop  START+R1 edit  MENU+SELECT leave RAW", C_DIM, 0);
 }
 
