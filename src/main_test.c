@@ -1683,6 +1683,21 @@ int feature_test(void)
     ok &= ft_check("left stick: L2 + click leaves a station picked another way", walked2 && station_param(0) == 3);
     stick_stay[0] = 0;
     synth_set_param(syn, P_A_STATION, 0);
+    { /* a voice's own station that fails is marked won't-play, as a station radio scan tried is */
+        stations.items[2].wont_until = 0;
+        synth_set_param(syn, P_A_STATION, 2);
+        ui.tuned[0] = 2;
+        stream_play(st[0], "http://127.0.0.1:1/refused");
+        for (int i = 0; i < 300 && stream_state(st[0]) != ST_ERROR; i++) SDL_Delay(10);
+        int before = station_wont_play(2, SDL_GetTicks());
+        logic_update(SDL_GetTicks());
+        ok &= ft_check("a voice's own station that fails won't be tried by scan or hops for a minute",
+                       !before && station_wont_play(2, SDL_GetTicks()) && !station_wont_play(1, SDL_GetTicks()));
+        stream_stop(st[0]);
+        stations.items[2].wont_until = 0;
+        synth_set_param(syn, P_A_STATION, 0);
+        ui.tuned[0] = 0;
+    }
     for (int o = 0; o < 2; o++) scan_cancel(o), stream_destroy(st[o]), stream_destroy(st_next[o]), st[o] = st_next[o] = NULL;
 
     /* recording: the mix and the stems, sample for sample, then a station */

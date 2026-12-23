@@ -233,7 +233,7 @@ static long fetch_all(Stream *s, HttpKeep *k, const char *url, int gen, unsigned
     memset(&c, 0, sizeof c);
     c.abort_flag = &s->generation;
     c.abort_value = gen;
-    if (http_open_keep(&c, k, url, err, errlen)) return -1;
+    if (http_open_keep(&c, k, url, 0, err, errlen)) return -1;
     int broken;
     long len = http_read_all(&c, (char **)out, max, &broken);
     http_done(&c, k);
@@ -290,15 +290,16 @@ static int track_decoder(Stream *s, Decoder *dec, const char *pre)
 
 /* an HLS station: the playlist's segments one after another (TS or packed audio, AES-128 or not), the playlist
  * read again as a live one grows, starting three segments from its live end */
-static void play_hls(Stream *s, const char *url, const char *first_body, int gen)
+/* first: the connection the first playlist came over, kept for the next ones (play_hls takes it) */
+static void play_hls(Stream *s, const char *url, const char *first_body, int gen, HttpKeep *first)
 {
     char err[160], list_url[1024];
     snprintf(list_url, sizeof list_url, "%s", url);
     HlsList *l = malloc(sizeof *l);
     char *body = strdup(first_body);
     /* kept open while the server keeps them: one for the playlists, one for the segments and keys (often a CDN's) */
-    HttpKeep keep, seg_keep;
-    http_keep_init(&keep), http_keep_init(&seg_keep);
+    HttpKeep keep = *first, seg_keep;
+    http_keep_init(first), http_keep_init(&seg_keep);
     if (!l || !body) {
         free(l), free(body);
         fail(s, 0, "Out of memory");
@@ -413,7 +414,8 @@ out:
     free(l);
 }
 
-static void play_url(Stream *s, const char *start_url, int gen)
+/* first: a playlist's connection, kept for the next request (the HLS lists and segments, or a .pls's stream) */
+static void play_url_kept(Stream *s, const char *start_url, int gen, HttpKeep *first)
 {
     char url[1024], err[160];
     snprintf(url, sizeof url, "%s", start_url);
@@ -424,7 +426,7 @@ static void play_url(Stream *s, const char *start_url, int gen)
         memset(&c, 0, sizeof c);
         c.abort_flag = &s->generation;
         c.abort_value = gen;
-        if (http_open(&c, url, 1, err, sizeof err)) {
+        if (http_open_keep(&c, first, url, 1, err, sizeof err)) {
             fail(s, 0, "%s", err);
             return;
         }
@@ -433,14 +435,14 @@ static void play_url(Stream *s, const char *start_url, int gen)
         char *body;
         int broken;
         long len = http_read_all(&c, &body, 1 << 20, &broken);
-        http_close(&c);
+        http_done(&c, first);
         if (len < 0) {
             fail(s, 0, "Playlist unreadable");
             return;
         }
         if (pl == 2 || !strncmp(body, "#EXTM3U\n#EXT-X-", 15) || strstr(body, "#EXT-X-TARGETDURATION") ||
             strstr(body, "#EXT-X-STREAM-INF")) {
-            play_hls(s, url, body, gen);
+            play_hls(s, url, body, gen, first);
             free(body);
             return;
         }
@@ -454,6 +456,7 @@ static void play_url(Stream *s, const char *start_url, int gen)
         snprintf(url, sizeof url, "%s", next);
     }
 
+    http_keep_close(first); /* a stream plays to its end: nothing comes after it on a kept connection */
     const char *bad = decoder_unsupported(c.content_type);
     if (bad) {
         fail(s, 1, "Unsupported format %s (MP3, AAC, Ogg Vorbis or Opus)", bad);
@@ -510,6 +513,14 @@ static void play_url(Stream *s, const char *start_url, int gen)
     }
     decoder_destroy(dec);
     http_close(&c);
+}
+
+static void play_url(Stream *s, const char *url, int gen)
+{
+    HttpKeep first;
+    http_keep_init(&first);
+    play_url_kept(s, url, gen, &first);
+    http_keep_close(&first);
 }
 
 /* ------------------------------------------------------------ local .wav files */
