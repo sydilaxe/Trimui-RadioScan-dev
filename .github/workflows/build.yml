@@ -62,11 +62,19 @@ jobs:
           # MustardOS's Archive Manager refuses absolute and .. paths, and anything not a file or folder
           if unzip -Z1 $m | grep -Eq '^/|(^|/)\.\.(/|$)|\\'; then echo "::error::$m has unsafe paths"; exit 1; fi
           if unzip -Zl $m | grep -Eq '^[bclps]'; then echo "::error::$m has links or devices"; exit 1; fi
+      - name: The manual (README.md as a PDF, for the release)
+        run: |
+          if [ -n "$RELEASE_TAG" ]; then set -- VERSION="${RELEASE_TAG#v}"; fi
+          pip install markdown
+          make manual "$@"
+          test "$(stat -c %s build/RadioScan-manual.pdf)" -gt 100000
+          head -c 5 build/RadioScan-manual.pdf | grep -q "%PDF-"
       - uses: actions/upload-artifact@v4
         with:
           name: RadioScan-mustardos
           path: |
             build/RadioScan-mustardos.muxapp
+            build/RadioScan-manual.pdf
 
   release:
     name: Publish release
@@ -94,9 +102,9 @@ jobs:
           TAG: ${{ env.RELEASE_TAG }}
         run: |
           if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release upload "$TAG" RadioScan-mustardos.muxapp --repo "$GITHUB_REPOSITORY" --clobber
+            gh release upload "$TAG" RadioScan-mustardos.muxapp RadioScan-manual.pdf --repo "$GITHUB_REPOSITORY" --clobber
           else
-            gh release create "$TAG" RadioScan-mustardos.muxapp \
+            gh release create "$TAG" RadioScan-mustardos.muxapp RadioScan-manual.pdf \
               --repo "$GITHUB_REPOSITORY" \
               --target "$GITHUB_SHA" \
               --title "RadioScan $TAG" \

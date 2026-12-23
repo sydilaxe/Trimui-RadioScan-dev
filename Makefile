@@ -176,7 +176,13 @@ install: package
 version:
 	@echo $(VERSION)
 
+# the manual: README.md's sections for players (and docs/MIDI.md) as a PDF, attached to each release
+# (tools/mkmanual.py; needs pip install markdown, and Chrome or Chromium)
+manual: build/RadioScan-manual.pdf
+build/RadioScan-manual.pdf: README.md docs/MIDI.md tools/mkmanual.py $(wildcard docs/*.png)
+	python3 tools/mkmanual.py --version $(VERSION) --out $@
+
 clean:
 	rm -rf build
 
-.PHONY: all desktop package install version clean
+.PHONY: all desktop package install version manual clean

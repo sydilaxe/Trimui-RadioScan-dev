@@ -16,7 +16,8 @@ Pro's sticks walk the stations and move morph and the filter, springing back or 
 [brickio](https://github.com/sydilaxe/Brickio-dev), shared with Columbia Street, Jaffedrone and Conduit. Settings and
 station lists from the Miyoo load as they are.
 
-**Latest release:** [v0.9.0](../../releases/tag/v0.9.0) · [all releases](../../releases)
+**Latest release:** [v0.9.0](../../releases/tag/v0.9.0) · [all releases](../../releases) · each release has this
+README as a PDF manual beside the package (`RadioScan-manual.pdf`)
 
 ## How it works
 
@@ -137,7 +138,7 @@ The PLAY page is for performing: the two rhythms and the sound, live.
   - Attacks send out ripples.
   - In the fold circle the petals bend through the folder itself.
 
-The EDIT pages (**RADIO, VOICES, RHYTHM, CROSS, ENGINE, MOD, MIX, AUDIO**) hold every setting. A strip at the bottom shows the voices
+The EDIT pages (**RADIO, VOICES, RHYTHM, CROSS, ENGINE, MOD, MIX, SCENES, AUDIO**) hold every setting. A strip at the bottom shows the voices
 and the five stages, with the stage you're editing ringed.
 
 | | |
@@ -252,7 +253,7 @@ shows its pattern briefly, like `A  E(5,8) >2  1/8`.
 | hold MENU + SELECT | RAW in / out (any screen): the two stations untouched, with a crossfader |
 | hold MENU + L1 / R1 | undo / redo (any screen): a setting you changed, the dice, F1 / F2, a clean slate, a scene, a new pattern |
 | hold MENU + A | record the output (any screen; see [Recording](#recording)); again to stop |
-| hold MENU + Y | help for the screen you're on (any screen): what's selected and what it does, then the buttons; up / down scroll, any other button closes |
+| hold MENU + Y | help for the screen you're on (any screen): what's selected and what it does, then the buttons; up / down scroll, left / right turn a page, any other button closes |
 | hold MENU | the audio pop-up (any screen; see below) |
 | tap MENU | quit: it asks first (A leaves; B, X, Y or MENU stay). A tap counts as it's let go |
 
@@ -260,7 +261,7 @@ shows its pattern briefly, like `A  E(5,8) >2  1/8`.
 on: a voice's ring shows that voice and its rhythm, a stutter ring the stutter and its rate, the cross ring the cross
 effects and the cross rhythm, a stage its own settings and its return level. The d-pad moves round them, X / B change
 the selected one (hold L2 for fine steps), Y rolls the dice on its section (MENU + L1 takes it back), and A (or START
-+ A again) closes it.
++ A again, or a tap of MENU) closes it.
 
 **EDIT** (RADIO, VOICES, RHYTHM, CROSS, ENGINE, MOD, MIX, SCENES, AUDIO)
 
@@ -269,7 +270,7 @@ the selected one (hold L2 for fine steps), Y rolls the dice on its section (MENU
 | L1 / R1 | previous / next page |
 | D-pad | move round the page: up / down a setting, left / right the other column (RADIO: up / down a station, left / right a group, L2 + left / right the view) |
 | X / B | the selected setting up / down (held: it keeps going); hold L2 for fine steps |
-| tap L2 | grab a fresh slice for the voice of the selected setting (both when it isn't a voice setting) |
+| tap L2 | grab a fresh slice for the voice of the selected setting (both when it isn't a voice setting); on RADIO it sets the station's kind, on AUDIO it does nothing |
 | Y | roll the dice on the selected section (one column's: voice A's or voice B's) |
 | F1 / F2 | new Euclidean patterns / dice on the sound, as on PLAY (L2 + F1 / F2: put back what a stick moved) |
 | SELECT | tap tempo |
@@ -395,7 +396,7 @@ plus the two stations and the octave), and a sequence of them, kept in `scenes.t
 |---|---|---|
 | A | recall it, on the CHANGE line | play the sequence from this step (again: stop) |
 | X | save the sound into it (press twice over a used one) | the next scene for this step |
-| B | name it | the scene before |
+| B | name it (a saved one) | the scene before |
 | L2 + X / B | | the step's length: 1, 2, 4, 8 or 16 bars |
 | Y | clear it (press twice) | take the step out (the steps after it move up) |
 
@@ -423,13 +424,14 @@ says what: `undone: A Pitch`); redo goes forward again until something new is do
 
 **Help (MENU + Y, any screen):** as in Jaffedrone: the setting, ring, stage, station, scene or row that's selected,
 with its value and what it does (on VOICES, Size, Texture and Direction say what they are on the voice's engine),
-then the buttons of the screen you're on and those that work anywhere. Up / down scroll it; any other button closes it.
+then the buttons of the screen you're on and those that work anywhere. Up / down scroll it, left / right (or L1 / R1)
+turn a page; any other button closes it.
 
 **Start / stop (tap START, from any screen):** stop fades all the sound out (the rhythms play on until it is
 silent, then stop); start begins on the downbeat and fades back in. The fade time is **RHYTHM → CLOCK →
 Start/Stop Fade** (cut, 0.5 to 16 s; 2 s by default). START only starts or stops when it is let go without another
 button pressed, so START + L1 / R1 just changes page. The pages go round in a ring: PLAY (RAW while RAW is on), then
-EDIT's RADIO, VOICES, RHYTHM, CROSS, ENGINE, MOD, MIX and AUDIO.
+EDIT's RADIO, VOICES, RHYTHM, CROSS, ENGINE, MOD, MIX, SCENES and AUDIO.
 
 **Clean slate (hold MENU + START, from any screen):** both voices become plain LIVE feeds at unity level (no
 pitch, crush, oscillator or drive, unmuted), the gate, stutter and cross rhythms are switched off (their patterns
