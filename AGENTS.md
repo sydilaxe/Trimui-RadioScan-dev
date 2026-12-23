@@ -90,6 +90,10 @@ When you change a control or a screen, update the README's Controls section and 
 When you change the input code, keep `radioscan --joytest` passing (it covers MustardOS's numbering too). When you change the updater or the package
 layout, run the self-update test from the workflow (it serves the .muxapp with `tools/fake_github.py`).
 
+`make manual` (`tools/mkmanual.py`: python's `markdown`, printed by headless Chrome) turns README.md's sections for
+players, with `docs/MIDI.md` after them, into `build/RadioScan-manual.pdf`; CI builds it on every run and attaches
+it to each release beside the .muxapp. The README is the manual, so keep it true to what the app does.
+
 The app updates itself from the latest GitHub release of this repo (`src/update.c`, HTTPS through the Mbed TLS in
 `third_party/mbedtls`). Releases are built as the version in their tag (`make VERSION=x.y.z`); `RS_VERSION` in
 `src/update.h` is only the version of untagged builds.
