@@ -110,6 +110,15 @@ static const char *help_field(int id)
     case P_LIM_RELEASE: return "How fast the limiter lets go.";
     case P_LIM_CEILING: return "The output's ceiling: nothing goes over it.";
     case P_AUTO_LEVEL: return "How much of the leveller is applied: it keeps the loudness steady so the radio comes through.";
+    case P_M_CHOP: return "Macro: shorter, harder gates on both voices, then their stutters coming in more and more often. 0 changes nothing.";
+    case P_M_DRIFT: return "Macro: a slow tape wobble on both voices' pitch, size and pan, and the filter. 0 changes nothing.";
+    case P_M_DIRT: return "Macro: drive, then fold, then crush, and each voice's own drive. 0 changes nothing.";
+    case P_M_AIR: return "Macro: more echo, more space, wider. 0 changes nothing.";
+    case P_M_BLEND: return "Macro: the voices into each other: morph, converse, a little ring and FM. 0 changes nothing.";
+    case P_F1_DEST: case P_F2_DEST:
+        return "What this follower moves with its input's level (AUDIO's Follower In): an effect, a macro, a voice's level or pitch.";
+    case P_F1_DEPTH: case P_F2_DEPTH: return "How far a loud input moves it; negative moves it down (a voice's level: ducking).";
+    case P_F1_SPEED: case P_F2_SPEED: return "How fast it follows: FAST for each hit, SLOW for the swell of a phrase.";
     }
     return "";
 }
@@ -131,6 +140,8 @@ static const char *audio_row_help(int r)
     case AR_HUM: return "Notches for mains hum (50 or 60 Hz and three harmonics).";
     case AR_LOWCUT: return "A low cut on the input, for rumble and handling noise.";
     case AR_GATE: return "A noise gate on the input: quiet between sounds.";
+    case AR_FOLLOW1: case AR_FOLLOW2:
+        return "The input whose level this follower follows: MAIN IN (voice A's input) or one channel. MOD sets what it moves.";
     case AR_REC: return "A: record what you hear to rec/ as a 24-bit WAV (again: stop). MENU + A does it from anywhere.";
     case AR_REC_STEMS: return "Also record voice A, voice B and the cross stage, each in a file of its own beside the mix.";
     case AR_REC_STATION: return "A finished recording joins the station list, so a voice can loop or slice it at once.";
@@ -176,6 +187,10 @@ static const char *const help_play[] = {
     "L2 + Y / X|gate length (stutter: ratchets)",
     "L2 + B|mute (stutter: its mode)",
     "L2 + L1 / R1|freeze voice A / B",
+    "stage: down|the macros: chop, drift, dirt, air, blend",
+    "stage: L2 + Y|mutate it (hold: on and on)",
+    "macro: X / B|more / less (A all / none, Y zero)",
+    "macro: stick|up / down plays it (Brick Pro)",
     "L1 / R1|pitch down / up an octave",
     "R2 + d-pad|filter (up/down), morph (l/r)",
     "R2 + X / B|fold more / less",
@@ -197,6 +212,8 @@ static const char *const help_edit[] = {
     "d-pad|move round the page (two columns)",
     "X / B|change the setting (L2: fine steps)",
     "Y|dice on the section",
+    "L2 + Y|mutate the section (hold: on and on)",
+    "A|BASIC (the main settings) or ALL",
     "tap L2|grab a fresh slice for its voice",
     "R2|MIDI learn on the setting",
     "START + A|back to PLAY",
@@ -228,6 +245,7 @@ static const char *const help_mix[] = {
 static const char *const help_scenes[] = {
     "d-pad|scenes, steps, settings, morph",
     "A|recall the scene (on CHANGE's line)",
+    "L2 + A|try the next starting point",
     "X|save the sound into it (twice over one)",
     "Y twice|clear it",
     "B|name it",
@@ -290,6 +308,10 @@ static void context(void)
                 "The reverb and the stereo width. X / B: more or less."};
             snprintf(sel_name, sizeof sel_name, "%s", st[ui.stage]);
             snprintf(sel_what, sizeof sel_what, "%s", wh[ui.stage]);
+            return;
+        }
+        if (ui.macro >= 0) {
+            param_context(P_M_CHOP + ui.macro);
             return;
         }
         int q = ui.cell, v = SEQ_VOICE(q), stut = q >= SEQ_SA;

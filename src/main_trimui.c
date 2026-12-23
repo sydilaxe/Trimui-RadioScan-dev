@@ -653,6 +653,10 @@ int main(int argc, char **argv)
         ui.screen = SCR_EDIT;
         if (!strcmp(shot_view, "play")) { ui.screen = SCR_PLAY; ui.held[B_UP] = 1; }
         if (!strcmp(shot_view, "playmod")) { ui.screen = SCR_PLAY; ui.held[B_R2] = 1; ui.held[B_UP] = 0; }
+        if (!strcmp(shot_view, "playmacro")) { /* the macro row, DRIFT selected, a few up */
+            ui.screen = SCR_PLAY, ui.held[B_UP] = 0, ui.macro = 1;
+            synth_set_param(syn, P_M_CHOP, 0.3f), synth_set_param(syn, P_M_DRIFT, 0.7f), synth_set_param(syn, P_M_AIR, 1);
+        }
         if (!strcmp(shot_view, "edit")) ui.tab = shot_tab;
         if (!strcmp(shot_view, "radio")) ui.tab = TAB_RADIO;
         if (!strcmp(shot_view, "radiokind")) ui.tab = TAB_RADIO, ui.radio_view = RV_KIND, ui.radio_sel = 20, ui.radio_scroll = 0;

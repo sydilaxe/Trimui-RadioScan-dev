@@ -149,12 +149,13 @@ static char lhome[2][512], lleft[2][512];
 static const char *station_url(int idx) { return idx >= 0 && idx < stations.count ? stations.items[idx].url : ""; }
 
 /* the right stick's axes, what each moves here: RS_NONE for nothing */
-enum { RS_MORPH, RS_FILTER, RS_XFADE, RS_SCENE, RS_NONE };
-static const short rs_param[RS_NONE] = {P_MORPH, P_TONE, -1, -1};
+enum { RS_MORPH, RS_FILTER, RS_XFADE, RS_SCENE, RS_MACRO, RS_NONE = RS_MACRO + MACROS };
+static const short rs_param[RS_NONE] = {P_MORPH, P_TONE, -1, -1, P_M_CHOP, P_M_DRIFT, P_M_DIRT, P_M_AIR, P_M_BLEND};
 static int rs_target(int axis)
 {
     if (raw_on) return axis == 0 ? RS_XFADE : RS_NONE;
     if (axis == 0 && ui.screen == SCR_EDIT && ui.tab == TAB_SCENES && morph_ready()) return RS_SCENE;
+    if (axis == 1 && ui.screen == SCR_PLAY && ui.macro >= 0 && ui.macro < MACROS) return RS_MACRO + ui.macro; /* the macro row */
     return axis == 0 ? RS_MORPH : RS_FILTER;
 }
 
@@ -186,7 +187,8 @@ static struct { int tgt, pushed; float hand, start; } rs[2] = {{RS_NONE, 0, 0, 0
 
 static void rs_let_go(int a)
 {
-    if (rs[a].tgt == RS_SCENE && rs[a].pushed && !stick_stay[1]) morph_set(rs[a].start);
+    int t = rs[a].tgt; /* the scene morph and the macros move the setting itself: SPRING BACK puts it back */
+    if ((t == RS_SCENE || (t >= RS_MACRO && t < RS_NONE)) && rs[a].pushed && !stick_stay[1]) rs_set(t, rs[a].start);
     rs[a].hand = 0, rs[a].pushed = 0;
 }
 
@@ -229,7 +231,7 @@ void rstick_step(float secs)
             if (stick_stay[1] && (!rs_home[t].have || fabsf(cur - rs_home[t].left) > 1e-4f))
                 rs_home[t].home = cur, rs_home[t].have = 1;
         }
-        if (stick_stay[1] || t == RS_SCENE) {
+        if (stick_stay[1] || t == RS_SCENE || t >= RS_MACRO) {
             rs_set(t, cur + d);
             rs_home[t].left = rs_get(t);
         } else { /* SPRING BACK: by hand over the top of the setting, -1 .. 1 (each end of the range) */

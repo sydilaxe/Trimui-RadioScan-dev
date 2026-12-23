@@ -83,6 +83,8 @@ typedef struct {
     int lost_hop;        /* a station that drops and doesn't come back: wait for it (0) or hop on to the next (1) */
     int confirm_delete;
     int octave;
+    int advanced;        /* the settings pages: every setting (1), or the main ones (0, BASIC) */
+    int macro;           /* PLAY: the macro selected on the row under the stages (0 .. MACROS - 1), or -1 */
     int held[B_COUNT];
     Uint32 held_since[B_COUNT], last_repeat[B_COUNT];
     PadNav nav;               /* brickio's shared controls: the repeats, L2 fine, and the lone taps of L2 (grab) and START
@@ -128,7 +130,10 @@ enum { IN_STEREO, IN_LEFT, IN_RIGHT, IN_MONO, IN_MODES };
 
 typedef struct {
     int gain_db, mode, hum, lowcut, gate; /* the settings (main thread) */
+    int follow[FOLLOWERS];                /* each input follower's input: FIN_OFF, FIN_MAIN or FIN_CH + 0 .. 7 */
 } InSet;
+enum { FIN_OFF, FIN_MAIN, FIN_CH, FIN_COUNT = FIN_CH + 8 };
+void follow_name(int src, char *buf, int n); /* "OFF", "MAIN IN", "IN 3" */
 
 /* in double: a narrow notch this close to DC needs it to be deep (float leaves -30 dB of 50 Hz) */
 typedef struct { double b0, b1, b2, a1, a2, z1[2], z2[2]; } Biquad;
@@ -181,7 +186,7 @@ enum { MG_A, MG_B, MG_FX, MG_MASTER, MG_COUNT };
  * interface each way, the buffer and a measured round trip (brickio's); the live input's stage (gain, channels, hum
  * filter, low cut, gate) with its meter; the MIDI map and the log. A line of what the hardware runs under them. */
 enum { AR_H_DEV, AR_OUT, AR_IN, AR_OUTPAIR, AR_INPAIR, AR_MC, AR_BUFFER, AR_LATENCY, AR_H_LIVE,
-       AR_GAIN, AR_INMODE, AR_HUM, AR_LOWCUT, AR_GATE, AR_H_CLOCK, AR_OUTPUT, AR_CLK_SIDE, AR_CLK_PPQN, AR_CLK_PULSE,
+       AR_GAIN, AR_INMODE, AR_HUM, AR_LOWCUT, AR_GATE, AR_FOLLOW1, AR_FOLLOW2, AR_H_CLOCK, AR_OUTPUT, AR_CLK_SIDE, AR_CLK_PPQN, AR_CLK_PULSE,
        AR_MIDI, AR_MIDI_START, AR_MIDI_START_OUT, AR_MIDI_IN_DIV, AR_MIDI_OUT_DIV, AR_H_REC, AR_REC, AR_REC_STEMS,
        AR_REC_STATION, AR_REC_BACK, AR_H_STATIONS, AR_CHECK, AR_LOST, AR_H_STICKS, AR_STICK_L, AR_STICK_R, AR_H_MORE, AR_MIDIMAP, AR_LOG, AR_COUNT };
 
@@ -243,7 +248,8 @@ void set_pitch(void);
 void adjust_param(int id, int dir);
 void raw_update(Uint32 now);
 void cell_button(int b);
-void dice_section(void);
+void dice_section(float amount); /* Y: the dice (1) on the selected section; L2 + Y: a mutation (0.12) */
+extern const char *const macro_names[MACROS];
 void edit_nav(int b);
 void play_edit_jump(void);
 void play_edit_page(void);
@@ -274,6 +280,9 @@ void build_grid(int tab, Grid *g);
 void grid_put(Grid *g, int c, int id, const char *hdr);
 void grid_level(Grid *g);
 void grid_section(Grid *g, int c, const char *hdr, int from, int to, int page);
+extern int grid_all;           /* every setting on the grids, whatever BASIC or idle would hide (the tests, help) */
+int param_shown(int id);       /* on the settings pages now: not ADVANCED-only in BASIC, and not idle */
+int param_idle(int id);        /* does nothing as things are set (a rhythm off, an LFO with no destination...) */
 void draw_grid(const Grid *gp, int *sel, int *col, int *scroll, int gx, int gy, int colw, int rows);
 void draw_param_full(int id, int x, int y, int chars);
 void grid_fix_sel(const Grid *g, int *row, int *col);
@@ -281,6 +290,7 @@ int ar_param(int r);
 const char *ar_name(int r);
 void audio_row_value(int r, char *v, int n);
 int ar_header(int r);
+int ar_hidden(int r); /* an idle clock-out or MIDI-clock row, left off the page */
 void audio_adjust(int r, int dir);
 void audio_press_a(int r);
 void pop_draw(void);
@@ -492,6 +502,10 @@ void redo_do(void);
 int undo_count(void);
 int redo_count(void);
 void scene_recall(int k);
+#define FACTORY 8                      /* the starting points (scenes.c) */
+void factory_snap(int k, Snap *s);     /* starting point k as a scene */
+const char *factory_hint(int k);       /* which macro it shows off */
+void factory_try(void);                /* the next one, at once (L2 + A on SCENES) */
 void scene_save(int k);
 void scene_clear(int k);
 int seq_length(void);

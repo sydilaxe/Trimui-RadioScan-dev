@@ -21,6 +21,9 @@ static const char *const lfo_syncs[] = {"FREE", "1/32", "1/16", "1/8T", "1/8", "
 static const double lfo_sync_beats[] = {0, 0.125, 0.25, 1.0 / 3, 0.5, 0.75, 2.0 / 3, 1, 1.5, 2, 4, 8, 16, 32, 64};
 static const char *const lfo_dests[] = {"OFF", "PITCH", "LEVEL", "PAN", "SIZE", "TEXTURE", "DRIVE", "OSC MIX",
                                         "FILTER", "MORPH", "FOLD", "ECHO", "SPACE", "RADIO SCAN", NULL};
+static const char *const follow_dests[] = {"OFF", "FILTER", "MORPH", "FOLD", "ECHO", "SPACE", "CHOP", "DRIFT",
+                                           "DIRT", "AIR", "BLEND", "A LEVEL", "B LEVEL", "A PITCH", "B PITCH", NULL};
+static const char *const follow_speeds[] = {"FAST", "MEDIUM", "SLOW", NULL};
 static const char *const stut_modes[] = {"REPEAT", "REVERSE", "RANDOM", "PITCH", "DROPOUT", "SCATTER", NULL};
 const char *const category_names[] = {"ANY", "VOICE", "MUSIC", "SOUND", NULL};
 static const char *const offon[] = {"OFF", "ON", NULL};
@@ -84,6 +87,10 @@ int euclid_hit(int steps, int pulses, int rotate, int step)
     [P_##X##_STUT_MODE] = {x "_stut_mode", "Stutter Mode", PAGE_RHYTHM, 0, 5, 0, 1, 0, "", stut_modes},          \
     [P_##X##_STUT_CHANCE] = {x "_stut_chance", "Stutter Chance", PAGE_RHYTHM, 0, 1, 1, 0.05f, 0, "", NULL}
 
+#define FOLLOW_PARAMS(F, f)                                                                                    \
+    [P_##F##_DEST] = {f "_dest", "Destination", PAGE_MOD, 0, FD_DESTS - 1, 0, 1, 0, "", follow_dests},           \
+    [P_##F##_DEPTH] = {f "_depth", "Depth", PAGE_MOD, -1, 1, 0.5f, 0.05f, 0, "", NULL},                           \
+    [P_##F##_SPEED] = {f "_speed", "Speed", PAGE_MOD, 0, 2, 1, 1, 0, "", follow_speeds}
 #define LFO_PARAMS(X, x, n, rate)                                                                              \
     [P_##X##_LFO##n##_WAVE] = {x "_lfo" #n "_wave", "Wave", PAGE_MOD, 0, LFO_WAVES - 1, 0, 1, 0, "", lfo_waves}, \
     [P_##X##_LFO##n##_RATE] = {x "_lfo" #n "_rate", "Rate", PAGE_MOD, 0.02f, 20, rate, 1.1f, 1, "hz", NULL}, \
@@ -157,6 +164,12 @@ const ParamInfo param_info[P_COUNT] = {
     [P_LIM_CEILING] = {"lim_ceiling", "Ceiling", PAGE_MIX, -12, 0, -1, 0.5f, 0, "dB", NULL},
     [P_AUTO_LEVEL]  = {"auto_level", "Auto Level", PAGE_MIX, 0, 1, 1, 0.05f, 0, "", NULL},
     RHYTHM_PARAMS(X, "x", 0, 8, 3, 0.6f, 0.1f, 0.3f, 7, 4), /* the cross rhythm starts off */
+    [P_M_CHOP]  = {"macro_chop", "Chop", PAGE_ENGINE, 0, 1, 0, 0.04f, 0, "", NULL},
+    [P_M_DRIFT] = {"macro_drift", "Drift", PAGE_ENGINE, 0, 1, 0, 0.04f, 0, "", NULL},
+    [P_M_DIRT]  = {"macro_dirt", "Dirt", PAGE_ENGINE, 0, 1, 0, 0.04f, 0, "", NULL},
+    [P_M_AIR]   = {"macro_air", "Air", PAGE_ENGINE, 0, 1, 0, 0.04f, 0, "", NULL},
+    [P_M_BLEND] = {"macro_blend", "Blend", PAGE_ENGINE, 0, 1, 0, 0.04f, 0, "", NULL},
+    FOLLOW_PARAMS(F1, "follow1"), FOLLOW_PARAMS(F2, "follow2"),
 };
 
 static int osc_of(int id) { return id >= P_A_STATION && id <= P_B_STUT_CHANCE ? (id - P_A_STATION) / OSC_STRIDE : -1; }
@@ -448,6 +461,10 @@ struct Synth {
     int n_moded;
     volatile float hand_set[HAND_COUNT]; /* played by hand (the app's right stick): -1..1, 0 lets go */
     float hand[HAND_COUNT];              /* the same, glided so a flick doesn't click */
+    float follow_in[FOLLOWERS];          /* the followers' input levels this block (synth_set_follow), 0..1 */
+    float follow[FOLLOWERS];             /* the same, followed at each one's SPEED */
+    double drift_t;                      /* DRIFT's wobble: seconds it has run */
+    float drift_w[2];                    /* its pitch wobble per voice, -1..1 */
     unsigned lfo_rng;
     float flash_fall;          /* per-block decay of the rhythm flashes */
     float gate_k;              /* gate smoothing per sample: ~2 ms, so no gate change clicks */
@@ -676,7 +693,8 @@ void synth_clean(Synth *s) { s->clean_req = 1; }
 static void clean_now(Synth *s)
 {
     static const int zero[] = {P_VOCODE, P_FM, P_RING, P_MORPH, P_CONVERSE, P_TONE, P_LOW, P_HIGH, P_DRIVE, P_FOLD,
-                               P_CRUSH, P_ECHO, P_SPACE, P_LIMIT, P_X_GATE_ON, P_X_STUT_ON};
+                               P_CRUSH, P_ECHO, P_SPACE, P_LIMIT, P_X_GATE_ON, P_X_STUT_ON,
+                               P_M_CHOP, P_M_DRIFT, P_M_DIRT, P_M_AIR, P_M_BLEND, P_F1_DEST, P_F2_DEST};
     static const int voice_zero[] = {P_A_MODE, P_A_TUNE, P_A_TEXTURE, P_A_DIR, P_A_FOCUS, P_A_OSC, P_A_OSC_MIX,
                                      P_A_DRIVE, P_A_MUTE, P_A_FREEZE, P_A_GATE_ON, P_A_STUT_ON}; /* LIVE, FORWARD, ALL SOUND: all 0 */
     static const int unity[] = {P_CROSS_LEVEL, P_SHAPE_LEVEL, P_ECHO_LEVEL, P_SPACE_LEVEL, P_WIDTH};
@@ -787,7 +805,8 @@ static int dice_excluded(int id)
     int f = o >= 0 ? osc_field(id) : id;
     return f == P_A_STATION || f == P_A_FOCUS || f == P_A_DRIVE || f == P_A_MUTE || f == P_A_FREEZE || id == P_VOLUME || id == P_BPM || id == P_SYNC || id == P_FADE || id == P_HOP || id == P_SCAN_POOL || id == P_ROOT ||
            (id >= P_OUTPUT && id <= P_MIDI_OUT_DIV) ||
-           (id >= P_CROSS_LEVEL && id <= P_AUTO_LEVEL); /* the effect returns stay where the player set them */
+           (id >= P_CROSS_LEVEL && id <= P_AUTO_LEVEL) || /* the effect returns stay where the player set them */
+           id >= P_M_CHOP; /* and so do the macros and the followers */
 }
 
 void synth_randomize(Synth *s, const int *ids, int n, float amount)
@@ -1475,6 +1494,88 @@ static inline void mod_set(Synth *s, int id, float v)
     s->lfo_moded[s->n_moded++] = id;
 }
 
+/* a value pushed toward its top end by a (0..1 of the way) */
+static inline void mod_push(Synth *s, int id, float a)
+{
+    if (a > 0) mod_set(s, id, s->p[id] + a * (param_info[id].max - s->p[id]));
+}
+
+/* the input followers: each one's input level, followed (rising fast, falling slower, at its SPEED), moving its
+ * destination by DEPTH (negative: down). They come before the macros, so a follower can play a macro. */
+static void follow_apply(Synth *s, int n)
+{
+    static const float rise[3] = {0.005f, 0.03f, 0.15f}, fall[3] = {0.08f, 0.3f, 1.2f};
+    for (int k = 0; k < FOLLOWERS; k++) {
+        int sp = (int)s->u[FOLLOW_P(k, SPEED)], dest = (int)s->u[FOLLOW_P(k, DEST)];
+        sp = sp < 0 ? 0 : sp > 2 ? 2 : sp;
+        float in = s->follow_in[k], t = in > s->follow[k] ? rise[sp] : fall[sp];
+        s->follow[k] += (in - s->follow[k]) * (1.0f - expf(-n / (t * s->fs)));
+        float a = s->u[FOLLOW_P(k, DEPTH)] * s->follow[k];
+        if (dest == FD_OFF || fabsf(a) < 1e-4f) continue;
+        static const short ids[FD_DESTS] = {-1, P_TONE, P_MORPH, P_FOLD, P_ECHO, P_SPACE, P_M_CHOP, P_M_DRIFT,
+                                            P_M_DIRT, P_M_AIR, P_M_BLEND, P_A_LEVEL, P_B_LEVEL, P_A_TUNE, P_B_TUNE};
+        int id = ids[dest];
+        if (dest == FD_A_LEVEL || dest == FD_B_LEVEL) mod_set(s, id, s->p[id] * (1 + a));
+        else if (dest == FD_A_PITCH || dest == FD_B_PITCH) mod_set(s, id, s->p[id] + a * 12);
+        else mod_set(s, id, s->p[id] + a);
+    }
+}
+
+/* the macros, over the top of the settings (and the LFOs and followers): at 0 each one changes nothing */
+static void macro_apply(Synth *s, int n)
+{
+    float chop = s->p[P_M_CHOP], drift = s->p[P_M_DRIFT], dirt = s->p[P_M_DIRT], air = s->p[P_M_AIR],
+          blend = s->p[P_M_BLEND];
+    if (chop > 0.001f) /* shorter, harder gates, then the stutters coming in more and more often */
+        for (int o = 0; o < 2; o++) {
+            if (chop >= 0.15f) mod_set(s, RHYTHM_P(o, GATE_ON), 1);
+            mod_set(s, RHYTHM_P(o, LENGTH), s->p[RHYTHM_P(o, LENGTH)] * (1 - 0.8f * chop));
+            mod_set(s, RHYTHM_P(o, ATTACK), s->p[RHYTHM_P(o, ATTACK)] * (1 - chop));
+            mod_set(s, RHYTHM_P(o, RELEASE), s->p[RHYTHM_P(o, RELEASE)] * (1 - 0.8f * chop));
+            if (chop >= 0.45f) {
+                float c = (chop - 0.45f) / 0.55f;
+                mod_set(s, RHYTHM_P(o, STUT_ON), 1);
+                if (s->p[RHYTHM_P(o, STUT_CHANCE)] < c) mod_set(s, RHYTHM_P(o, STUT_CHANCE), c);
+            }
+        }
+    s->drift_t += (double)n / s->fs;
+    for (int o = 0; o < 2; o++) { /* two slow waves that never line up: a tape's wow, a little different per voice */
+        double t = s->drift_t;
+        s->drift_w[o] = (float)(0.6 * sin(2 * M_PI * 0.11 * t + o * 1.7) + 0.4 * sin(2 * M_PI * 0.37 * t + o * 0.9));
+        if (drift <= 0.001f) continue;
+        float w = s->drift_w[o], w2 = (float)sin(2 * M_PI * 0.07 * t + o * 2.3);
+        int vo = o * OSC_STRIDE;
+        mod_set(s, P_A_TUNE + vo, s->p[P_A_TUNE + vo] + drift * 0.8f * w);
+        mod_set(s, P_A_PAN + vo, s->p[P_A_PAN + vo] + drift * 0.5f * w2);
+        mod_set(s, P_A_SIZE + vo, s->p[P_A_SIZE + vo] * exp2f(drift * 0.5f * w));
+    }
+    if (drift > 0.001f) mod_set(s, P_TONE, s->p[P_TONE] + drift * 0.35f * (float)sin(2 * M_PI * 0.05 * s->drift_t));
+    if (dirt > 0.001f) {
+        mod_push(s, P_DRIVE, 0.85f * dirt);
+        mod_push(s, P_FOLD, 0.6f * dirt);
+        if (dirt > 0.4f) mod_push(s, P_CRUSH, 0.7f * (dirt - 0.4f) / 0.6f);
+        for (int o = 0; o < 2; o++) mod_push(s, P_A_DRIVE + o * OSC_STRIDE, 0.5f * dirt);
+    }
+    if (air > 0.001f) {
+        mod_push(s, P_ECHO, 0.7f * air);
+        mod_push(s, P_SPACE, 0.85f * air);
+        mod_push(s, P_WIDTH, 0.5f * air);
+    }
+    if (blend > 0.001f) {
+        mod_push(s, P_MORPH, 0.9f * blend);
+        mod_push(s, P_CONVERSE, 0.6f * blend);
+        mod_push(s, P_RING, 0.25f * blend);
+        mod_push(s, P_FM, 0.15f * blend);
+    }
+}
+
+void synth_set_follow(Synth *s, int k, float level)
+{
+    if (k >= 0 && k < FOLLOWERS) s->follow_in[k] = level < 0 ? 0 : level > 1 ? 1 : level;
+}
+float synth_follow_value(const Synth *s, int k) { return k >= 0 && k < FOLLOWERS ? s->follow[k] : 0; }
+float synth_drift_value(const Synth *s, int o) { return o >= 0 && o < 2 ? s->drift_w[o] : 0; }
+
 /* run the LFOs for a block and add them onto the values the engine plays (the player's stay as they are) */
 static void lfo_apply(Synth *s, int n)
 {
@@ -1508,6 +1609,8 @@ static void lfo_apply(Synth *s, int n)
             case LFO_SPACE: mod_set(s, P_SPACE, s->p[P_SPACE] + uni); break;
             }
         }
+    follow_apply(s, n);
+    macro_apply(s, n);
     /* by hand, over the top of the setting and the LFOs: h pulls the value toward one end of its range (all the
      * way at +-1), and letting go glides it back to where it was. Nothing the player set is changed. */
     static const int hand_id[HAND_COUNT] = {P_MORPH, P_TONE};

@@ -147,6 +147,7 @@ void scenes_button(int b)
     if (l2) pn_use(&ui.nav, PN_L2);
     if (zone == SZ_SCENES) {
         Snap *s = &scenes[at];
+        if (b == B_A && l2) { confirm = -1; factory_try(); return; } /* L2 + A: the next starting point */
         if (b == B_A) { confirm = -1; scene_recall(at); }
         if (b == B_X) {
             if (s->used && !(confirm == at && confirm_what == B_X)) {
@@ -301,7 +302,7 @@ void draw_scenes_page(void)
         }
         tile(x, MORPH_Y, morph_names[i], v, sel);
     }
-    const char *hint = zone == SZ_SCENES ? "A recall  X save  Y clear  B name" :
+    const char *hint = zone == SZ_SCENES ? "A recall  X save  Y clear  B name  L2+A starting points" :
                        zone == SZ_STEPS ? "X/B scene  L2+X/B bars  A play from here  Y take out" :
                        zone == SZ_MORPH ? (at == MO_AMOUNT ? "X/B morph (L2 fine)  A the other end  stick across" :
                                                              at == MO_CC ? "X/B its CC  R2 MIDI learn" : "X/B change   the morph: its CC, the Pro's right stick") :

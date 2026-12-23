@@ -488,6 +488,20 @@ void draw_stages(int x0, int y, int spacing, float rmin, float rmax, int highlig
     }
 }
 
+/* the macro row, in the stages' place while a macro is selected (down from the stages): a knob each, its amount */
+static void draw_macros(int x0, int y, int spacing)
+{
+    for (int i = 0; i < MACROS; i++) {
+        int cx = x0 + i * spacing, sel = i == ui.macro;
+        float v = synth_get_param(syn, P_M_CHOP + i);
+        if (i < MACROS - 1) line(cx + 20, y, cx + spacing - 20, y, C_PANEL2);
+        disc(cx, y, 16, C_PANEL);
+        knob(cx, y, 16, v, 0, v > 0.01f ? mix_col(C_DIM, C_AMBER, v) : C_PANEL2);
+        if (sel) circle(cx, y, 20, C_TEXT);
+        text_center(cx, y + 34, macro_names[i], sel ? C_TEXT : v > 0.01f ? C_DIM : C_PANEL2, 0);
+    }
+}
+
 /* one line under the centre: a bar for the effect's set amount, brighter for how much of it is let through
  * now (open), and what it does */
 static void centre_fx(int cx, int *y, int *n, float amt, float open, Uint32 col, const char *what)
@@ -585,13 +599,15 @@ void draw_play(void)
         if (ui.held[B_Y] || ui.held[B_A]) hl = 4;
         if (ui.held[B_LEFT] || ui.held[B_RIGHT]) hl = 0;
     } else if (ui.stage >= 0) hl = ui.stage;
-    draw_stages(72, 394, 124, 14, 28, hl, 1);
+    if (ui.macro >= 0 && !ui.held[B_R2]) draw_macros(72, 394, 124);
+    else draw_stages(72, 394, 124, 14, 28, hl, 1);
 
     int stut = ui.cell >= SEQ_SA;
     const char *hint = ui.held[B_R2] ? "dpad: filter / morph   X B: fold   Y A: space" :
                        ui.held[B_L2] ? (stut ? "^v steps  <> rate  Y X ratchets  B mode  L1/R1 freeze" :
                                                "^v steps  <> rate  Y X length  B mute  L1/R1 freeze") :
-                       ui.stage >= 0 ? "<> stage  ^ rings  X/B more / less  Y dice  START+A all of it" :
+                       ui.macro >= 0 ? "<> macro  ^ stages  X/B more / less  A all / none  Y zero" :
+                       ui.stage >= 0 ? "<> stage  ^v rings / macros  X/B more / less  Y dice  L2+Y mutate" :
                                        "dpad ring  X more  B fewer  A on/off  Y rotate  L2+A new";
     text_center(320, 344, hint, C_DIM, 0);
     for (int o = 0; o < 2; o++) /* a frozen voice says so */

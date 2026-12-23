@@ -221,12 +221,35 @@ void scene_recall(int k)
     toast("scene %d on the %s", k + 1, scn.change == 1 ? "next beat" : "next bar line");
 }
 
+/* The starting points: eight sounds built to show what the macros do, on whatever the voices are playing (they keep
+ * the stations). A first start, with no scenes.txt, finds them in the eight scenes; L2 + A on the SCENES page tries
+ * them one after another at any time. Each is the defaults and these settings. */
+static const struct { const char *name, *set, *hint; } factory[FACTORY] = {
+    {"Start Here", "", "every macro at 0: sweep each one on PLAY (down past the stages)"},
+    {"Tape Ghost", "a_gate_on=0 b_gate_on=0 b_engine=3 b_size=900 b_texture=0.6 tone=-0.25 macro_drift=0.7 macro_air=0.45",
+     "sweep DRIFT: from steady to a melting tape"},
+    {"Shortwave Chop", "a_gate_steps=16 a_gate_pulses=9 b_gate_steps=12 b_gate_pulses=5 b_engine=1 a_stut_mode=1 "
+     "b_stut_mode=3 reso=0.5 tone=0.2 macro_chop=0.65 macro_dirt=0.3", "sweep CHOP: from long gates to stutters"},
+    {"Numbers Station", "a_gate_on=0 b_gate_on=0 b_engine=2 b_tune=-12 vocode=1 vocode_amt=0.9 bands=3 crush=0.3 "
+     "tone=-0.35 macro_blend=0.55 macro_dirt=0.25 macro_air=0.2", "sweep BLEND: voice A speaking through voice B"},
+    {"Cathedral Radio", "a_gate_on=0 b_gate_on=0 a_engine=3 a_size=1200 a_texture=0.7 b_engine=3 b_size=2000 "
+     "b_texture=0.5 b_tune=-12 echo_level=1.2 macro_air=0.9 macro_drift=0.3", "sweep AIR: from a small room to a nave"},
+    {"Broken Transmitter", "b_engine=2 reso=0.6 tone=0.3 fold=0.2 a_stut_on=1 a_stut_mode=4 macro_dirt=0.85 macro_chop=0.35",
+     "sweep DIRT: from warm to wrecked"},
+    {"Two Voices Talk", "a_gate_on=0 b_gate_on=0 b_engine=0 morph=0.2 converse=0.8 macro_blend=0.7 macro_air=0.25",
+     "sweep BLEND: the voices trading the floor"},
+    {"Glitch Choir", "a_engine=3 b_engine=3 a_gate_steps=16 a_gate_pulses=11 a_stut_mode=5 b_stut_mode=5 a_ratchet=5 "
+     "b_ratchet=4 macro_chop=0.95 macro_air=0.35", "sweep CHOP back down: the glitch settles into a choir"},
+};
+
 void scene_save(int k)
 {
     if (k < 0 || k >= SCENES) return;
     char name[sizeof scenes[k].name];
     snprintf(name, sizeof name, "%s", scenes[k].name);
     snap_take(&scenes[k]);
+    for (int f = 0; f < FACTORY; f++) /* your own sound over a starting point: its name goes with it */
+        if (!strcmp(name, factory[f].name)) name[0] = 0;
     if (name[0]) snprintf(scenes[k].name, sizeof scenes[k].name, "%s", name);
     else snprintf(scenes[k].name, sizeof scenes[k].name, "SCENE %d", k + 1);
     scene_cur = k;
@@ -409,12 +432,47 @@ void scenes_save(void)
 
 const char *scenes_path_for_test(void) { return scenes_path; }
 
+void factory_snap(int k, Snap *s)
+{
+    memset(s, 0, sizeof *s);
+    s->used = 1;
+    s->octave = 99; /* (no octave: it leaves PLAY's L1 / R1 pitch as it is) */
+    snprintf(s->name, sizeof s->name, "%s", factory[k].name);
+    for (int i = 0; i < P_COUNT; i++) s->p[i] = param_info[i].def;
+    const char *c = factory[k].set;
+    char key[48];
+    float v;
+    int used;
+    while (sscanf(c, " %47[^=]=%f%n", key, &v, &used) == 2) {
+        for (int i = 0; i < P_COUNT; i++)
+            if (!strcmp(param_info[i].key, key)) s->p[i] = param_clamp(i, v);
+        c += used;
+    }
+}
+const char *factory_hint(int k) { return factory[k].hint; }
+
+/* L2 + A on SCENES: the next starting point, at once (MENU + L1 takes it back; X then keeps it in a scene) */
+void factory_try(void)
+{
+    static int next;
+    Snap s;
+    int k = next;
+    next = (next + 1) % FACTORY;
+    factory_snap(k, &s);
+    undo_push("a starting point");
+    snap_apply(&s);
+    toast("starting point %d/%d, %s: %s", k + 1, FACTORY, factory[k].name, factory[k].hint);
+}
+
 void scenes_load(const char *dir)
 {
     snprintf(scenes_path, sizeof scenes_path, "%s/scenes.txt", dir);
     for (int i = 0; i < SEQ_STEPS; i++) seq[i].scene = -1, seq[i].bars = 2;
     FILE *f = fopen(scenes_path, "r");
-    if (!f) return;
+    if (!f) { /* the first time: the starting points, until a scene is saved over one */
+        for (int k = 0; k < FACTORY && k < SCENES; k++) factory_snap(k, &scenes[k]);
+        return;
+    }
     char l[1024];
     Snap *s = NULL;
     int old_cc = 0;

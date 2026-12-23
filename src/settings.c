@@ -39,12 +39,13 @@ void write_settings(int background)
         int idx = (int)synth_get_param(syn, P_A_STATION + o * OSC_STRIDE);
         if (idx >= 0 && idx < stations.count) n += snprintf(save_buf + n, cap - n, "%c_url=%s\n", 'a' + o, stations.items[idx].url);
     }
-    if (n < cap) n += snprintf(save_buf + n, cap - n, "octave=%d\nrec_stems=%d\nrec_station=%d\nrec_back=%d\nlost_hop=%d\nstick_stay_l=%d\nstick_stay_r=%d\n", ui.octave, rec_stems, rec_station, rec_back, ui.lost_hop, stick_stay[0], stick_stay[1]);
+    if (n < cap) n += snprintf(save_buf + n, cap - n, "octave=%d\nrec_stems=%d\nrec_station=%d\nrec_back=%d\nlost_hop=%d\nstick_stay_l=%d\nstick_stay_r=%d\nadvanced=%d\n", ui.octave, rec_stems, rec_station, rec_back, ui.lost_hop, stick_stay[0], stick_stay[1], ui.advanced);
     for (int k = recent_count() - 1; k >= 0 && n < cap; k--) /* oldest first, so loading pushes them back in order */
         n += snprintf(save_buf + n, cap - n, "recent=%s\n", recent_url(k));
     if (n < cap) n += snprintf(save_buf + n, cap - n, "raw=%d\nraw_xf=%g\nraw_fade=%d\n", raw_on, raw_xf, ui.raw_fade);
-    if (n < cap) n += snprintf(save_buf + n, cap - n, "in_gain=%d\nin_mode=%d\nin_hum=%d\nin_lowcut=%d\nin_gate=%d\nlive_stations=%d\n",
-                               in_set.gain_db, in_set.mode, in_set.hum, in_set.lowcut, in_set.gate, live_stations);
+    if (n < cap) n += snprintf(save_buf + n, cap - n, "in_gain=%d\nin_mode=%d\nin_hum=%d\nin_lowcut=%d\nin_gate=%d\nlive_stations=%d\nfollow1_in=%d\nfollow2_in=%d\n",
+                               in_set.gain_db, in_set.mode, in_set.hum, in_set.lowcut, in_set.gate, live_stations,
+                               in_set.follow[0], in_set.follow[1]);
     /* where you were: PLAY or EDIT, the page (by name), the ring, and each page's row and column */
     if (n < cap) n += snprintf(save_buf + n, cap - n, "radio_view=%d\n", ui.radio_view);
     if (n < cap) n += snprintf(save_buf + n, cap - n, "screen=%s\ntab=%s\ncell=%d\n", ui.screen == SCR_EDIT ? "edit" : "play",
@@ -83,6 +84,7 @@ int load_settings(void)
         char *v = eq + 1;
         v[strcspn(v, "\r\n")] = 0;
         if (!strcmp(line_, "octave")) { ui.octave = atoi(v); continue; }
+        if (!strcmp(line_, "advanced")) { ui.advanced = atoi(v) != 0; continue; }
         if (!strcmp(line_, "rec_stems")) { rec_stems = atoi(v) != 0; continue; }
         if (!strcmp(line_, "rec_station")) { rec_station = atoi(v) != 0; continue; }
         if (!strcmp(line_, "rec_back")) { int k = atoi(v); rec_back = k < 0 ? 0 : k >= REC_BACKS ? REC_BACKS - 1 : k; continue; }
@@ -97,6 +99,8 @@ int load_settings(void)
         if (!strcmp(line_, "in_hum")) { in_set.hum = atoi(v); continue; }
         if (!strcmp(line_, "in_lowcut")) { in_set.lowcut = atoi(v); continue; }
         if (!strcmp(line_, "in_gate")) { in_set.gate = atoi(v); continue; }
+        if (!strcmp(line_, "follow1_in")) { in_set.follow[0] = atoi(v); continue; }
+        if (!strcmp(line_, "follow2_in")) { in_set.follow[1] = atoi(v); continue; }
         if (!strcmp(line_, "live_stations")) { live_stations = atoi(v); continue; }
         if (!strcmp(line_, "multichannel")) { lg_mc = atoi(v) != 0; continue; } /* (before routing.txt) */
         if (!strcmp(line_, "screen")) { if (!strcmp(v, "edit")) ui.screen = SCR_EDIT; continue; }
@@ -131,6 +135,8 @@ int load_settings(void)
     if (ui.raw_fade < 0 || ui.raw_fade >= RAW_FADES) ui.raw_fade = 3;
     in_set.gain_db = in_set.gain_db < -24 ? -24 : in_set.gain_db > 24 ? 24 : in_set.gain_db;
     if (in_set.mode < 0 || in_set.mode >= IN_MODES) in_set.mode = IN_STEREO;
+    for (int k = 0; k < FOLLOWERS; k++)
+        if (in_set.follow[k] < 0 || in_set.follow[k] >= FIN_COUNT) in_set.follow[k] = FIN_OFF;
     if (in_set.hum < 0 || in_set.hum > 2) in_set.hum = 0;
     if (in_set.lowcut < 0 || in_set.lowcut >= IN_LOWCUTS) in_set.lowcut = 1;
     if (in_set.gate < 0 || in_set.gate >= IN_GATES) in_set.gate = 0;
