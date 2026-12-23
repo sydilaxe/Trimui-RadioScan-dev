@@ -126,22 +126,31 @@ static void log_watch(Uint32 now)
 float sweep[2];
 /* The right stick: across moves morph (right toward B), up and down the filter (up brighter). In RAW, across moves
  * the crossfader; on the SCENES page, the scene morph. SPRING BACK plays them by hand over the top of the settings
- * (nothing saved); STAY changes the settings themselves (saved, and undone with SELECT + Y like any change). */
+ * (nothing saved); STAY changes the settings themselves (saved, and undone with MENU + L1 like any change). */
 float rstick[2];
 int stick_stay[2];
-int stick_home[2] = {-1, -1}, stick_left_at[2] = {-1, -1};
+
+/* how far a stick pushed x (-1..1) moves its value in secs, at rate a second all the way: fine near the centre */
+static float stick_nudge(float x, float secs, float rate) { return x * fabsf(x) * rate * secs; }
 
 /* where the left stick has a voice, in stations from its own: full push walks 6 a second, a light push one now and
  * then; it goes round the m stations of the pool */
 float sweep_nudge(float pos, float x, float secs, int m)
 {
-    pos += x * fabsf(x) * 6.0f * secs;
+    pos += stick_nudge(x, secs, 6.0f);
     if (m > 0) pos = fmodf(pos, (float)m);
     return pos;
 }
 
+/* What L2 + a stick's click puts back (STAY): the value before the stick first moved it (home), kept while the value
+ * is still the one the stick left it at; once it is changed some other way, there is nothing of the stick's to put
+ * back. The left stick's are each voice's stations, by URL so moving stations in the list leaves them right. */
+static char lhome[2][512], lleft[2][512];
+static const char *station_url(int idx) { return idx >= 0 && idx < stations.count ? stations.items[idx].url : ""; }
+
 /* the right stick's axes, what each moves here: RS_NONE for nothing */
 enum { RS_MORPH, RS_FILTER, RS_XFADE, RS_SCENE, RS_NONE };
+static const short rs_param[RS_NONE] = {P_MORPH, P_TONE, -1, -1};
 static int rs_target(int axis)
 {
     if (raw_on) return axis == 0 ? RS_XFADE : RS_NONE;
@@ -151,108 +160,86 @@ static int rs_target(int axis)
 
 static float rs_get(int t) /* 0..1 */
 {
-    int id = t == RS_MORPH ? P_MORPH : P_TONE;
     if (t == RS_XFADE) return raw_xf;
     if (t == RS_SCENE) return morph_amt;
-    const ParamInfo *pi = &param_info[id];
-    return (synth_get_param(syn, id) - pi->min) / (pi->max - pi->min);
+    const ParamInfo *pi = &param_info[rs_param[t]];
+    return (synth_get_param(syn, rs_param[t]) - pi->min) / (pi->max - pi->min);
 }
 
 static void rs_set(int t, float v)
 {
     v = v < 0 ? 0 : v > 1 ? 1 : v;
-    if (t == RS_XFADE) raw_xf = v, ui.dirty_settings = 1;
-    else if (t == RS_SCENE) morph_set(v);
-    else if (t == RS_MORPH || t == RS_FILTER) {
-        int id = t == RS_MORPH ? P_MORPH : P_TONE;
-        const ParamInfo *pi = &param_info[id];
-        synth_set_param(syn, id, pi->min + v * (pi->max - pi->min));
-        ui.dirty_settings = 1;
+    if (fabsf(v - rs_get(t)) < 1e-6f) return; /* held against an end: nothing changes, nothing to save */
+    if (t == RS_SCENE) { morph_set(v); return; }
+    if (t == RS_XFADE) raw_xf = v;
+    else {
+        const ParamInfo *pi = &param_info[rs_param[t]];
+        synth_set_param(syn, rs_param[t], pi->min + v * (pi->max - pi->min));
     }
+    ui.dirty_settings = 1;
 }
 
-/* the right stick's state per axis: what it moves, the hand's offset (SPRING BACK), where the setting was before the
- * stick moved it (for L2 + click), where it was when this push began, and the value the stick last set */
-static int rs_tgt[2] = {RS_NONE, RS_NONE}, rs_pushed[2], rs_have_home[2];
-static float rs_hand[2], rs_home[2], rs_start[2], rs_last[2];
+/* per thing it moves, where to put it back (STAY); per axis, what it moves, whether it's pushed, the hand's offset
+ * (SPRING BACK) and where the scene morph was when the push began (SPRING BACK on SCENES: it goes back there) */
+static struct { float home, left; int have; } rs_home[RS_NONE];
+static struct { int tgt, pushed; float hand, start; } rs[2] = {{RS_NONE, 0, 0, 0}, {RS_NONE, 0, 0, 0}};
 
-static void rs_let_go(int a) /* SPRING BACK: what this axis moved goes back */
+static void rs_let_go(int a)
 {
-    rs_hand[a] = 0;
-    if (rs_tgt[a] == RS_SCENE && rs_pushed[a] && !stick_stay[1]) morph_set(rs_start[a]);
-    rs_pushed[a] = 0;
+    if (rs[a].tgt == RS_SCENE && rs[a].pushed && !stick_stay[1]) morph_set(rs[a].start);
+    rs[a].hand = 0, rs[a].pushed = 0;
 }
 
 void stick_reset(int which)
 {
+    int back = 0;
     if (which == 0) {
-        int back = 0;
         for (int o = 0; o < 2; o++) {
-            if (stick_home[o] >= 0 && stick_home[o] < stations.count && stick_home[o] != station_param(o)) {
-                synth_set_param(syn, P_A_STATION + o * OSC_STRIDE, (float)stick_home[o]);
-                ui.dirty_settings = 1, back = 1;
-            }
-            stick_home[o] = stick_left_at[o] = -1;
+            int cur = station_param(o), idx = lhome[o][0] ? stations_find_url(&stations, lhome[o]) : -1;
+            if (idx >= 0 && idx != cur && !strcmp(station_url(cur), lleft[o])) hop_request(o, idx), back = 1;
+            lhome[o][0] = lleft[o][0] = 0;
         }
         toast(back ? "left stick: back to the stations before it" : "left stick: nothing to put back");
         return;
     }
-    int back = 0;
-    for (int a = 0; a < 2; a++) {
-        back |= rs_hand[a] != 0;
-        rs_let_go(a);
-        if (rs_have_home[a] && rs_tgt[a] != RS_NONE && stick_stay[1] && fabsf(rs_get(rs_tgt[a]) - rs_home[a]) > 1e-4f) {
-            rs_set(rs_tgt[a], rs_home[a]);
-            back = 1;
-        }
-        rs_have_home[a] = 0;
+    for (int a = 0; a < 2; a++) back |= rs[a].hand != 0, rs_let_go(a);
+    for (int t = 0; t < RS_NONE; t++) {
+        if (rs_home[t].have && fabsf(rs_get(t) - rs_home[t].left) < 1e-4f && fabsf(rs_home[t].home - rs_home[t].left) > 1e-4f)
+            rs_set(t, rs_home[t].home), back = 1;
+        rs_home[t].have = 0;
     }
     rstick_step(0);
     toast(back ? "right stick: back to where it was" : "right stick: nothing to put back");
 }
 
-void rstick_apply(void)
-{
-    static Uint32 last;
-    Uint32 now = SDL_GetTicks();
-    float secs = last ? (now - last) * 0.001f : 0;
-    last = now;
-    rstick_step(secs > 0.1f ? 0.1f : secs);
-}
-
-void rstick_step(float secs) /* rstick_apply, secs after the last */
+void rstick_step(float secs)
 {
     for (int a = 0; a < 2; a++) {
         float x = a ? -rstick[1] : rstick[0]; /* up is negative */
         int t = rs_target(a);
-        if (t != rs_tgt[a]) { /* the screen changed what this axis moves: let go of the old one */
-            rs_let_go(a);
-            rs_have_home[a] = 0;
-            rs_tgt[a] = t;
-        }
+        if (t != rs[a].tgt) rs_let_go(a), rs[a].tgt = t; /* the screen changed what this axis moves */
         if (t == RS_NONE) continue;
         if (x == 0.0f) {
-            if (rs_pushed[a] && !stick_stay[1]) rs_let_go(a);
-            rs_pushed[a] = 0;
+            if (rs[a].pushed) rs_let_go(a);
             continue;
         }
-        float cur = rs_get(t), d = x * fabsf(x) * secs * 0.5f; /* full push: end to end in 2 s */
-        if (!rs_pushed[a]) {
-            rs_pushed[a] = 1, rs_start[a] = cur;
-            /* where to put it back: kept from earlier pushes unless the setting was changed some other way since */
-            if (!rs_have_home[a] || fabsf(cur - rs_last[a]) > 1e-4f) rs_home[a] = cur, rs_have_home[a] = 1;
+        float cur = rs_get(t), d = stick_nudge(x, secs, 0.5f); /* full push: end to end in 2 s */
+        if (!rs[a].pushed) {
+            rs[a].pushed = 1, rs[a].start = cur;
+            if (stick_stay[1] && (!rs_home[t].have || fabsf(cur - rs_home[t].left) > 1e-4f))
+                rs_home[t].home = cur, rs_home[t].have = 1;
         }
         if (stick_stay[1] || t == RS_SCENE) {
             rs_set(t, cur + d);
-            rs_last[a] = rs_get(t);
+            rs_home[t].left = rs_get(t);
         } else { /* SPRING BACK: by hand over the top of the setting, -1 .. 1 (each end of the range) */
-            rs_hand[a] += d * 2;
-            rs_hand[a] = rs_hand[a] < -1 ? -1 : rs_hand[a] > 1 ? 1 : rs_hand[a];
+            rs[a].hand += d * 2;
+            rs[a].hand = rs[a].hand < -1 ? -1 : rs[a].hand > 1 ? 1 : rs[a].hand;
         }
     }
-    synth_set_hand(syn, HAND_MORPH, rs_tgt[0] == RS_MORPH ? rs_hand[0] : 0);
-    synth_set_hand(syn, HAND_FILTER, rs_tgt[1] == RS_FILTER ? rs_hand[1] : 0);
-    raw_hand = rs_tgt[0] == RS_XFADE ? rs_hand[0] : 0;
+    synth_set_hand(syn, HAND_MORPH, rs[0].tgt == RS_MORPH ? rs[0].hand : 0);
+    synth_set_hand(syn, HAND_FILTER, rs[1].tgt == RS_FILTER ? rs[1].hand : 0);
+    raw_hand = rs[0].tgt == RS_XFADE ? rs[0].hand : 0;
 }
 
 /* The Brick Pro's lights (ringleds.h): the left stick's ring points with the sweep, green across (voice A), amber up and
@@ -345,14 +332,11 @@ static void lost_hop(Uint32 now)
  * station (depth: from a station or two either side up to the whole list), and the voice crossfades into each one
  * once it is playing. With scan off it glides back home. One switch at a time; a station that fails is skipped.
  * The left stick (sweep) wins over the LFO while it is pushed, and works in RAW too, where the LFO waits. */
-static void radio_scan(Uint32 now)
+static void radio_scan(Uint32 now, float secs)
 {
     static int target_of[2], hand_off[2], by_hand[2], was_pushed[2];
     static float hand_pos[2];
-    static Uint32 started[2], next_try[2], hand_moved[2], last;
-    float secs = last ? (now - last) * 0.001f : 0;
-    if (secs > 0.1f) secs = 0.1f;
-    last = now;
+    static Uint32 started[2], next_try[2], hand_moved[2];
     int n = stations.count;
     for (int o = 0; o < 2; o++) {
         /* Until its fade begins, nothing reads the next stream, and a stream only drops the old station's audio when
@@ -368,29 +352,29 @@ static void radio_scan(Uint32 now)
                 float d = synth_get_param(syn, LFO_PARAM(o, k, DEPTH));
                 if (d > depth) { depth = d; v = synth_lfo_value(syn, o, k); rate = synth_lfo_hz(syn, o, k); }
             }
-        int base = station_param(o), scanning = depth > 0.01f, pushed = sweep[o] != 0.0f, hop = hop_to[o];
+        int base = station_param(o), scanning = depth > 0.01f, hand = sweep[o] != 0.0f, hop = hop_to[o];
         if (hop >= n) hop = hop_to[o] = -1;
         if (base < 0 || base >= n || n < 2 || ui.pending_station[o] >= -1) { hand_pos[o] = 0, was_pushed[o] = 0; continue; }
         /* the stick and the scan move through the pool (all stations, or the favourites), from the voice's own */
         int m = pool_size(), bp = pool_pos(base);
         if (m < 1) m = 1;
-        if (pushed && !was_pushed[o] && (stick_home[o] < 0 || base != stick_left_at[o]))
-            stick_home[o] = base; /* where L2 + click goes back to, unless the voice is where the stick left it */
-        if (pushed) hand_pos[o] = sweep_nudge(hand_pos[o], sweep[o], secs, m);
-        int off = (int)lroundf(hand_pos[o]) % m;
-        if (!pushed && was_pushed[o] && stick_stay[0] && off) { /* STAY: the station it was left on is the voice's own */
-            int at = pool_station(((bp + off) % m + m) % m);
-            if (at >= 0) {
-                synth_set_param(syn, P_A_STATION + o * OSC_STRIDE, (float)at);
-                stick_left_at[o] = at;
+        /* the left stick: it wins over the LFO while it is pushed */
+        int began = hand && !was_pushed[o], released = !hand && was_pushed[o];
+        was_pushed[o] = hand;
+        if (began && stick_stay[0] && (!lhome[o][0] || strcmp(station_url(base), lleft[o])))
+            snprintf(lhome[o], sizeof lhome[o], "%s", station_url(base)); /* where L2 + click goes back to */
+        if (hand) hand_pos[o] = sweep_nudge(hand_pos[o], sweep[o], secs, m);
+        int off = hand ? (int)lroundf(hand_pos[o]) % m : 0;
+        if (released) {
+            int at = pool_station(((bp + (int)lroundf(hand_pos[o]) % m) % m + m) % m);
+            if (stick_stay[0] && at >= 0 && at != base && !station_wont_play(at, now)) {
+                synth_set_param(syn, P_A_STATION + o * OSC_STRIDE, (float)at); /* STAY: the voice's own now */
+                snprintf(lleft[o], sizeof lleft[o], "%s", station_url(at));
                 ui.dirty_settings = 1;
+                base = at, bp = pool_pos(at);
             }
-            hand_pos[o] = 0, hand_off[o] = 0, was_pushed[o] = 0;
-            continue;
+            hand_pos[o] = 0;
         }
-        was_pushed[o] = pushed;
-        if (!pushed) hand_pos[o] = 0, off = 0;
-        int hand = pushed; /* the stick wins over the LFO while it is pushed */
         if (off != hand_off[o]) {
             hand_off[o] = off;
             hand_moved[o] = now;
@@ -485,12 +469,16 @@ void logic_update(Uint32 now)
     rec_back_setup(); /* (nothing unless Record Back or Rec Stems changed) */
     rec_poll();      /* a finished recording */
     learn_formats(); /* what a station turned out to be (MP3, AAC, OGG) */
-    radio_scan(now); /* in RAW only the left stick's sweep */
+    static Uint32 last;
+    float secs = last ? (now - last) * 0.001f : 0; /* since the last frame, for the sticks */
+    if (secs > 0.1f) secs = 0.1f;
+    last = now;
+    radio_scan(now, secs); /* in RAW only the left stick's sweep */
     lost_hop(now);
     undo_watch(now);
     check_tick(now);
     stations_flush(now);
-    rstick_apply();
+    rstick_step(secs);
     raw_update(now);
     audio_watch(now);
     for (int o = 0; o < 2; o++)

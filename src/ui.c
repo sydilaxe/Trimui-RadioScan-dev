@@ -851,7 +851,11 @@ void on_press(int b)
     /* F1 and F2, from any screen: new Euclidean patterns for every rhythm (each stays on or off as it was), and the
      * dice on every voice and engine setting (as R2 + R1) */
     if (b == B_F1 || b == B_F2) leds_pressed[b == B_F2] = SDL_GetTicks();
-    if ((b == B_F1 || b == B_F2) && ui.held[B_L2]) { stick_reset(b == B_F2); return; } /* L2 + a stick's click */
+    if ((b == B_F1 || b == B_F2) && ui.held[B_L2]) { /* L2 + a stick's click: not a tap of L2 */
+        pn_use(&ui.nav, PN_L2);
+        stick_reset(b == B_F2);
+        return;
+    }
     if (b == B_F1) {
         undo_push("new patterns");
         for (int q = 0; q < SEQ_COUNT; q++) seq_shuffle(q);

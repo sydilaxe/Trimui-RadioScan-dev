@@ -165,6 +165,7 @@ int stations_find_url(const StationList *l, const char *url)
 
 int stations_find_url_hint(const StationList *l, const char *url, int *hint)
 {
+    if (!hint) return stations_find_url(l, url);
     int i = *hint;
     if (i >= 0 && i < l->count && !strcmp(l->items[i].url, url)) return i;
     return *hint = stations_find_url(l, url);

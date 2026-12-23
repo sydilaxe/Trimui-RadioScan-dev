@@ -381,11 +381,28 @@ int joy_test(void)
         jt_axis(2, 0);
         rstick_step(0.1f);
         float s2 = synth_get_param(syn, P_MORPH);
+        raw_on = 1, rstick_step(0), raw_on = 0, rstick_step(0); /* RAW in and out: the morph's home stays */
         Uint32 t = SDL_GetTicks();
-        button(B_L2, 1, t), button(B_F2, 1, t), button(B_F2, 0, t), button(B_L2, 0, t);
+        button(B_L2, 1, t), button(B_F2, 1, t), button(B_F2, 0, t);
+        int l2used = ui.nav.used[PN_L2]; /* its release isn't a tap of L2 (a grab) */
+        button(B_L2, 0, t);
         float s3 = synth_get_param(syn, P_MORPH);
         JT_CHECK("right stick STAY: the setting stays where it's left, L2 + its click (F2) puts it back",
-                 fabsf(s1 - 0.5f) < 1e-3f && fabsf(s2 - 0.6f) < 1e-3f && fabsf(s3 - 0.25f) < 1e-3f);
+                 fabsf(s1 - 0.5f) < 1e-3f && fabsf(s2 - 0.6f) < 1e-3f && fabsf(s3 - 0.25f) < 1e-3f && l2used);
+        jt_axis(2, 32767), rstick_step(0.5f), jt_axis(2, 0), rstick_step(0.1f);
+        synth_set_param(syn, P_MORPH, 0.9f); /* changed some other way: nothing of the stick's to put back */
+        stick_reset(1);
+        float s4 = synth_get_param(syn, P_MORPH);
+        stick_stay[1] = 0;
+        jt_axis(2, 32767), rstick_step(1.0f);
+        stick_stay[1] = 1; /* SPRING BACK to STAY while pushed: let go, the hand still goes */
+        jt_axis(2, 0), rstick_step(0.1f);
+        audio_lock();
+        for (int i = 0; i < 40; i++) synth_process(syn, in0, in0, out0, 512);
+        float s5 = synth_played_param(syn, P_MORPH);
+        audio_unlock();
+        JT_CHECK("right stick: reset leaves a change made another way; a mode change mid-push still lets go",
+                 fabsf(s4 - 0.9f) < 1e-3f && fabsf(s5 - 0.9f) < 1e-3f);
         stick_stay[1] = 0;
         synth_set_param(syn, P_MORPH, 0);
     }
@@ -1655,7 +1672,18 @@ int feature_test(void)
     sweep[0] = 0;
     logic_update(lt + 450);
     ok &= ft_check("left stick SPRING BACK: let go, the voice's station is its own again", station_param(0) == 0);
-    for (int o = 0; o < 2; o++) stream_destroy(st[o]), stream_destroy(st_next[o]), st[o] = st_next[o] = NULL;
+    stick_stay[0] = 1;
+    sweep[0] = 1;
+    logic_update(lt + 500), logic_update(lt + 700);
+    sweep[0] = 0;
+    logic_update(lt + 750);
+    int walked2 = station_param(0) == 1;
+    synth_set_param(syn, P_A_STATION, 3); /* picked another way: L2 + click leaves it */
+    stick_reset(0);
+    ok &= ft_check("left stick: L2 + click leaves a station picked another way", walked2 && station_param(0) == 3);
+    stick_stay[0] = 0;
+    synth_set_param(syn, P_A_STATION, 0);
+    for (int o = 0; o < 2; o++) scan_cancel(o), stream_destroy(st[o]), stream_destroy(st_next[o]), st[o] = st_next[o] = NULL;
 
     /* recording: the mix and the stems, sample for sample, then a station */
     rec_stems = 1, rec_station = 1;
@@ -1852,6 +1880,27 @@ int feature_test(void)
         moved &= midimap_cc_of(MIDI_MORPH) == 7;
         ok &= ft_check("scene morph CC: CC 1 by default, learnt like a setting's, taken by a setting that learns it; "
                        "an old scenes.txt's moves to midimap.txt", def && learnt && taken && moved);
+        { /* older files: a midimap.txt from before the morph was in it gets the mod wheel; a scenes.txt morph_cc on a
+           * CC a setting had leaves the morph with none, as it played then */
+            static char was[65536], kept[65536];
+            FILE *mf = fopen(midimap_path, "r");
+            size_t got = mf ? fread(was, 1, sizeof was - 1, mf) : 0, k = 0;
+            if (mf) fclose(mf);
+            was[got] = 0;
+            for (char *l = strtok(was, "\n"); l; l = strtok(NULL, "\n"))
+                if (!strstr(l, "scene_morph")) k += (size_t)snprintf(kept + k, sizeof kept - k, "%s\n", l);
+            if ((mf = fopen(midimap_path, "w"))) fputs(kept, mf), fclose(mf);
+            midimap_load();
+            int wheel = midimap_cc_of(MIDI_MORPH) == 1 && midi_map[2] == P_RESO;
+            FILE *sf = fopen(scenes_path_for_test(), "r");
+            got = sf ? fread(was, 1, sizeof was - 1, sf) : 0;
+            if (sf) fclose(sf);
+            if ((sf = fopen(scenes_path_for_test(), "w"))) fprintf(sf, "morph_cc=2\n"), fwrite(was, 1, got, sf), fclose(sf);
+            scenes_load(dir);
+            midimap_load();
+            ok &= ft_check("scene morph CC: an older midimap.txt gets the mod wheel; an old morph_cc a setting had: none",
+                           wheel && midimap_cc_of(MIDI_MORPH) < 0 && midi_map[2] == P_RESO);
+        }
         midimap_reset();
         scn.morph_from = 0, scn.morph_to = 1;
         scene_clear(4), scene_clear(5);

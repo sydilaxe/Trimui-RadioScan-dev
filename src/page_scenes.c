@@ -38,6 +38,7 @@ int scenes_selected(void) { return zone == SZ_SCENES ? at : -1; }
 static void scenes_nav(int b)
 {
     confirm = -1;
+    if (learn_id == MIDI_MORPH) learn_id = -1; /* moved off MORPH CC: MIDI LEARN lets it be */
     if (zone == SZ_SCENES) {
         int r = at / 4, c = at % 4;
         if (b == B_LEFT) c = (c + 3) % 4;
@@ -126,9 +127,7 @@ static void morph_change(int i, int dir, int fine)
     int had = midimap_cc_of(MIDI_MORPH), c = had; /* the next CC no setting has (-1: none) */
     do c = c + dir < -1 ? 127 : c + dir > 127 ? -1 : c + dir;
     while (c >= 0 && midi_map[c] >= 0 && c != had);
-    if (had >= 0) midi_map[had] = -1;
-    if (c >= 0) midi_map[c] = MIDI_MORPH;
-    midimap_save();
+    midimap_assign(MIDI_MORPH, c);
 }
 
 /* the scene being named on the keyboard (B on a scene) */
@@ -181,7 +180,7 @@ void scenes_button(int b)
     }
     if (zone == SZ_MORPH) {
         if (at == MO_CC && b == B_R2) { learn_toggle(MIDI_MORPH); return; } /* MIDI LEARN, as on a setting */
-        if (b == B_X && learn_id == MIDI_MORPH) { learn_forget(); return; }
+        if (at == MO_CC && b == B_X && learn_id == MIDI_MORPH) { learn_forget(); return; }
         if (b == B_X || b == B_B) morph_change(at, b == B_B ? -1 : 1, l2);
         if (b == B_A && at == MO_AMOUNT && morph_ready()) morph_set(morph_amt < 0.5f ? 1 : 0); /* to the other end */
         return;

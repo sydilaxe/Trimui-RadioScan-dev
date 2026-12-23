@@ -192,7 +192,7 @@ enum { AR_H_DEV, AR_OUT, AR_IN, AR_OUTPAIR, AR_INPAIR, AR_MC, AR_BUFFER, AR_LATE
  * controller (product 2: Brick, 3: Brick Pro), else from the board MustardOS names. Any other controller (the
  * TrimUI's own one underneath it) is not read, so a press can't arrive twice.
  * The Brick Pro's left stick sweeps the stations (see radio_scan), its right stick plays morph and the filter (see
- * rstick_apply), and its clicks are the buttons after MENU, read as F1 and F2. RS_JOYMAP=A=1,B=0,... sets another firmware's button numbers
+ * rstick_step), and its clicks are the buttons after MENU, read as F1 and F2. RS_JOYMAP=A=1,B=0,... sets another firmware's button numbers
  * (for every controller); a button that isn't mapped is noted in log.txt when pressed. As in Columbia Street, HI5
  * and Jaffedrone. */
 enum { PAD_MUOS_BRICK, PAD_MUOS_BRICKPRO, PAD_KINDS };
@@ -409,13 +409,10 @@ extern const MidiClock midi_clock;
 extern float sweep[2];
 extern float rstick[2];
 extern int stick_stay[2];  /* AUDIO's Left / Right Stick: SPRING BACK (0) or STAY (1), settings.cfg */
-extern int stick_home[2];  /* each voice's station before the left stick moved it (L2 + click goes back), -1 none */
-extern int stick_left_at[2]; /* the station the left stick last left a voice on (STAY) */
 
 int sc_mode(void);
 void clock_latency(float seconds);
 void tap_tempo(void);
-void rstick_apply(void);
 void rstick_step(float secs);
 void leds_try(int brickpro, const char *why);
 void leds_update(void);
@@ -432,6 +429,7 @@ void midimap_default(void);
 void midimap_load(void);
 int midimap_cc_of(int id);
 void midimap_save(void);
+void midimap_assign(int id, int cc);
 const char *midimap_target_name(int id); /* a setting's label, or "the morph" */
 void learn_toggle(int id);
 void learn_forget(void);

@@ -296,8 +296,9 @@ static void play_hls(Stream *s, const char *url, const char *first_body, int gen
     snprintf(list_url, sizeof list_url, "%s", url);
     HlsList *l = malloc(sizeof *l);
     char *body = strdup(first_body);
-    HttpKeep keep; /* the playlist, its keys and segments: one connection while the server keeps it open */
-    http_keep_init(&keep);
+    /* kept open while the server keeps them: one for the playlists, one for the segments and keys (often a CDN's) */
+    HttpKeep keep, seg_keep;
+    http_keep_init(&keep), http_keep_init(&seg_keep);
     if (!l || !body) {
         free(l), free(body);
         fail(s, 0, "Out of memory");
@@ -342,12 +343,12 @@ static void play_hls(Stream *s, const char *url, const char *first_body, int gen
             HlsSeg *g = &l->seg[i];
             if (g->seq < next) continue;
             unsigned char *seg = NULL;
-            long n = fetch_all(s, &keep, g->url, gen, &seg, 16 << 20, err, sizeof err);
+            long n = fetch_all(s, &seg_keep, g->url, gen, &seg, 16 << 20, err, sizeof err);
             if (n < 0) { fails++; break; }
             if (g->key) {
                 if (strcmp(key_url, g->key_url)) { /* a new key */
                     unsigned char *k = NULL;
-                    long kn = fetch_all(s, &keep, g->key_url, gen, &k, 64, err, sizeof err);
+                    long kn = fetch_all(s, &seg_keep, g->key_url, gen, &k, 64, err, sizeof err);
                     if (kn != 16) {
                         free(k), free(seg);
                         snprintf(err, sizeof err, "HLS key not readable");
@@ -407,7 +408,7 @@ done:
     mbedtls_aes_free(&aes);
     decoder_destroy(dec);
 out:
-    http_keep_close(&keep);
+    http_keep_close(&keep), http_keep_close(&seg_keep);
     free(body);
     free(l);
 }

@@ -27,12 +27,10 @@ typedef struct {
     /* keep-alive (http_open_keep): the connection can serve the next request once its body is read to the end */
     int keep, reusable;
     long body_left;        /* a kept request's body bytes still to come (-1: to the end of the connection) */
-    char host[256];
-    int port, secure;
 } HttpConn;
 
 /* a connection kept open between requests to the same server (HLS: a playlist and its segments), so HTTPS doesn't
- * shake hands for each one. fd -1: none. */
+ * shake hands for each one. fd -1: none; host, port and secure say whose it is. */
 typedef struct {
     int fd;
     struct TlsSession *tls;

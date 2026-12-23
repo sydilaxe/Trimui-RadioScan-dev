@@ -478,8 +478,8 @@ when the output is set to mono + clock.
 Both sticks **nudge**: pushed, a stick moves what it plays along its whole range, faster the further you push it,
 and the centre means "no change". What happens when you let go is yours to choose on the AUDIO page (**STICKS**,
 kept in `settings.cfg`): **SPRING BACK** (the default) or **STAY**, for each stick. **L2 + a stick's click** puts
-back what that stick moved, to where it was before the stick moved it (in STAY that is from before the first push,
-unless you changed the setting another way since).
+back what that stick moved in STAY, to where it was before its first push. Once you change it another way (a
+station picked on RADIO, a knob, X / B), that is yours: the click leaves it.
 
 The left stick walks the stations, like turning a tuning dial: **left / right for voice A, up / down for voice B**
 (right and down go further down the station list, as on the RADIO page). Pushed all the way it walks six stations a

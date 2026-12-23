@@ -32,18 +32,17 @@ void snap_take(Snap *s)
 
 /* the stations a snapshot asks for: by hand (a hop, in time if Station Hop says so), or at once (undo). at: where
  * each was found last time (stations_find_url_hint), or NULL */
-static void snap_stations_at(const Snap *s, int now, int *at)
+static void snap_stations(const Snap *s, int now, int *at)
 {
     for (int o = 0; o < 2; o++) {
         if (!s->url[o][0]) continue;
-        int none = -1, idx = stations_find_url_hint(&stations, s->url[o], at ? &at[o] : &none);
+        int idx = stations_find_url_hint(&stations, s->url[o], at ? &at[o] : NULL);
         int cur = hop_to[o] >= 0 ? hop_to[o] : station_param(o);
         if (idx < 0 || idx == cur) continue;
         if (now) tune_now(o, idx);
         else hop_request(o, idx);
     }
 }
-static void snap_stations(const Snap *s, int now) { snap_stations_at(s, now, NULL); }
 
 static void snap_pitch(const Snap *s)
 {
@@ -58,7 +57,7 @@ void snap_apply(const Snap *s)
     audio_unlock();
     for (int i = 0; i < P_COUNT; i++)
         if (snap_keeps(i)) synth_set_param(syn, i, s->p[i]);
-    snap_stations(s, 1);
+    snap_stations(s, 1, NULL);
     snap_pitch(s);
     set_pitch();
     ui.dirty_settings = 1;
@@ -199,7 +198,7 @@ static void scene_send(int k, double at)
     audio_lock();
     synth_schedule(syn, at, to, mask, glide_steps[scn.glide]);
     audio_unlock();
-    snap_stations(s, 0);
+    snap_stations(s, 0, NULL);
     snap_pitch(s);
     ui.dirty_settings = 1;
 }
@@ -300,7 +299,9 @@ int morph_ready(void)
 
 void morph_set(float a)
 {
-    morph_amt = a < 0 ? 0 : a > 1 ? 1 : a;
+    a = a < 0 ? 0 : a > 1 ? 1 : a;
+    if (a == morph_amt) return; /* a knob or stick held at an end: nothing to apply */
+    morph_amt = a;
     morph_moved = 1;
 }
 
@@ -326,7 +327,7 @@ static void morph_apply(void)
         if (v != synth_get_param(syn, i)) synth_set_param(syn, i, v);
     }
     static int at[SCENES][2] = {{-1, -1}, {-1, -1}, {-1, -1}, {-1, -1}, {-1, -1}, {-1, -1}, {-1, -1}, {-1, -1}};
-    snap_stations_at(n, 0, at[n - scenes]); /* the stations of the scene it's nearer, as hops (looked up once) */
+    snap_stations(n, 0, at[n - scenes]); /* the stations of the scene it's nearer, as hops (looked up once) */
     snap_pitch(n);
     undo_sync(); /* played on, not a step of each move */
     open_id = OPEN_MORPH;
@@ -442,12 +443,10 @@ void scenes_load(const char *dir)
                 if (sscanf(v, "%d,%d", &a, &b) == 2 && a >= 1 && a <= SCENES && b >= 1 && b <= SCENES)
                     scn.morph_from = a - 1, scn.morph_to = b - 1;
             } else if (!strcmp(l, "morph_cc")) { /* where it was kept before midimap.txt took it: moved there once */
+                /* a CC a setting has, or OFF: the morph played from no CC, so it keeps none */
                 int c = atoi(v), had = midimap_cc_of(MIDI_MORPH);
-                if (c != had && (c < 0 || c > 127 || midi_map[c] < 0)) {
-                    if (had >= 0) midi_map[had] = -1;
-                    if (c >= 0 && c <= 127) midi_map[c] = MIDI_MORPH;
-                    midimap_save();
-                }
+                int want = c >= 0 && c <= 127 && (midi_map[c] < 0 || midi_map[c] == MIDI_MORPH) ? c : -1;
+                if (want != had) midimap_assign(MIDI_MORPH, want);
                 old_cc = 1;
             }
             else if (!strcmp(l, "step")) {
