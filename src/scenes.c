@@ -8,6 +8,7 @@
  * sound: the tempo, Wi-Fi sync, the clock out and MIDI clock, Start/Stop Fade, Station Hop, Scan Among, the volume and
  * the two Freeze switches. */
 #include "app.h"
+#include "safefile.h"
 
 static int snap_keeps(int id)
 {
@@ -273,8 +274,7 @@ void scene_save(int k)
     if (name[0]) snprintf(scenes[k].name, sizeof scenes[k].name, "%s", name);
     else snprintf(scenes[k].name, sizeof scenes[k].name, "SCENE %d", k + 1);
     scene_cur = k;
-    scenes_save();
-    toast("saved the sound as scene %d", k + 1);
+    if (scenes_save()) toast("saved the sound as scene %d", k + 1);
 }
 
 void scene_clear(int k)
@@ -283,8 +283,7 @@ void scene_clear(int k)
     memset(&scenes[k], 0, sizeof scenes[k]);
     if (scene_cur == k) scene_cur = -1;
     if (scene_pending == k) scene_pending = -1;
-    scenes_save();
-    toast("scene %d cleared", k + 1);
+    if (scenes_save()) toast("scene %d cleared", k + 1);
 }
 
 /* ------------------------------------------------------------------ the sequence */
@@ -426,12 +425,11 @@ float seq_progress(void)
 
 /* ------------------------------------------------------------------ scenes.txt */
 
-void scenes_save(void)
+int scenes_save(void)
 {
-    char tmp[PATH_MAX + 32];
-    snprintf(tmp, sizeof tmp, "%s.tmp", scenes_path);
-    FILE *f = fopen(tmp, "w");
-    if (!f) { toast("could not save scenes.txt"); return; }
+    SafeFile sf; /* (no flush: the main thread, which reads the buttons and the MIDI) */
+    FILE *f = safe_open(&sf, scenes_path);
+    if (!f) { toast("could not save scenes.txt"); return 0; }
     fprintf(f, "# RadioScan's scenes and sequence (the SCENES page)\n");
     fprintf(f, "change=%d\nglide=%d\nloop=%d\n", scn.change, scn.glide, scn.loop);
     fprintf(f, "morph=%d,%d\n", scn.morph_from + 1, scn.morph_to + 1);
@@ -446,8 +444,9 @@ void scenes_save(void)
         for (int i = 0; i < P_COUNT; i++)
             if (snap_keeps(i)) fprintf(f, "%s=%g\n", param_info[i].key, s->p[i]);
     }
-    fclose(f);
-    rename(tmp, scenes_path);
+    if (safe_close(&sf, 0)) return 1;
+    toast("could not save scenes.txt");
+    return 0;
 }
 
 const char *scenes_path_for_test(void) { return scenes_path; }

@@ -93,8 +93,7 @@ static void step_clear(int i)
     seq[SEQ_STEPS - 1].scene = -1, seq[SEQ_STEPS - 1].bars = 2;
     if (seq_on && seq_idx >= i && seq_idx > 0) seq_idx--;
     if (seq_length() == 0) seq_stop();
-    scenes_save();
-    toast("step %d taken out", i + 1);
+    if (scenes_save()) toast("step %d taken out", i + 1);
 }
 
 static void setting_change(int i, int dir)
@@ -115,8 +114,7 @@ static void morph_change(int i, int dir, int fine)
             *k = (*k + dir + SCENES) % SCENES;
             if (scenes[*k].used) break;
         }
-        scenes_save();
-        if (!morph_ready()) toast("the morph needs two different scenes saved");
+        if (scenes_save() && !morph_ready()) toast("the morph needs two different scenes saved");
         return;
     }
     if (i == MO_AMOUNT) {

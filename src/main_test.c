@@ -2,6 +2,8 @@
  * --jumptest, --ledtest, --featuretest. CI runs them (.github/workflows/build.yml). */
 #include "app.h"
 #include "hls.h"
+#include <signal.h>
+#include <sys/resource.h>
 
 /* ================================================================== offline render (testing) */
 
@@ -1626,6 +1628,28 @@ static int rd24s(const unsigned char *p) /* a 24-bit little-endian sample */
     int v = p[0] | p[1] << 8 | p[2] << 16;
     return v & 0x800000 ? v - 0x1000000 : v;
 }
+/* a full card: until card_full(0), every write to a file fails */
+static void card_full(int on)
+{
+    static struct rlimit was;
+    fflush(stdout), fflush(stderr);
+    if (on) {
+        struct rlimit none;
+        signal(SIGXFSZ, SIG_IGN);
+        getrlimit(RLIMIT_FSIZE, &was);
+        none = was, none.rlim_cur = 0;
+        setrlimit(RLIMIT_FSIZE, &none);
+    } else setrlimit(RLIMIT_FSIZE, &was);
+}
+static size_t file_text(const char *path, char *buf, size_t cap)
+{
+    FILE *f = fopen(path, "r");
+    size_t n = f ? fread(buf, 1, cap - 1, f) : 0;
+    if (f) fclose(f);
+    buf[n] = 0;
+    return n;
+}
+
 static int ft_check(const char *what, int ok) { printf("featuretest %s: %d\n", what, ok); return ok; }
 static void ft_run_to(double pos) /* the synth on to the 16th `pos`, the main thread's scenes_update between blocks */
 {
@@ -2138,6 +2162,45 @@ int feature_test(void)
             midimap_load();
             ok &= ft_check("MIDI map: an older midimap.txt gets the macros' CCs; a macro given no CC keeps none",
                            macros && midimap_cc_of(P_M_CHOP) < 0 && midimap_cc_of(P_M_DRIFT) == 76);
+        }
+        { /* a full card: every file stays as it was, the message says so, and the next save works */
+            static char was[4][65536], now[65536];
+            char st[PATH_MAX + 32], old_cfg[sizeof settings_path];
+            snprintf(st, sizeof st, "%s/full-stations.txt", dir);
+            snprintf(old_cfg, sizeof old_cfg, "%s", settings_path);
+            snprintf(settings_path, sizeof settings_path, "%s/full-settings.cfg", dir);
+            const char *path[4] = {scenes_path_for_test(), midimap_path, st, settings_path};
+            static StationList one;
+            memset(&one, 0, sizeof one);
+            stations_add(&one, "Kept", "http://k/kept.mp3", CAT_MUSIC);
+            int before = scenes_save() && midimap_save() && !stations_save(&one, st);
+            write_settings(0);
+            for (int i = 0; i < 4; i++) before &= file_text(path[i], was[i], sizeof was[i]) > 0;
+            card_full(1);
+            ui.toast[0] = 0;
+            scene_save(6);
+            int said = !strcmp(ui.toast, "could not save scenes.txt");
+            ui.toast[0] = 0;
+            int refused = !midimap_assign(P_RESO, 3);
+            said &= !strcmp(ui.toast, "could not save midimap.txt");
+            stations_add(&one, "New", "http://k/new.mp3", CAT_MUSIC);
+            refused &= stations_save(&one, st) != 0;
+            write_settings(0), settings_watch();
+            said &= !strcmp(ui.toast, "could not save settings.cfg");
+            card_full(0);
+            int kept = 1;
+            for (int i = 0; i < 4; i++) {
+                char tmp[PATH_MAX + 64];
+                snprintf(tmp, sizeof tmp, "%s.tmp", path[i]);
+                file_text(path[i], now, sizeof now);
+                kept &= !strcmp(now, was[i]) && access(tmp, F_OK) != 0;
+            }
+            ok &= ft_check("a full card: scenes, MIDI map, stations and settings stay as they were, and it says so",
+                           before && refused && said && kept);
+            scene_clear(6);
+            ok &= ft_check("a full card: with room again the next save works", scenes_save() && midimap_save() &&
+                           !stations_save(&one, st) && file_text(st, now, sizeof now) && strstr(now, "new.mp3"));
+            snprintf(settings_path, sizeof settings_path, "%s", old_cfg);
         }
         midimap_reset();
         scn.morph_from = 0, scn.morph_to = 1;

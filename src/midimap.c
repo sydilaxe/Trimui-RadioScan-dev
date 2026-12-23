@@ -1,5 +1,6 @@
 /* midimap.c: USB MIDI on the main thread: the CC map and MIDI learn (midimap.txt), notes and bend. */
 #include "app.h"
+#include "safefile.h"
 
 /* ================================================================== MIDI
  * Notes on channel 1 play voice A's pitch, on channel 2 voice B's: middle C (60) is the voice's own PITCH, each key
@@ -49,16 +50,19 @@ const char *midimap_target_name(int id)
 
 static const char *target_key(int id) { return id == MIDI_MORPH ? "scene_morph" : param_info[id].key; }
 
-void midimap_save(void)
+int midimap_save(void)
 {
-    FILE *f = fopen(midimap_path, "w");
-    if (!f) { toast("could not save midimap.txt"); return; }
+    SafeFile sf; /* (no flush: this thread reads the MIDI) */
+    FILE *f = safe_open(&sf, midimap_path);
+    if (!f) { toast("could not save midimap.txt"); return 0; }
     fprintf(f, "# RadioScan's MIDI map: cc <number> <setting>, any channel (MIDI LEARN writes it; delete it for the default)\n");
     for (int c = 0; c < 128; c++)
         if (midi_map[c] >= 0) fprintf(f, "cc %d %s\n", c, target_key(midi_map[c]));
     for (int i = 0; i < NMIDI_CC; i++) /* a default taken away (learn's "no CC"), so it isn't put back as new */
         if (midimap_cc_of(midi_cc_default[i].id) < 0) fprintf(f, "nocc %s\n", target_key(midi_cc_default[i].id));
-    fclose(f);
+    if (safe_close(&sf, 0)) return 1;
+    toast("could not save midimap.txt");
+    return 0;
 }
 
 void midimap_load(void)
@@ -108,18 +112,17 @@ void learn_toggle(int id)
     else toast("MIDI LEARN off");
 }
 /* a target's CC is this one now (-1: none), and its only one; midimap.txt keeps it */
-void midimap_assign(int id, int cc)
+int midimap_assign(int id, int cc)
 {
     for (int c = 0; c < 128; c++)
         if (midi_map[c] == id) midi_map[c] = -1;
     if (cc >= 0 && cc < 128) midi_map[cc] = (short)id;
-    midimap_save();
+    return midimap_save();
 }
 
 void learn_forget(void)
 {
-    midimap_assign(learn_id, -1);
-    toast("%s: no CC", midimap_target_name(learn_id));
+    if (midimap_assign(learn_id, -1)) toast("%s: no CC", midimap_target_name(learn_id));
     learn_id = -1;
 }
 
@@ -159,8 +162,7 @@ static int midi_cc(int ch, int cc, int v)
     (void)ch;
     if (cc < 0 || cc > 127) return 0;
     if (learn_id >= 0) { /* MIDI LEARN: this CC is the setting's now, and its only one */
-        midimap_assign(learn_id, cc);
-        toast("CC %d: %s", cc, midimap_target_name(learn_id));
+        if (midimap_assign(learn_id, cc)) toast("CC %d: %s", cc, midimap_target_name(learn_id));
         ev("MIDI LEARN: CC %d is %s", cc, target_key(learn_id));
         learn_id = -1;
         return 1;

@@ -394,6 +394,7 @@ extern char scan_err[200];
 extern volatile int scan_done, scan_rc;
 
 void write_settings(int background);
+void settings_watch(void);
 void save_settings(void);
 int load_settings(void);
 void save_stations(void);
@@ -446,8 +447,8 @@ int midimap_default_count(void);
 void midimap_default(void);
 void midimap_load(void);
 int midimap_cc_of(int id);
-void midimap_save(void);
-void midimap_assign(int id, int cc);
+int midimap_save(void); /* 1: saved */
+int midimap_assign(int id, int cc);
 const char *midimap_target_name(int id); /* a setting's label, or "the morph" */
 void learn_toggle(int id);
 void learn_forget(void);
@@ -521,7 +522,7 @@ void seq_start(int from);
 void seq_stop(void);
 float seq_progress(void);
 void scenes_update(void);
-void scenes_save(void);
+int scenes_save(void); /* 1: saved */
 void scenes_load(const char *dir);
 const char *scenes_path_for_test(void);
 
