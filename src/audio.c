@@ -670,11 +670,17 @@ void bio_latency(void)
     float ms = a.duplex ? a.latency_ms : a.latency_ms - (float)a.cushion * 1000.f / (float)(a.rate > 0 ? a.rate : 48000);
     if (ms < 0.f) ms = 0.f;
     if (fabsf(ms - bio_lat_ms) < 3.f) return;
+    int first = bio_lat_ms < 0.f;
     bio_lat_ms = ms;
     int lat = audio_latency >= 0 ? audio_latency : (int)(ms * audio_rate / 1000.f);
-    audio_lock();
-    aclock_init(audio_rate, lat);
-    audio_unlock();
+    /* the audio clock starts once, as the sound first opens; a later figure is taken gradually. Starting it over each
+     * time left what is timed by it (the clock out, Wi-Fi sync) following the callbacks' raw jitter for seconds */
+    if (first) {
+        audio_lock();
+        aclock_init(audio_rate, lat);
+        audio_unlock();
+    } else
+        aclock_set_latency(lat);
     clock_latency((float)lat / audio_rate);
     perf_log("AUDIO", "latency %.1f ms (%s): the clock out, the link and Wi-Fi sync timed to it", ms,
              a.duplex ? "measured, direct" : "the output's buffers");
