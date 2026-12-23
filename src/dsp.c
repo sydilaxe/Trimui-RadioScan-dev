@@ -1574,7 +1574,6 @@ void synth_set_follow(Synth *s, int k, float level)
     if (k >= 0 && k < FOLLOWERS) s->follow_in[k] = level < 0 ? 0 : level > 1 ? 1 : level;
 }
 float synth_follow_value(const Synth *s, int k) { return k >= 0 && k < FOLLOWERS ? s->follow[k] : 0; }
-float synth_drift_value(const Synth *s, int o) { return o >= 0 && o < 2 ? s->drift_w[o] : 0; }
 
 /* run the LFOs for a block and add them onto the values the engine plays (the player's stay as they are) */
 static void lfo_apply(Synth *s, int n)

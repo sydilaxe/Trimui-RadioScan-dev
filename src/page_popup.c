@@ -164,7 +164,7 @@ void draw_play_popup(void)
     fill(POP_X, POP_Y, POP_W, 2, edge), fill(POP_X, POP_Y + h - 2, POP_W, 2, edge);
     fill(POP_X, POP_Y, 2, h, edge), fill(POP_X + POP_W - 2, POP_Y, 2, h, edge);
     text(POP_X + 14, POP_Y + 8, title, C_TEXT, 0);
-    text_right(POP_X + POP_W - 14, POP_Y + 8, "X/B set  L2 fine  Y dice  A close", C_PANEL2, 0);
+    text_right(POP_X + POP_W - 14, POP_Y + 8, "X/B set  L2 fine  Y dice  A close", C_DIM, 0);
     draw_grid(&g, &sel, &col, &scroll, POP_X + 4, POP_Y + 34, (POP_W - 8) / 2, POP_ROWS);
     draw_param_full(g.id[sel][col], POP_X + 14, POP_Y + 34 + POP_ROWS * 22, 56);
 }

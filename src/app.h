@@ -314,7 +314,7 @@ void draw_edit(void);
 extern SDL_Surface *screen;
 extern Uint32 *px;
 extern int pitch_px;
-extern const Uint32 C_BG, C_PANEL, C_PANEL2, C_SEL, C_TEXT, C_DIM, C_LEAF, C_AMBER, C_RUST, C_WATER, C_BARK;
+extern const Uint32 C_BG, C_PANEL, C_PANEL2, C_SEL, C_TEXT, C_DIM, C_OFF, C_LEAF, C_AMBER, C_RUST, C_WATER, C_BARK;
 extern const Uint32 ring_cols[5];
 
 Uint32 map_col(Uint32 c);
@@ -513,7 +513,6 @@ int redo_count(void);
 void scene_recall(int k);
 #define FACTORY 8                      /* the starting points (scenes.c) */
 void factory_snap(int k, Snap *s);     /* starting point k as a scene */
-const char *factory_hint(int k);       /* which macro it shows off */
 void factory_try(void);                /* the next one, at once (L2 + A on SCENES) */
 void scene_save(int k);
 void scene_clear(int k);
@@ -549,7 +548,6 @@ const char *recent_url(int k);          /* 0: the newest */
 void draw_scenes_page(void);
 void scenes_button(int b);
 void scene_rename(const char *name);
-int scenes_selected(void);
 
 /* ------------------------------------------------------------------ src/page_popup.c: PLAY's settings pop-up */
 

@@ -196,8 +196,6 @@ void midi_set_host(const MidiClock *c)
 }
 
 int midi_following(void) { return mclock_following(); }
-int midi_links(void) { return mcio_links(); }
-int midi_ports(void) { return midi_count() + mcio_links(); }
 
 /* ---------------------------------------------------- for the tests */
 

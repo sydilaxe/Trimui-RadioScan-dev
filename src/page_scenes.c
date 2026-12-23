@@ -33,7 +33,6 @@ static void tile(int x, int y, const char *name, const char *value, int sel)
     if (value) text(x + 8, y + 18, value, sel ? C_TEXT : C_DIM, 14);
 }
 
-int scenes_selected(void) { return zone == SZ_SCENES ? at : -1; }
 
 static void scenes_nav(int b)
 {
@@ -226,12 +225,12 @@ static void scene_box(int k, int x, int y)
     char b[32];
     snprintf(b, sizeof b, "%d", k + 1);
     text(x + 8, y + 5, b, cur ? C_LEAF : C_TEXT, 0);
-    if (!s->used) { text(x + 28, y + 5, "empty", C_PANEL2, 0); return; }
+    if (!s->used) { text(x + 28, y + 5, "empty", C_OFF, 0); return; }
     text(x + 28, y + 5, s->name, sel ? C_TEXT : C_DIM, 12);
     /* a sketch of the scene: its two engines and how much cross it has */
     static const char *const mn[] = {"LIVE", "LOOP", "WAVE", "GRAIN"};
     snprintf(b, sizeof b, "%s %s", mn[(int)s->p[P_A_MODE] & 3], mn[(int)s->p[P_B_MODE] & 3]);
-    text(x + 8, y + 24, b, C_PANEL2, 14);
+    text(x + 8, y + 24, b, C_DIM, 14);
     if (confirm == k) text(x + 8, y + 24, confirm_what == B_X ? "X: save over" : "Y: clear", C_RUST, 14);
 }
 
@@ -251,10 +250,10 @@ static void step_box(int i, int x, int y)
         snprintf(b, sizeof b, "%dbar", seq_bar_choices[seq[i].bars]);
         text(x + 6, y + 20, b, C_DIM, 0);
     } else if (i == n) {
-        text(x + 6, y + 4, "+", sel ? C_TEXT : C_PANEL2, 0);
+        text(x + 6, y + 4, "+", sel ? C_TEXT : C_OFF, 0);
     }
     snprintf(b, sizeof b, "%d", i + 1);
-    text_right(x + ST_W - 4, y + 4, b, C_PANEL2, 0);
+    text_right(x + ST_W - 4, y + 4, b, C_DIM, 0);
 }
 
 void draw_scenes_page(void)
@@ -305,5 +304,5 @@ void draw_scenes_page(void)
                        zone == SZ_MORPH ? (at == MO_AMOUNT ? "X/B morph (L2 fine)  A the other end  stick across" :
                                                              at == MO_CC ? "X/B its CC  R2 MIDI learn" : "X/B change   the morph: its CC, the Pro's right stick") :
                                           "X/B change  A on SEQUENCE: play / stop";
-    text(16, 346, hint, C_PANEL2, 0);
+    text(16, 346, hint, C_DIM, 0);
 }

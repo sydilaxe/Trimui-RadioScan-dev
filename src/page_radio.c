@@ -235,7 +235,7 @@ void draw_radio_page(void)
         check_status(b, sizeof b);
         text_right(624, 38, b, C_AMBER, 0);
     } else
-        text_right(624, 38, "A/B voice  Y add  X del  L2 kind  R2 scan", C_PANEL2, 0);
+        text_right(624, 38, "A/B voice  Y add  X del  L2 kind  R2 scan", C_DIM, 0);
     if (stations.count == 0) { text_center(320, 180, "no stations yet - Y adds a URL, R2 scans the directory", C_DIM, 0); return; }
     if (ui.radio_sel >= stations.count) ui.radio_sel = stations.count - 1;
     if (ui.radio_sel < 0) ui.radio_sel = 0;
@@ -246,7 +246,7 @@ void draw_radio_page(void)
 
     /* the view, and its groups: the one the cursor is in lit */
     int x = 24 + text(24, 60, radio_view_names[ui.radio_view], C_AMBER, 0) + 16;
-    if (ui.radio_view == RV_LIST) text(x, 60, "</> a page  L2+</> views  L2+^v move", C_PANEL2, 0);
+    if (ui.radio_view == RV_LIST) text(x, 60, "</> a page  L2+</> views  L2+^v move", C_DIM, 0);
     if (!v.n) { text_center(320, 180, "nothing heard yet: the stations the voices play come here", C_DIM, 0); return; }
     for (int g = 0; g < v.ng; g++) {
         snprintf(b, sizeof b, "%s %d", v.gname[g], v.gcount[g]);
@@ -279,7 +279,7 @@ void draw_radio_page(void)
         text(40, y, s->name, i == ui.radio_sel ? C_TEXT : C_DIM, 44);
         int f = station_format(s);
         if (s->dead) text(496, y, "DEAD", C_RUST, 0);
-        else if (f != SFMT_UNKNOWN && ui.radio_view != RV_FORMAT) text(496, y, sfmt_names[f], C_PANEL2, 0);
+        else if (f != SFMT_UNKNOWN && ui.radio_view != RV_FORMAT) text(496, y, sfmt_names[f], C_DIM, 0);
         if (s->fav) text(556, y, "*", C_AMBER, 0); /* a favourite (SELECT) */
         for (int o = 0; o < 2; o++)
             if (station_param(o) == i) {
@@ -298,6 +298,6 @@ void draw_radio_page(void)
     else {
         int f = station_format(s);
         snprintf(b, sizeof b, "%s %s%s  %s", category_names[s->cat], f ? sfmt_names[f] : "", s->dead ? " DEAD" : "", s->url);
-        text(24, 356, b, C_PANEL2, 60);
+        text(24, 356, b, C_DIM, 60);
     }
 }
