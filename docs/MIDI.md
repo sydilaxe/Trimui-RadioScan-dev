@@ -49,11 +49,14 @@ The table is RadioScan's own map. **MIDI learn** changes it: on a setting of VOI
 press R2 and move a knob, and that CC is the setting's (its only one; a CC another setting had is taken from it). R2
 again cancels; X while learning leaves the setting with no CC. The map is kept in `midimap.txt` in the app folder, a
 line `cc <number> <setting>` for each CC (the settings' names as in `settings.cfg`); it is the whole map, so a CC not
-in it does nothing. **AUDIO → MIDI Map** (A), or deleting the file, puts the table below back.
+in it does nothing. **AUDIO → MIDI Map** (A), or deleting the file, puts the table below back. The **scene morph**
+is in the map too (`scene_morph`, the mod wheel by default): on the SCENES page's MORPH CC, X / B step it to a CC no
+setting has, and R2 learns it as on a setting.
 
 <!-- cc table -->
 | CC | Setting | Range |
 |---|---|---|
+| 1 | Scene morph (SCENES) | 0 to 1, from MORPH FROM to MORPH TO |
 | 3 | Voice A Rhythm | 0-63 OFF, 64-127 ON |
 | 9 | Voice B Rhythm | 0-63 OFF, 64-127 ON |
 | 14 | Voice A Engine | 0-21 LIVE, 22-63 LOOP, 64-105 WAVE, 106-127 GRAIN |

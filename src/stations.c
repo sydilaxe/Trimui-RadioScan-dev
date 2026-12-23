@@ -163,6 +163,13 @@ int stations_find_url(const StationList *l, const char *url)
     return -1;
 }
 
+int stations_find_url_hint(const StationList *l, const char *url, int *hint)
+{
+    int i = *hint;
+    if (i >= 0 && i < l->count && !strcmp(l->items[i].url, url)) return i;
+    return *hint = stations_find_url(l, url);
+}
+
 int category_from_text(const char *t)
 {
     static const char *const voice[] = {"voice", "talk", "news", "spoken", "poetry", "story", "book", "lecture",

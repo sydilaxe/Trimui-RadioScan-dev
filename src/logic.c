@@ -203,27 +203,32 @@ int sweep_offset(float x, int n, int off)
 /* AUDIO's Station Lost on HOP: a voice whose station dropped and hasn't come back after three tries (about 7 s;
  * what it had buffered plays meanwhile) hops on to the next station of the scan pool that isn't marked dead, as a
  * station hop does (in time, by RHYTHM's Station Hop). If that one won't play either, the one after, every 5 s. */
-int lost_hop_next(int cur, int *skip)
+int station_wont_play(int idx, Uint32 now)
+{
+    unsigned u = idx >= 0 && idx < stations.count ? stations.items[idx].wont_until : 0;
+    return u && (int)(now - u) < 0;
+}
+
+int lost_hop_next(int cur, Uint32 now)
 {
     int m = pool_size(), p = pool_pos(cur);
-    for (int k = 1 + *skip; k < m + *skip; k++) {
+    for (int k = 1; k < m; k++) {
         int c = pool_station((p + k) % m);
-        if (c != cur && !stations.items[c].dead) { *skip = k; return c; }
+        if (c != cur && !stations.items[c].dead && !station_wont_play(c, now)) return c;
     }
     return -1;
 }
 
 static void lost_hop(Uint32 now)
 {
-    static int skip[2];
     static Uint32 last[2];
     for (int o = 0; o < 2; o++) {
         int cur = ui.tuned[o], m = pool_size();
-        if (stream_drops(st[o]) < 3) { skip[o] = 0; continue; }
+        if (stream_drops(st[o]) < 3) continue;
         if (!ui.lost_hop || cur < 0 || cur >= stations.count || cur != station_param(o) || xf_state[o] || hop_to[o] >= 0 ||
             m < 2 || now - last[o] < 5000)
             continue;
-        int to = lost_hop_next(cur, &skip[o]);
+        int to = lost_hop_next(cur, now); /* one that failed is left for a minute by the hop itself */
         if (to < 0) continue;
         last[o] = now;
         hop_to[o] = to;
@@ -238,8 +243,8 @@ static void lost_hop(Uint32 now)
  * The left stick (sweep) wins over the LFO while it is pushed, and works in RAW too, where the LFO waits. */
 static void radio_scan(Uint32 now)
 {
-    static int target_of[2], bad[2] = {-1, -1}, hand_off[2], by_hand[2];
-    static Uint32 started[2], bad_until[2], next_try[2], hand_moved[2];
+    static int target_of[2], hand_off[2], by_hand[2];
+    static Uint32 started[2], next_try[2], hand_moved[2];
     int n = stations.count;
     for (int o = 0; o < 2; o++) {
         /* Until its fade begins, nothing reads the next stream, and a stream only drops the old station's audio when
@@ -289,8 +294,8 @@ static void radio_scan(Uint32 now)
                 hop_to[o] = -1;
                 break;
             }
-            if (hop >= 0 && target == bad[o] && now < bad_until[o]) { toast("voice %c: that station won't play", 'A' + o); hop_to[o] = -1; break; }
-            if (target == ui.tuned[o] || now < next_try[o] || (target == bad[o] && now < bad_until[o])) break;
+            if (hop >= 0 && station_wont_play(target, now)) { toast("voice %c: that station won't play", 'A' + o); hop_to[o] = -1; break; }
+            if (target == ui.tuned[o] || now < next_try[o] || station_wont_play(target, now)) break;
             if (hand && now - hand_moved[o] < 200) break; /* sweeping past: wait until the stick rests on one */
             stream_play(st_next[o], stations.items[target].url);
             target_of[o] = target;
@@ -323,8 +328,7 @@ static void radio_scan(Uint32 now)
                 ev("  voice %c scan skips %s (it did not play)", 'A' + o, stations.items[target_of[o]].name);
                 if (hop >= 0) { toast("voice %c: %s won't play", 'A' + o, stations.items[target_of[o]].name); hop_to[o] = -1; }
                 stream_stop(st_next[o]);
-                bad[o] = target_of[o];
-                bad_until[o] = now + 60000;
+                stations.items[target_of[o]].wont_until = (now + 60000) | 1; /* not tried again for a minute */
                 xf_state[o] = 0;
             }
             break;

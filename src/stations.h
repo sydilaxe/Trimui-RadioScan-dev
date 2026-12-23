@@ -14,6 +14,7 @@ typedef struct {
     int fav;       /* a favourite: "Name|URL|category|fav" (radio scan can keep to them) */
     int fmt;       /* SFMT_*: what it was heard to be (or the directory said), 0 if not known; see station_format */
     int dead;      /* the last station check found it silent: "|dead" (the next check that hears it clears it) */
+    unsigned wont_until; /* not kept: it failed to play just now, so it isn't tried again until then (ms ticks) */
 } Station;
 
 /* a station's format, for the RADIO page's groups: a stream's codec, a file, or a live feed */
@@ -36,6 +37,9 @@ int stations_add(StationList *l, const char *name, const char *url, int cat); /*
 int category_from_text(const char *s);     /* "voice"/"music"/"sound" (or genre tags) -> CAT_* */
 void stations_remove(StationList *l, int idx);
 int stations_find_url(const StationList *l, const char *url);
+/* the same, first trying *hint (where it was found last time) and keeping where it's found there: one compare while
+ * the list stays as it is, a search after it moved */
+int stations_find_url_hint(const StationList *l, const char *url, int *hint);
 /* stations shipped after the user's stations.txt was made (an update never replaces that file): `path`'s stations
  * that aren't in the list already join it, once for each set the file names ("# set=N"); the set done is kept in
  * `done_path`, so a station let go of stays gone. Returns how many were added. */

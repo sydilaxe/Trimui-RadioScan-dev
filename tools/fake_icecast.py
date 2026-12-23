@@ -13,6 +13,7 @@ Endpoints:  /speech.mp3  /music.mp3  /drop.mp3 (4 s, then drops)  /redirect  /li
             /hls/master.m3u8 (variants: picks /hls/aac.m3u8)  /hls/aac.m3u8 /hls/mp3.m3u8 (live, MPEG-TS)
             /hls/packed.m3u8 (live, packed AAC with ID3)  /hls/enc.m3u8 (live, TS, AES-128)  /hls/vod.m3u8 (ENDLIST)
             /hls/long.m3u8 (live, a list over 16 KB; /hls/long-start says if play began at its live end)
+            /hls/stats ("<requests> <connections>": HLS is served with keep-alive, every other path closes)
 """
 import argparse
 import json
@@ -223,11 +224,21 @@ def hls_body(path):
     return None
 
 
+HLS_SEEN = {"requests": 0, "conns": set()}
+CONN_NO, CONN_LOCK = [0], threading.Lock()  # /hls/stats: how many HLS requests came over how many connections
+
+
 class Handler(BaseHTTPRequestHandler):
-    protocol_version = "HTTP/1.0"
+    protocol_version = "HTTP/1.1"  # kept open for /hls/ (keep-alive); every other reply closes the connection
 
     def log_message(self, *a):
         pass
+
+    def setup(self):  # each connection numbered, for /hls/stats
+        super().setup()
+        with CONN_LOCK:
+            CONN_NO[0] += 1
+            self.conn_no = CONN_NO[0]
 
     def send_body(self, body, ctype):
         self.send_response(200)
@@ -238,6 +249,14 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         path = self.path.split("?")[0]
+        if not path.startswith("/hls/"):
+            self.close_connection = True
+        if path == "/hls/stats":
+            self.send_body(f"{HLS_SEEN['requests']} {len(HLS_SEEN['conns'])}\n".encode(), "text/plain")
+            return
+        if path.startswith("/hls/") and path != "/hls/long-start":
+            HLS_SEEN["requests"] += 1
+            HLS_SEEN["conns"].add(self.conn_no)
         if path == "/redirect":
             self.send_response(302)
             self.send_header("Location", "/music.mp3")

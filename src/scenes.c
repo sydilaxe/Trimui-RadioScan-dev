@@ -30,18 +30,20 @@ void snap_take(Snap *s)
     s->octave = ui.octave;
 }
 
-/* the stations a snapshot asks for: by hand (a hop, in time if Station Hop says so), or at once (undo) */
-static void snap_stations(const Snap *s, int now)
+/* the stations a snapshot asks for: by hand (a hop, in time if Station Hop says so), or at once (undo). at: where
+ * each was found last time (stations_find_url_hint), or NULL */
+static void snap_stations_at(const Snap *s, int now, int *at)
 {
     for (int o = 0; o < 2; o++) {
         if (!s->url[o][0]) continue;
-        int idx = stations_find_url(&stations, s->url[o]);
+        int none = -1, idx = stations_find_url_hint(&stations, s->url[o], at ? &at[o] : &none);
         int cur = hop_to[o] >= 0 ? hop_to[o] : station_param(o);
         if (idx < 0 || idx == cur) continue;
         if (now) tune_now(o, idx);
         else hop_request(o, idx);
     }
 }
+static void snap_stations(const Snap *s, int now) { snap_stations_at(s, now, NULL); }
 
 static void snap_pitch(const Snap *s)
 {
@@ -167,7 +169,7 @@ void redo_do(void)
 Snap scenes[SCENES];
 int scene_cur = -1;        /* the scene last recalled or saved */
 int scene_pending = -1;    /* a scene waiting for its bar line */
-SceneSettings scn = {2, 0, 1, 0, 1, 1};
+SceneSettings scn = {2, 0, 1, 0, 1};
 SeqStep seq[SEQ_STEPS];
 int seq_on, seq_idx = -1;  /* the sequence playing, and the step it's on */
 static double seq_next_at; /* the 16th the next step begins */
@@ -323,7 +325,8 @@ static void morph_apply(void)
         }
         if (v != synth_get_param(syn, i)) synth_set_param(syn, i, v);
     }
-    snap_stations(n, 0); /* the stations of the scene it's nearer, as hops */
+    static int at[SCENES][2] = {{-1, -1}, {-1, -1}, {-1, -1}, {-1, -1}, {-1, -1}, {-1, -1}, {-1, -1}, {-1, -1}};
+    snap_stations_at(n, 0, at[n - scenes]); /* the stations of the scene it's nearer, as hops (looked up once) */
     snap_pitch(n);
     undo_sync(); /* played on, not a step of each move */
     open_id = OPEN_MORPH;
@@ -387,7 +390,7 @@ void scenes_save(void)
     if (!f) { toast("could not save scenes.txt"); return; }
     fprintf(f, "# RadioScan's scenes and sequence (the SCENES page)\n");
     fprintf(f, "change=%d\nglide=%d\nloop=%d\n", scn.change, scn.glide, scn.loop);
-    fprintf(f, "morph=%d,%d\nmorph_cc=%d\n", scn.morph_from + 1, scn.morph_to + 1, scn.morph_cc);
+    fprintf(f, "morph=%d,%d\n", scn.morph_from + 1, scn.morph_to + 1);
     for (int i = 0; i < SEQ_STEPS; i++)
         if (seq[i].scene >= 0) fprintf(f, "step=%d,%d,%d\n", i + 1, seq[i].scene + 1, seq_bar_choices[seq[i].bars]);
     for (int k = 0; k < SCENES; k++) {
@@ -403,6 +406,8 @@ void scenes_save(void)
     rename(tmp, scenes_path);
 }
 
+const char *scenes_path_for_test(void) { return scenes_path; }
+
 void scenes_load(const char *dir)
 {
     snprintf(scenes_path, sizeof scenes_path, "%s/scenes.txt", dir);
@@ -411,6 +416,7 @@ void scenes_load(const char *dir)
     if (!f) return;
     char l[1024];
     Snap *s = NULL;
+    int old_cc = 0;
     while (fgets(l, sizeof l, f)) {
         l[strcspn(l, "\r\n")] = 0;
         int k;
@@ -435,9 +441,14 @@ void scenes_load(const char *dir)
                 int a, b;
                 if (sscanf(v, "%d,%d", &a, &b) == 2 && a >= 1 && a <= SCENES && b >= 1 && b <= SCENES)
                     scn.morph_from = a - 1, scn.morph_to = b - 1;
-            } else if (!strcmp(l, "morph_cc")) {
-                int c = atoi(v);
-                scn.morph_cc = c >= 0 && c <= 127 ? c : -1;
+            } else if (!strcmp(l, "morph_cc")) { /* where it was kept before midimap.txt took it: moved there once */
+                int c = atoi(v), had = midimap_cc_of(MIDI_MORPH);
+                if (c != had && (c < 0 || c > 127 || midi_map[c] < 0)) {
+                    if (had >= 0) midi_map[had] = -1;
+                    if (c >= 0 && c <= 127) midi_map[c] = MIDI_MORPH;
+                    midimap_save();
+                }
+                old_cc = 1;
             }
             else if (!strcmp(l, "step")) {
                 int i, sc, bars;
@@ -457,6 +468,7 @@ void scenes_load(const char *dir)
                 if (!strcmp(param_info[i].key, l)) s->p[i] = (float)atof(v);
     }
     fclose(f);
+    if (old_cc) scenes_save(); /* without it */
     if (scn.change < 0 || scn.change >= SCENE_CHANGES) scn.change = 2;
     if (scn.glide < 0 || scn.glide >= SCENE_GLIDES) scn.glide = 0;
     /* the steps after a gap are dropped: the sequence is the steps up to the first empty one */

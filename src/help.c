@@ -232,6 +232,7 @@ static const char *const help_scenes[] = {
     "step: A|play from it (again: stop)",
     "step: Y|take the step out",
     "MORPH: X / B|scenes, amount (L2 fine), CC",
+    "MORPH CC: R2|MIDI learn its CC from a knob",
     "MORPH: A|to the other end",
     "right stick|across: the morph (Brick Pro)",
     NULL};

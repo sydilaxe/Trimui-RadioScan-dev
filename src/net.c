@@ -73,14 +73,19 @@ static int bio_recv(void *ctx, unsigned char *buf, size_t len)
     return r; /* 0 = EOF */
 }
 
+static void tls_free_session(struct TlsSession *t)
+{
+    mbedtls_ssl_free(&t->ssl);
+    mbedtls_ssl_config_free(&t->conf);
+    mbedtls_ctr_drbg_free(&t->drbg);
+    mbedtls_entropy_free(&t->entropy);
+    free(t);
+}
+
 static void tls_free(HttpConn *c)
 {
     if (!c->tls) return;
-    mbedtls_ssl_free(&c->tls->ssl);
-    mbedtls_ssl_config_free(&c->tls->conf);
-    mbedtls_ctr_drbg_free(&c->tls->drbg);
-    mbedtls_entropy_free(&c->tls->entropy);
-    free(c->tls);
+    tls_free_session(c->tls);
     c->tls = NULL;
 }
 
@@ -251,8 +256,11 @@ int http_read(HttpConn *c, void *dst, int n)
 {
     if (c->eof) return 0;
     if (!c->chunked) {
+        if (c->body_left == 0) { c->eof = 1; return 0; }
+        if (c->body_left > 0 && n > c->body_left) n = (int)c->body_left;
         int r = unbuffered_read(c, dst, n);
         if (r == 0) c->eof = 1;
+        if (r > 0 && c->body_left > 0) c->body_left -= r;
         return r;
     }
     if (c->chunk_left <= 0) {
@@ -260,7 +268,12 @@ int http_read(HttpConn *c, void *dst, int n)
         if (c->chunk_left == 0 && read_line(c, line, sizeof line) < 0) return -1; /* CRLF after chunk */
         if (read_line(c, line, sizeof line) < 0) return -1;
         c->chunk_left = strtol(line, NULL, 16);
-        if (c->chunk_left <= 0) { c->eof = 1; return 0; }
+        if (c->chunk_left <= 0) { /* the last chunk: a kept connection reads the (empty) trailer too, to its end */
+            if (c->keep)
+                while (read_line(c, line, sizeof line) > 0) {}
+            c->eof = 1;
+            return 0;
+        }
     }
     if (n > c->chunk_left) n = (int)c->chunk_left;
     int r = unbuffered_read(c, dst, n);
@@ -268,34 +281,47 @@ int http_read(HttpConn *c, void *dst, int n)
     return r;
 }
 
-static int open_once(HttpConn *c, const char *url, int want_icy, char *err, size_t errlen)
+/* -1: failed; -2: a kept connection the server had closed (try again on a new one) */
+static int open_once(HttpConn *c, const char *url, int want_icy, char *err, size_t errlen, HttpKeep *k)
 {
     char host[256], path[4096];
-    int port, tls;
+    int port, tls, reused = 0;
     c->content_length = -1;
+    c->body_left = -1;
     if (parse_url(url, host, sizeof host, &port, path, sizeof path, &tls)) {
         snprintf(err, errlen, "Bad URL");
         return -1;
     }
-    c->fd = tcp_connect(host, port, err, errlen);
-    if (c->fd < 0) return -1;
-    if (tls && tls_start(c, host, err, errlen)) return -1;
+    if (k && k->fd >= 0 && !strcmp(k->host, host) && k->port == port && k->secure == tls) { /* the server's, open */
+        c->fd = k->fd, c->tls = k->tls, k->fd = -1, k->tls = NULL;
+        if (c->tls) mbedtls_ssl_set_bio(&c->tls->ssl, c, bio_send, bio_recv, NULL);
+        reused = 1;
+    } else {
+        if (k) http_keep_close(k);
+        c->fd = tcp_connect(host, port, err, errlen);
+        if (c->fd < 0) return -1;
+        if (tls && tls_start(c, host, err, errlen)) return -1;
+    }
+    c->keep = k != NULL;
+    snprintf(c->host, sizeof c->host, "%s", host);
+    c->port = port, c->secure = tls;
 
     char req[4600];
     int len = snprintf(req, sizeof req,
                        "GET %s HTTP/1.1\r\nHost: %s%s%.0d\r\nUser-Agent: " USER_AGENT "\r\n"
-                       "Accept: */*\r\n%sConnection: close\r\n\r\n",
+                       "Accept: */*\r\n%sConnection: %s\r\n\r\n",
                        path, host, port != (tls ? 443 : 80) ? ":" : "", port != (tls ? 443 : 80) ? port : 0,
-                       want_icy ? "Icy-MetaData: 1\r\n" : "");
+                       want_icy ? "Icy-MetaData: 1\r\n" : "", c->keep ? "keep-alive" : "close");
     if (conn_send(c, req, len) != len) {
         snprintf(err, errlen, "Send failed");
-        return -1;
+        return reused ? -2 : -1;
     }
     char line[4200];
-    if (read_line(c, line, sizeof line) < 0) { snprintf(err, errlen, "No response"); return -1; }
+    if (read_line(c, line, sizeof line) < 0) { snprintf(err, errlen, "No response"); return reused ? -2 : -1; }
     /* "HTTP/1.1 200 OK" or Shoutcast v1 "ICY 200 OK" */
     char *sp = strchr(line, ' ');
     c->status = sp ? atoi(sp + 1) : 0;
+    c->reusable = c->keep && !strncmp(line, "HTTP/1.1", 8); /* unless it says otherwise */
     while (read_line(c, line, sizeof line) > 0) {
         char *v = strchr(line, ':');
         if (!v) continue;
@@ -308,11 +334,27 @@ static int open_once(HttpConn *c, const char *url, int want_icy, char *err, size
         else if (!strcasecmp(line, "location")) snprintf(c->location, sizeof c->location, "%s", v);
         else if (!strcasecmp(line, "content-length")) c->content_length = atol(v);
         else if (!strcasecmp(line, "transfer-encoding") && strstr(v, "chunked")) { c->chunked = 1; c->chunk_left = -1; }
+        else if (!strcasecmp(line, "connection")) c->reusable = c->keep && !strcasecmp(v, "keep-alive");
+    }
+    if (c->keep && !c->chunked) { /* a kept connection's body ends where its length says (none said: at the close) */
+        if (c->content_length >= 0) c->body_left = c->content_length;
+        else c->reusable = 0;
     }
     return 0;
 }
 
+static int open_follow(HttpConn *c, const char *url, int want_icy, char *err, size_t errlen, HttpKeep *k);
 int http_open(HttpConn *c, const char *url, int want_icy, char *err, size_t errlen)
+{
+    return open_follow(c, url, want_icy, err, errlen, NULL);
+}
+
+int http_open_keep(HttpConn *c, HttpKeep *k, const char *url, char *err, size_t errlen)
+{
+    return open_follow(c, url, 0, err, errlen, k);
+}
+
+static int open_follow(HttpConn *c, const char *url, int want_icy, char *err, size_t errlen, HttpKeep *k)
 {
     char cur[4096];
     volatile int *af = c->abort_flag;
@@ -324,7 +366,14 @@ int http_open(HttpConn *c, const char *url, int want_icy, char *err, size_t errl
         c->tls = NULL;
         c->abort_flag = af;
         c->abort_value = av;
-        if (open_once(c, cur, want_icy, err, errlen)) { http_close(c); return -1; }
+        int r = open_once(c, cur, want_icy, err, errlen, k);
+        if (r == -2) { /* the kept connection had gone: once more, on a new one */
+            http_close(c);
+            memset(c, 0, sizeof *c);
+            c->fd = -1, c->abort_flag = af, c->abort_value = av;
+            r = open_once(c, cur, want_icy, err, errlen, k);
+        }
+        if (r) { http_close(c); return -1; }
         if (c->status >= 300 && c->status < 400 && c->location[0]) {
             char next[4096];
             if (c->location[0] == '/') { /* relative redirect */
@@ -348,6 +397,39 @@ int http_open(HttpConn *c, const char *url, int want_icy, char *err, size_t errl
     }
     snprintf(err, errlen, "Too many redirects");
     return -1;
+}
+
+void http_keep_init(HttpKeep *k)
+{
+    memset(k, 0, sizeof *k);
+    k->fd = -1;
+}
+
+void http_keep_close(HttpKeep *k)
+{
+    if (k->tls) {
+        HttpConn t; /* the TLS session's sends go through a connection: this one, for its goodbye */
+        memset(&t, 0, sizeof t);
+        t.fd = k->fd;
+        mbedtls_ssl_set_bio(&k->tls->ssl, &t, bio_send, bio_recv, NULL);
+        mbedtls_ssl_close_notify(&k->tls->ssl);
+        tls_free_session(k->tls);
+        k->tls = NULL;
+    }
+    if (k->fd >= 0) close(k->fd);
+    k->fd = -1;
+}
+
+void http_done(HttpConn *c, HttpKeep *k)
+{
+    if (k && c->keep && c->reusable && c->eof && c->buf_pos >= c->buf_len && c->fd >= 0) {
+        http_keep_close(k);
+        k->fd = c->fd, k->tls = c->tls, k->port = c->port, k->secure = c->secure;
+        snprintf(k->host, sizeof k->host, "%s", c->host);
+        c->fd = -1, c->tls = NULL;
+        return;
+    }
+    http_close(c);
 }
 
 void http_close(HttpConn *c)

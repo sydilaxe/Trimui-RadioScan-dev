@@ -123,8 +123,12 @@ static void morph_change(int i, int dir, int fine)
         morph_set(morph_amt + dir * (fine ? 0.01f : 0.05f));
         return;
     }
-    scn.morph_cc = scn.morph_cc + dir < -1 ? 127 : scn.morph_cc + dir > 127 ? -1 : scn.morph_cc + dir;
-    scenes_save();
+    int had = midimap_cc_of(MIDI_MORPH), c = had; /* the next CC no setting has (-1: none) */
+    do c = c + dir < -1 ? 127 : c + dir > 127 ? -1 : c + dir;
+    while (c >= 0 && midi_map[c] >= 0 && c != had);
+    if (had >= 0) midi_map[had] = -1;
+    if (c >= 0) midi_map[c] = MIDI_MORPH;
+    midimap_save();
 }
 
 /* the scene being named on the keyboard (B on a scene) */
@@ -176,6 +180,8 @@ void scenes_button(int b)
         return;
     }
     if (zone == SZ_MORPH) {
+        if (at == MO_CC && b == B_R2) { learn_toggle(MIDI_MORPH); return; } /* MIDI LEARN, as on a setting */
+        if (b == B_X && learn_id == MIDI_MORPH) { learn_forget(); return; }
         if (b == B_X || b == B_B) morph_change(at, b == B_B ? -1 : 1, l2);
         if (b == B_A && at == MO_AMOUNT && morph_ready()) morph_set(morph_amt < 0.5f ? 1 : 0); /* to the other end */
         return;
@@ -208,7 +214,7 @@ void scenes_help(char *name, int nn, char *what, int nw)
         snprintf(name, nn, "MORPH: scene %d to scene %d, %.0f%%", scn.morph_from + 1, scn.morph_to + 1, morph_amt * 100);
         snprintf(what, nw, "The sound between two scenes: each setting on its way from one to the other, the choices and "
                            "the stations changing over half-way. Played by its MIDI CC (the mod wheel unless you choose "
-                           "another), the Brick Pro's right stick across on this page, or X / B on MORPH.");
+                           "another, or R2 learns one), the Brick Pro's right stick across on this page, or X / B on MORPH.");
     }
 }
 
@@ -285,9 +291,10 @@ void draw_scenes_page(void)
             continue;
         }
         if (i == MO_CC) {
-            if (scn.morph_cc < 0) snprintf(v, sizeof v, "OFF");
-            else snprintf(v, sizeof v, "CC %d%s", scn.morph_cc,
-                          midi_map[scn.morph_cc] >= 0 ? " (a setting's)" : scn.morph_cc == 1 ? " (mod)" : "");
+            int cc = midimap_cc_of(MIDI_MORPH);
+            if (learn_id == MIDI_MORPH) snprintf(v, sizeof v, "LEARN...");
+            else if (cc < 0) snprintf(v, sizeof v, "OFF");
+            else snprintf(v, sizeof v, "CC %d%s", cc, cc == 1 ? " (mod)" : "");
         } else {
             int k = i == MO_FROM ? scn.morph_from : scn.morph_to;
             if (scenes[k].used) snprintf(v, sizeof v, "%d %s", k + 1, scenes[k].name);
@@ -298,7 +305,7 @@ void draw_scenes_page(void)
     const char *hint = zone == SZ_SCENES ? "A recall  X save  Y clear  B name" :
                        zone == SZ_STEPS ? "X/B scene  L2+X/B bars  A play from here  Y take out" :
                        zone == SZ_MORPH ? (at == MO_AMOUNT ? "X/B morph (L2 fine)  A the other end  stick across" :
-                                                             "X/B change   the morph: its CC, the Pro's right stick") :
+                                                             at == MO_CC ? "X/B its CC  R2 MIDI learn" : "X/B change   the morph: its CC, the Pro's right stick") :
                                           "X/B change  A on SEQUENCE: play / stop";
     text(16, 346, hint, C_PANEL2, 0);
 }
