@@ -1,6 +1,7 @@
 /* main_test.c: --render and the test modes: --syncsim, --joytest, --miditest, --inputtest, --uitest, --routetest,
  * --jumptest, --ledtest, --featuretest. CI runs them (.github/workflows/build.yml). */
 #include "app.h"
+#include "shown.h"
 #include "hls.h"
 #include <signal.h>
 #include <sys/resource.h>
@@ -1298,6 +1299,17 @@ int ui_test(void)
 #undef ON_GRID
         ui.advanced = 0;
         grid_all = 1;
+    }
+    { /* shown.h: only the rows that changed go to the screen, and an unchanged picture not at all */
+        uint32_t was[4 * 5] = {0}, now[4 * 5] = {0};
+        int y0 = -1, y1 = -1;
+        int good = !shown_rows(was, now, 4, 5, 0, &y0, &y1);
+        now[1 * 4 + 3] = 7, now[3 * 4] = 9;
+        good &= shown_rows(was, now, 4, 5, 0, &y0, &y1) && y0 == 1 && y1 == 3 && !memcmp(was, now, sizeof was);
+        now[4 * 4 + 3] = 1;
+        good &= shown_rows(was, now, 4, 5, 0, &y0, &y1) && y0 == 4 && y1 == 4;
+        good &= shown_rows(was, now, 4, 5, 1, &y0, &y1) && y0 == 0 && y1 == 4;
+        ok &= ui_check("only the rows that changed are sent to the screen", good);
     }
     printf("uitest: %s\n", ok ? "all good" : "FAILED");
     synth_destroy(syn);
