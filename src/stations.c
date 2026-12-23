@@ -4,6 +4,7 @@
 #include "stations.h"
 #include "net.h"
 #include "dsp.h"
+#include "safefile.h"
 
 #include <ctype.h>
 #include <dirent.h>
@@ -74,9 +75,8 @@ int stations_load(StationList *l, const char *path)
 
 int stations_save(const StationList *l, const char *path)
 {
-    char tmp[1024];
-    snprintf(tmp, sizeof tmp, "%s.tmp", path);
-    FILE *f = fopen(tmp, "w");
+    SafeFile sf; /* (no flush: the main thread) */
+    FILE *f = safe_open(&sf, path);
     if (!f) return -1;
     fprintf(f, "# RadioScan stations: one per line as  Name|URL|category  (then |fav for a favourite, |mp3 |aac |ogg |hls: its format, |dead: silent at the last check)\n"
                "# category is voice (talk, news, spoken word), music, or sound (nature, drones, scanners).\n"
@@ -93,8 +93,7 @@ int stations_save(const StationList *l, const char *path)
         fprintf(f, "%s|%s%s%s%s%s%s%s\n", s->name, s->url, s->cat || s->fav || fmt[0] || s->dead ? "|" : "", cn[s->cat & 3],
                 s->fav ? "|fav" : "", fmt[0] ? "|" : "", fmt, s->dead ? "|dead" : "");
     }
-    fclose(f);
-    return rename(tmp, path);
+    return safe_close(&sf, 0) ? 0 : -1;
 }
 
 const char *const sfmt_names[SFMT_COUNT] = {"?", "MP3", "AAC", "OGG", "WAV", "LIVE", "HLS"};
@@ -149,10 +148,9 @@ int stations_merge_new(StationList *l, const char *path, const char *done_path)
             l->items[l->count++] = add.items[i];
             added++;
         }
-    if ((f = fopen(done_path, "w"))) {
-        fprintf(f, "%d\n", set);
-        fclose(f);
-    }
+    SafeFile sf;
+    if ((f = safe_open(&sf, done_path))) fprintf(f, "%d\n", set);
+    safe_close(&sf, 0);
     return added;
 }
 

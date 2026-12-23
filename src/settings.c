@@ -1,5 +1,6 @@
 /* settings.c: settings.cfg, stations.txt, tuning the voices and the directory scan's thread. */
 #include "app.h"
+#include "safefile.h"
 
 /* ================================================================== settings & stations */
 
@@ -11,21 +12,25 @@ int live_stations; /* the live feeds have been put in the station list once (a p
 /* The settings text is built on the main thread and written by a short-lived background thread, so a slow SD card
  * never holds up the screen, the buttons or (through them) the audio. */
 static char save_buf[64 * 1024];
-static volatile int save_busy;
+static volatile int save_busy, save_failed;
 
 static void *save_thread(void *arg)
 {
     (void)arg;
-    char tmp[PATH_MAX + 32];
-    snprintf(tmp, sizeof tmp, "%s.tmp", settings_path);
-    FILE *f = fopen(tmp, "w");
-    if (f) {
-        fputs(save_buf, f);
-        fclose(f);
-        rename(tmp, settings_path);
-    }
+    SafeFile sf;
+    FILE *f = safe_open(&sf, settings_path);
+    if (f) fputs(save_buf, f);
+    if (!safe_close(&sf, 1)) save_failed = 1; /* (flushed: a power cut leaves the old file or the new one) */
     save_busy = 0;
     return NULL;
+}
+
+/* once a frame: a save that failed is said once, and tried again with the next change or on quit */
+void settings_watch(void)
+{
+    if (!save_failed) return;
+    save_failed = 0;
+    toast("could not save settings.cfg");
 }
 
 /* background: write from a short-lived thread; otherwise write now (on quit) */

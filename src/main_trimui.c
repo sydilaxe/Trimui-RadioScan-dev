@@ -442,7 +442,7 @@ void init_common(void)
         int n = stations_merge_new(&stations, add, done);
         if (n) {
             fprintf(stderr, "radioscan: added %d new station%s from stations-new.txt\n", n, n == 1 ? "" : "s");
-            stations_save(&stations, stations_path);
+            if (stations_save(&stations, stations_path)) unlink(done); /* not kept: added again the next time */
         }
     }
     /* .wav files dropped into the app's wav folder join the list as stations */

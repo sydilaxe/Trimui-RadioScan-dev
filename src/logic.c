@@ -509,6 +509,7 @@ void logic_update(Uint32 now)
     h = (h ^ rv ^ (unsigned)raw_on << 30 ^ (unsigned)ui.raw_fade << 26) * 16777619u;
     if (h != last_hash) { last_hash = h; last_change = now; }
     if (ui.dirty_settings && now - last_change > 4000) write_settings(1);
+    settings_watch();
     audio_report(now);
 }
 
