@@ -143,6 +143,33 @@ static void live_stage(int v, const float *in, int n)
     if (!v || !live_in[0]) in_frames += n; /* (once a block) */
     live_in[v] = dst;
 }
+void follow_name(int src, char *buf, int n)
+{
+    if (src <= FIN_OFF || src >= FIN_COUNT) snprintf(buf, n, "OFF");
+    else if (src == FIN_MAIN) snprintf(buf, n, "MAIN IN");
+    else snprintf(buf, n, "IN %d", src - FIN_CH + 1);
+}
+
+/* audio thread: the input followers' levels for this block, from voice A's input as staged (MAIN IN) or one channel
+ * of the interface (raw: in_ch channels; without the multichannel path the stereo input's left or right), with the
+ * input's gain. -54 dB and below is 0, -6 dB and above 1 */
+static void follow_feed(const float *raw, int in_ch, int n)
+{
+    static float tmp[4096];
+    for (int k = 0; k < FOLLOWERS; k++) {
+        int src = in_set.follow[k];
+        const float *x = NULL;
+        float g = 1.0f;
+        if (src == FIN_MAIN) x = live_in[0];
+        else if (src >= FIN_CH && raw && src - FIN_CH < in_ch && uar_take(raw, in_ch, src - FIN_CH, 1, tmp, n))
+            x = tmp, g = powf(10.0f, in_set.gain_db / 20.0f);
+        double e = 0;
+        if (x)
+            for (int i = 0; i < 2 * n; i++) e += (double)x[i] * x[i];
+        float db = x && e > 0 ? 10.0f * log10f((float)(e / (2 * n))) + 20.0f * log10f(g) : -120.0f;
+        synth_set_follow(syn, k, (db + 54.0f) / 48.0f);
+    }
+}
 /* the same input for both voices (MULTICHANNEL off, or both on the same channels): voice A's stage, heard by both */
 void live_prepare(const float *in, int n)
 {
@@ -288,10 +315,13 @@ void make_sound(const float *in, float *outf, int16_t *outs, int frames, const M
                                      bufG[0], bufG[1], &same);
             if (same) live_prepare(has & 1 ? bufG[0] : NULL, n);
             else live_stage(0, has & 1 ? bufG[0] : NULL, n), live_stage(1, has & 2 ? bufG[1] : NULL, n);
+            follow_feed(mc->in ? mc->in + (size_t)done * (size_t)mc->in_ch : NULL, mc->in ? mc->in_ch : 0, n);
             for (int k = 0; k < 3; k++)
                 if (mc->lanes & 1u << (RT_A + k)) stem[k] = bufSt[k];
-        } else
+        } else {
             live_prepare(in ? in + done * 2 : NULL, n);
+            follow_feed(in ? in + done * 2 : NULL, in ? 2 : 0, n);
+        }
         if (rec_wants_stems()) /* recording the stems: the synth makes them even where no output takes them */
             for (int k = 0; k < 3; k++)
                 if (!stem[k]) stem[k] = bufSt[k];

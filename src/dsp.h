@@ -44,8 +44,21 @@ enum {
     /* the cross rhythm: its gate brings cross-modulation (morph, vocode, ring, FM) in on its pulses, and its
      * stutter ratchets the mix after cross-modulation */
     RHYTHM_FIELDS(X),
+    /* the macros: each moves many settings at once, over the top of them as the LFOs do (0: nothing changes). CHOP
+     * cuts the rhythms shorter and brings the stutters in, DRIFT wobbles pitch, filter and pan like an old tape, DIRT
+     * drives, folds and crushes, AIR opens the echo, space and width, BLEND brings the cross-modulation in */
+    P_M_CHOP, P_M_DRIFT, P_M_DIRT, P_M_AIR, P_M_BLEND,
+    /* two input followers: the level of an input (chosen on AUDIO) moving a setting or a macro, by DEPTH (negative
+     * ducks it), as fast as SPEED */
+    P_F1_DEST, P_F1_DEPTH, P_F1_SPEED, P_F2_DEST, P_F2_DEPTH, P_F2_SPEED,
     P_COUNT
 };
+#define MACROS 5
+#define FOLLOWERS 2
+#define FOLLOW_P(k, F) (P_F1_##F + (k) * (P_F2_DEST - P_F1_DEST))
+/* what a follower moves */
+enum { FD_OFF, FD_FILTER, FD_MORPH, FD_FOLD, FD_ECHO, FD_SPACE, FD_CHOP, FD_DRIFT, FD_DIRT, FD_AIR, FD_BLEND,
+       FD_A_LEVEL, FD_B_LEVEL, FD_A_PITCH, FD_B_PITCH, FD_DESTS };
 
 #define OSC_STRIDE (P_B_STATION - P_A_STATION)
 /* The rhythms on screen: each one's gate (A, B, cross) and each one's stutter. A rhythm belongs to v = 0 (A), 1 (B)
@@ -181,6 +194,9 @@ enum { TAP_STREAM, TAP_VOICES, TAP_CROSS, TAP_FILTER, TAP_FOLD, TAP_ECHO, TAP_OU
 void synth_tap_features(const Synth *s, int tap, float *rms, float *bright, float *crest);
 float synth_fold_preview(float x, float fold);         /* the folder's shape at a fold amount */
 void synth_set_hand(Synth *s, int which, float v);   /* -1..1 over the top of the setting, 0 lets go */
+void synth_set_follow(Synth *s, int k, float level);  /* audio thread: follower k's input level this block, 0..1 */
+float synth_follow_value(const Synth *s, int k);      /* the follower as it moves, 0..1 (for the screen) */
+float synth_drift_value(const Synth *s, int o);       /* DRIFT's wobble on voice o, -1..1 (for the screen) */
 float synth_played_param(const Synth *s, int id);     /* a value as it plays now: with the LFOs and the hand */
 float synth_cross_amount(const Synth *s);              /* 0..1: how much cross-modulation is on */
 #define LIMIT_RANGE_DB 18.0f                           /* the limiter can push the mix up to +18 dB into its ceiling */

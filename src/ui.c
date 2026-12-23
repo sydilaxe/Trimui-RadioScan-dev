@@ -32,7 +32,7 @@ char app_dir[PATH_MAX], stations_path[PATH_MAX + 16], settings_path[PATH_MAX + 1
 const char *const tab_names[TAB_COUNT] = {"RADIO", "VOICES", "RHYTHM", "CROSS", "ENGINE", "MOD", "MIX", "SCENES", "AUDIO"};
 
 
-UiState ui = {.stage = -1};
+UiState ui = {.stage = -1, .macro = -1};
 
 /* MIDI LEARN and the MIDI map (the MIDI section, below): each CC's setting, or -1 */
 short midi_map[128];
@@ -405,6 +405,65 @@ static void toggle_freeze(int o)
 static const int stage_main[5] = {P_CROSS_LEVEL, P_TONE, P_FOLD, P_ECHO, P_SPACE};
 
 static void cell_say(int q);
+/* a stage's settings (0 cross .. 4 space): the ones Y's dice and L2 + Y's mutation move */
+static int stage_ids(int s, int *ids)
+{
+    static const int all[5][6] = {{P_VOCODE, P_VOCODE_AMT, P_FM, P_RING, P_MORPH, P_CONVERSE},
+                                  {P_TONE, P_RESO, P_LOW, P_HIGH, -1},
+                                  {P_DRIVE, P_FOLD, P_CRUSH, -1},
+                                  {P_ECHO, -1},
+                                  {P_SPACE, P_WIDTH, -1}};
+    int n = 0;
+    while (n < 6 && all[s][n] >= 0) ids[n] = all[s][n], n++;
+    return n;
+}
+static const char *const stage_say[5] = {"cross stage", "filter", "shape", "echo", "space"};
+
+/* L2 + Y: a nudge to every setting of what's selected, an eighth of their range at most (held: again and again,
+ * so the sound wanders off by itself), one undo for the whole hold */
+static void mutate(const int *ids, int n, const char *what)
+{
+    if (!ui.repeating) undo_push("the mutation");
+    synth_randomize(syn, ids, n, 0.12f);
+    if (!ui.repeating) toast("mutating the %s (hold L2 + Y to keep going)", what);
+    ui.dirty_settings = 1;
+}
+
+const char *const macro_names[MACROS] = {"chop", "drift", "dirt", "air", "blend"};
+static const char *const macro_what[MACROS] = {"shorter gates, then stutters", "tape wobble: pitch, filter, pan",
+                                               "drive, fold, then crush", "echo, space and width",
+                                               "morph, converse, ring and FM"};
+
+static void stage_button(int b);
+
+/* PLAY's macro row, under the stages: left / right choose, X / B more / less, A all or nothing, Y back to 0 */
+static void macro_button(int b)
+{
+    int m = ui.macro, id = P_M_CHOP + m;
+    switch (b) {
+    case B_LEFT: ui.macro = (m + MACROS - 1) % MACROS; break;
+    case B_RIGHT: ui.macro = (m + 1) % MACROS; break;
+    case B_UP: ui.stage = m, ui.macro = -1; stage_button(B_NONE); return;
+    case B_X: case B_B: adjust_param(id, b == B_X ? 1 : -1); break;
+    case B_A:
+        if (ui.repeating) return;
+        undo_push("a macro");
+        synth_set_param(syn, id, synth_get_param(syn, id) > 0 ? 0 : 1);
+        ui.dirty_settings = 1;
+        break;
+    case B_Y:
+        if (ui.repeating) return;
+        undo_push("a macro");
+        synth_set_param(syn, id, 0);
+        ui.dirty_settings = 1;
+        break;
+    default: return;
+    }
+    char v[32];
+    param_format_ctx(P_M_CHOP + ui.macro, synth_params(syn), v, sizeof v);
+    toast("%s %s: %s", macro_names[ui.macro], v, macro_what[ui.macro]);
+}
+
 static void stage_button(int b)
 {
     int s = ui.stage;
@@ -417,20 +476,14 @@ static void stage_button(int b)
         cell_say(ui.cell);
         return;
     }
-    case B_DOWN: return;
+    case B_DOWN: ui.macro = s, ui.stage = -1; macro_button(B_NONE); return; /* the macros, under the stages */
     case B_X: case B_B: adjust_param(stage_main[s], b == B_X ? 1 : -1); break;
     case B_A: toast("START + A: this stage's settings"); return;
     case B_Y: {
-        static const int ids[5][6] = {{P_VOCODE, P_VOCODE_AMT, P_FM, P_RING, P_MORPH, P_CONVERSE},
-                                      {P_TONE, P_RESO, P_LOW, P_HIGH, -1},
-                                      {P_DRIVE, P_FOLD, P_CRUSH, -1},
-                                      {P_ECHO, -1},
-                                      {P_SPACE, P_WIDTH, -1}};
-        int n = 0;
-        while (n < 6 && ids[s][n] >= 0) n++;
+        int ids[6], n = stage_ids(s, ids);
         undo_push("the dice");
-        synth_randomize(syn, ids[s], n, 1.0f);
-        toast("rolled the dice on the %s", (const char *[]){"cross stage", "filter", "shape", "echo", "space"}[s]);
+        synth_randomize(syn, ids, n, 1.0f);
+        toast("rolled the dice on the %s", stage_say[s]);
         ui.dirty_settings = 1;
         return;
     }
@@ -672,7 +725,7 @@ void cell_button(int b)
     ui.dirty_settings = 1;
 }
 
-void dice_section(void)
+void dice_section(float amount)
 {
     Grid g;
     build_grid(ui.tab, &g);
@@ -685,9 +738,10 @@ void dice_section(void)
     int ids[64], k = 0;
     for (int i = start; i <= end && k < 64; i++)
         if (g.id[i][c] >= 0) ids[k++] = g.id[i][c];
+    const char *name = start > 0 && g.hdr[start - 1][c] && g.hdr[start - 1][c][0] ? g.hdr[start - 1][c] : "section";
+    if (amount < 1.0f) { mutate(ids, k, name); return; }
     undo_push("the dice");
     synth_randomize(syn, ids, k, 1.0f);
-    const char *name = start > 0 && g.hdr[start - 1][c] && g.hdr[start - 1][c][0] ? g.hdr[start - 1][c] : "section";
     toast("rolled the dice on %s", name);
     ui.dirty_settings = 1;
 }
@@ -707,7 +761,7 @@ void edit_nav(int b)
         int *sel = &ui.sel[TAB_AUDIO];
         if (b == B_UP || b == B_DOWN) {
             int d = b == B_UP ? -1 : 1;
-            do { *sel = (*sel + d + AR_COUNT) % AR_COUNT; } while (ar_header(*sel));
+            do { *sel = (*sel + d + AR_COUNT) % AR_COUNT; } while (ar_header(*sel) || ar_hidden(*sel));
         } else
             audio_adjust(*sel, b == B_LEFT ? -1 : 1);
         return;
@@ -899,8 +953,12 @@ void on_press(int b)
         if (b == B_L1 && ui.octave > -3) { ui.octave--; set_pitch(); ui.dirty_settings = 1; return; }
         if (b == B_R1 && ui.octave < 3) { ui.octave++; set_pitch(); ui.dirty_settings = 1; return; }
         if (play_popup_open()) { play_popup_button(b); return; }
+        if (ui.macro >= 0) { if (!ui.held[B_L2]) macro_button(b); return; }
         if (ui.stage >= 0 && !ui.held[B_L2]) { stage_button(b); return; }
-        if (ui.stage >= 0) return; /* (L2 + a button acts on the rings) */
+        if (ui.stage >= 0) { /* L2 + Y: mutate the stage; nothing else with L2 there */
+            if (b == B_Y) { int ids[6], n = stage_ids(ui.stage, ids); pn_use(&ui.nav, PN_L2); mutate(ids, n, stage_say[ui.stage]); }
+            return;
+        }
         cell_button(b);
         return;
     }
@@ -954,6 +1012,21 @@ void on_press(int b)
         return;
     }
     if (b == B_L2) return; /* a tap grabs (on release); held, X / B take fine steps */
+    if (b == B_A && ui.tab != TAB_MIX) { /* the settings pages: BASIC (the main settings) or ALL of them */
+        if (ui.repeating) return;
+        int id = selected_param();
+        ui.advanced = !ui.advanced;
+        ui.dirty_settings = 1;
+        Grid g; /* the cursor stays on its setting, if it's still there */
+        build_grid(ui.tab, &g);
+        for (int r = 0; r < g.n && id >= 0; r++)
+            for (int c = 0; c < 2; c++)
+                if (g.id[r][c] == id) ui.sel[ui.tab] = r, ui.col[ui.tab] = c;
+        toast(ui.advanced ? "ALL settings (A: just the main ones)" : "BASIC: the main settings (A: all of them)");
+        return;
+    }
+    if (b == B_Y && ui.held[B_L2] && ui.tab != TAB_MIX) { pn_use(&ui.nav, PN_L2); dice_section(0.12f); return; }
+    if (b == B_Y && ui.repeating) return;
     if ((b == B_X || b == B_B) && ui.tab != TAB_MIX) { /* the settings pages: X up, B down */
         int id = selected_param();
         if (id >= 0) adjust_param(id, b == B_X ? 1 : -1);
@@ -968,7 +1041,7 @@ void on_press(int b)
         synth_set_param(syn, m->id, param_info[m->id].def);
         toast("%s %s reset", mix_group_names[m->group], m->name);
         ui.dirty_settings = 1;
-    } else if (b == B_Y) dice_section();
+    } else if (b == B_Y) dice_section(1.0f);
 }
 
 /* tap: padnav says L2 or START was let go with nothing pressed while it was held */
@@ -1036,7 +1109,7 @@ void held_keys_update(Uint32 now)
     int popup = ui.screen == SCR_PLAY && ui.overlay == OV_NONE && play_popup_open();
     int play = ui.screen == SCR_PLAY && ui.overlay == OV_NONE && !popup;
     p->repeats = PN_BIT(PN_UP) | PN_BIT(PN_DOWN) | PN_BIT(PN_LEFT) | PN_BIT(PN_RIGHT) | PN_BIT(PN_X) | PN_BIT(PN_B) |
-                 (play ? PN_BIT(PN_A) | PN_BIT(PN_Y) : 0);
+                 PN_BIT(PN_Y) | (play ? PN_BIT(PN_A) : 0);
     p->move_every = play ? 140 : 110;
     p->change_every = play ? 140 : 70;
     p->fast_after = play ? 0xffffffffu : 1500;
@@ -1049,6 +1122,8 @@ void held_keys_update(Uint32 now)
             if (is_face(b)) continue;
         } else if (play) { /* face buttons repeat on PLAY */
         } else if (popup && (b == B_X || b == B_B)) { /* and X / B in its pop-up */
+        } else if (ui.screen == SCR_EDIT && ui.overlay == OV_NONE && b == B_Y && ui.held[B_L2] && ui.tab != TAB_RADIO &&
+                   ui.tab != TAB_MIX && ui.tab != TAB_SCENES && ui.tab != TAB_AUDIO) { /* and L2 + Y, the mutation */
         } else if (ui.screen == SCR_EDIT && ui.overlay == OV_NONE && (b == B_X || b == B_B) && ui.tab != TAB_RADIO &&
                    ui.tab != TAB_MIX && ui.tab != TAB_SCENES && learn_id < 0) { /* and X / B where they change a setting */
         } else if (is_face(b)) {

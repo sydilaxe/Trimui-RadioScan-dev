@@ -34,12 +34,12 @@ RECENT, find and moving stations), `src/check.c` (the station check), `src/gfx.c
 `make_sound`, the callbacks and the sound devices), `src/settings.c` (settings.cfg, the stations, the scan),
 `src/logic.c` (tempo, Wi-Fi sync, radio scan, the sticks and lights), `src/midimap.c` (the CC map and learn),
 `src/scenes.c` (snapshots, undo / redo with the single-setting watcher, the eight scenes, their sequence and the scene
-morph, `scenes.txt`), `src/page_scenes.c` (the
+morph, `scenes.txt`, and the eight starting points that show off the macros), `src/page_scenes.c` (the
 SCENES page), `src/page_popup.c` (PLAY's settings pop-up, START + A), `src/help.c` (help, MENU + Y, laid out as
 Jaffedrone's: the selection and what it does, then the buttons; and the question before quitting), `src/rec.c`
 (recording to WAV, and Record Back's ring: the callback only copies into lock-free rings, a writer thread writes the
 files) and `src/main_test.c` (`--render` and the test modes; `--featuretest` covers undo (single settings
-too), scenes on the bar, the sequence, the morph, freeze, hops, favourites, recording and Record Back, the pop-ups,
+too), scenes on the bar, the sequence, the morph, freeze, hops, favourites, the macros, the input followers, mutation and the starting points, recording and Record Back, the pop-ups,
 the RADIO views, find, moves and the station check, HLS's playlists and TS, help and quit). A function or variable stays `static` unless another file uses it.
 The 640x480
 pages are drawn into a software surface as on the Miyoo and scaled to the screen with an SDL2 renderer; the TrimUI's
@@ -55,7 +55,10 @@ main thread publishes the routing (`UarBox`, in `rt_changed`/`routing_load`) and
 (`route_update`); the callback follows it with a 10 ms dip (`UarFollow`) and resolves the plan for the interface
 each callback (`uar_resolve`): it never waits, allocates or logs. `radioscan --routetest` checks the presets, the
 inputs, the legacy settings and that OFF gives the same samples as the stereo
-path. The settings pages are two-column grids (`build_grid`: voice A left, voice B right on VOICES, RHYTHM and MOD;
+path. The engine's five macros (`P_M_*`) and two input followers (`P_F*`, fed by `follow_feed` in `audio.c` from AUDIO's
+Follower In rows) play over the top of the settings in `lfo_apply`, as the LFOs do. The settings pages show BASIC or
+ALL (`ui.advanced`) and leave out idle rows (`param_shown`, `param_idle`; `grid_all` shows everything, for the tests).
+The settings pages are two-column grids (`build_grid`: voice A left, voice B right on VOICES, RHYTHM and MOD;
 the clock-out and MIDI-clock params are AUDIO rows, `ar_param`); `radioscan --uitest` checks them and PLAY's ring grid. The buttons go through brickio's `padnav` (`ui.nav`): it paces held buttons' repeats (`held_keys_update`) and says when L2 or START was tapped alone (grab, start / stop); RadioScan's `B_*` buttons are `PN_*` in the same order. A USB interface's output takes over and its input
 is the live feed `input://` (the INPUT station; `link://`, BRICK LINK, is a leading Brick's sound), conditioned by
 the AUDIO page's input stage (gain, channels, hum notches, low cut, gate) in `live_prepare`. Holding MENU opens brickio's audio pop-up (`uapanel`, the same in every app: devices, buffer, latency test, audio mode, driver), with the input stage as its own rows (`pop_rows`); a tap of MENU counts on release (twice quits). `RS_AUDIO_PATH=sdl`

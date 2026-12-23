@@ -29,9 +29,11 @@ static void stage_grid(Grid *g, int s)
         {P_SPACE_LEVEL, P_VOLUME, -1},
     };
     grid_put(g, 0, ROW_HEADER, names[s]);
-    for (int i = 0; i < 6 && ids[s][i] >= 0; i++) grid_put(g, 0, ids[s][i], NULL);
+    for (int i = 0; i < 6 && ids[s][i] >= 0; i++)
+        if (param_shown(ids[s][i])) grid_put(g, 0, ids[s][i], NULL);
     grid_put(g, 1, ROW_HEADER, s == 0 ? "" : "MIX");
-    for (int i = 0; i < 4 && more[s][i] >= 0; i++) grid_put(g, 1, more[s][i], NULL);
+    for (int i = 0; i < 4 && more[s][i] >= 0; i++)
+        if (param_shown(more[s][i])) grid_put(g, 1, more[s][i], NULL);
     grid_level(g);
 }
 

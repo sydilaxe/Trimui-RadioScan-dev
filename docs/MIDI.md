@@ -42,7 +42,7 @@ A key changes the pitch of whatever the voice plays (the station live, its loop,
 
 The important voice, engine and mix settings, on any channel. A CC's 0-127 spans the setting's whole range; a size
 steps evenly in octaves, and a choice or an on / off takes the nearest. CC 14-25 are voice A, 102-113 the same
-settings for voice B; 3 and 9 turn their rhythms on and off; 26-31, 85-90 and 114-119 are the engine and mix. The
+settings for voice B; 3 and 9 turn their rhythms on and off; 75-79 are the five macros; 26-31, 85-90 and 114-119 are the engine and mix. The
 numbers are ones MIDI leaves free. While another unit leads by Wi-Fi sync, it sets the tempo and CC 117 is ignored.
 
 The table is RadioScan's own map. **MIDI learn** changes it: on a setting of VOICES, RHYTHM, ENGINE, MOD or MIX,
@@ -81,6 +81,11 @@ setting has, and R2 learns it as on a setting.
 | 86 | Vocode Amount | 0 to 1 |
 | 87 | Drive | 0 to 1 |
 | 88 | Fold | 0 to 1 |
+| 75 | Chop | 0 to 1 |
+| 76 | Drift | 0 to 1 |
+| 77 | Dirt | 0 to 1 |
+| 78 | Air | 0 to 1 |
+| 79 | Blend | 0 to 1 |
 | 89 | Crush | 0 to 1 |
 | 90 | Echo | 0 to 1 |
 | 102 | Voice B Engine | 0-21 LIVE, 22-63 LOOP, 64-105 WAVE, 106-127 GRAIN |
