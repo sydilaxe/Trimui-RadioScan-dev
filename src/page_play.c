@@ -498,6 +498,10 @@ static void draw_macros(int x0, int y, int spacing)
         disc(cx, y, 16, C_PANEL);
         knob(cx, y, 16, v, 0, v > 0.01f ? mix_col(C_DIM, C_AMBER, v) : C_PANEL2);
         if (sel) circle(cx, y, 20, C_TEXT);
+        if (have_sticks && i == (ui.macro + 1) % MACROS) { /* the right stick across plays this one */
+            text(cx - 30, y - 4, "<", C_DIM, 0);
+            text(cx + 24, y - 4, ">", C_DIM, 0);
+        }
         text_center(cx, y + 34, macro_names[i], sel ? C_TEXT : v > 0.01f ? C_DIM : C_PANEL2, 0);
     }
 }
@@ -606,9 +610,9 @@ void draw_play(void)
     const char *hint = ui.held[B_R2] ? "dpad: filter / morph   X B: fold   Y A: space" :
                        ui.held[B_L2] ? (stut ? "^v steps  <> rate  Y X ratchets  B mode  L1/R1 freeze" :
                                                "^v steps  <> rate  Y X length  B mute  L1/R1 freeze") :
-                       ui.macro >= 0 ? "<> macro  ^ stages  X/B more / less  A all / none  Y zero" :
+                       ui.macro >= 0 ? "<> macro  ^ stages  X/B more / less  A all / none  Y dice" :
                        ui.stage >= 0 ? "<> stage  ^v rings / macros  X/B more / less  Y dice  L2+Y mutate" :
-                                       "dpad ring  X more  B fewer  A on/off  Y rotate  L2+A new";
+                                       "dpad ring  X more  B fewer  A on/off  Y new  L2+Y turn";
     text_center(320, 344, hint, C_DIM, 0);
     for (int o = 0; o < 2; o++) /* a frozen voice says so */
         if ((int)synth_get_param(syn, P_A_FREEZE + o * OSC_STRIDE)) text_halo(o ? VOICE_BX : VOICE_AX, VOICE_Y - 64, "FROZEN", C_WATER);

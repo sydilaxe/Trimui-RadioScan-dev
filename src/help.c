@@ -13,7 +13,7 @@ static const char *const voice_help[OSC_STRIDE] = {
     [P_A_TUNE - P_A_STATION] = "The voice's pitch in semitones, two octaves either way (LOOP, WAVE and GRAIN; MIDI keys play it).",
     [P_A_FOCUS - P_A_STATION] = "What the voice listens to: everything, only speech or only music (it ducks the rest).",
     [P_A_LEVEL - P_A_STATION] = "How loud the voice is in the mix (the MIX page's fader).",
-    [P_A_MUTE - P_A_STATION] = "Mutes the voice with a short fade (L2 + B on PLAY, A on MIX).",
+    [P_A_MUTE - P_A_STATION] = "Mutes the voice with a short fade (L2 + A on PLAY, A on MIX).",
     [P_A_FREEZE - P_A_STATION] = "Keeps the last bar the voice heard, looped, and lets the radio go (L2 + L1 / R1 on PLAY).",
     [P_A_PAN - P_A_STATION] = "Where the voice sits, left to right.",
     [P_A_DRIVE - P_A_STATION] = "Warm saturation on the voice alone, before the mix.",
@@ -37,7 +37,7 @@ static const char *const voice_help[OSC_STRIDE] = {
     [P_A_STUT_STEPS - P_A_STATION] = "The stutter pattern's steps.",
     [P_A_STUT_PULSES - P_A_STATION] = "The steps that stutter, spread evenly over them.",
     [P_A_STUT_ROT - P_A_STATION] = "Turns the stutter pattern round.",
-    [P_A_STUT_RATCHET - P_A_STATION] = "How many ratchets a stuttered step is chopped into, 2 to 8 (L2 + Y / X on PLAY).",
+    [P_A_STUT_RATCHET - P_A_STATION] = "How many ratchets a stuttered step is chopped into, 2 to 8 (L2 + X / B on PLAY).",
     [P_A_STUT_MODE - P_A_STATION] = "REPEAT the first slice, REVERSE every other one, RANDOM, PITCH up an octave over the step, DROPOUT some, or SCATTER fragments of a latched sample (tap L2 latches a new one).",
     [P_A_STUT_CHANCE - P_A_STATION] = "The chance each stutter step stutters.",
 };
@@ -148,7 +148,7 @@ static const char *audio_row_help(int r)
     case AR_REC_BACK: return "Keep the last 15, 30 or 60 s heard in memory: a recording starts that far back, with the moment you just heard.";
     case AR_CHECK: return "A: try every station in the background, three at a time. The silent ones are marked DEAD (their own group on RADIO); the next check that hears one clears it.";
     case AR_STICK_L: return "The Brick Pro's left stick walks the stations (across voice A, up / down voice B), faster the further it's pushed. Let go: SPRING BACK glides the voice back to its own station; STAY keeps the station it was left on. L2 + the stick's click puts the voices back on the stations they had before.";
-    case AR_STICK_R: return "The Brick Pro's right stick moves morph (across) and the filter (up / down), faster the further it's pushed; the crossfader in RAW, the scene morph on SCENES. Let go: SPRING BACK puts them back; STAY leaves the settings where they are (saved, MENU + L1 undoes). L2 + the stick's click puts them back to before the stick moved them.";
+    case AR_STICK_R: return "The Brick Pro's right stick moves morph (across) and the filter (up / down), faster the further it's pushed; the crossfader in RAW, the scene morph on SCENES; on PLAY's macro row, the selected macro (up / down) and the one to its right (across). Let go: SPRING BACK puts them back; STAY leaves the settings where they are (saved, MENU + L1 undoes). L2 + the stick's click puts them back to before the stick moved them.";
     case AR_LOST: return "When a station drops and hasn't come back after three tries: WAIT for it (it's tried every 15 s), or HOP on to the next station of the scan pool.";
     case AR_MIDIMAP: return "The CCs that move the settings (MIDI learn changes them: R2 on a setting). A: RadioScan's own back.";
     case AR_LOG: return "The performance log in log.txt: OFF, BASIC every 10 s, DETAIL every second.";
@@ -178,19 +178,20 @@ static const char *const help_play[] = {
     "d-pad|the ring or stage beside, above, below",
     "X / B|more / fewer pulses (stage: more/less)",
     "A|rhythm on / off",
-    "Y|rotate",
+    "Y|the dice: a new pattern",
     "START + A|its settings, in a pop-up",
     "tap L2|grab a fresh slice",
-    "L2 + A|a new random pattern",
+    "L2 + A|mute the voice (stutter: its mode)",
     "L2 + up/down|steps",
     "L2 + left/rt|rate: 1/4, 1/8, 1/16, 1/32",
-    "L2 + Y / X|gate length (stutter: ratchets)",
-    "L2 + B|mute (stutter: its mode)",
+    "L2 + X / B|gate longer / shorter (stutter: ratchets)",
+    "L2 + Y|turn the pattern a step",
     "L2 + L1 / R1|freeze voice A / B",
     "stage: down|the macros: chop, drift, dirt, air, blend",
     "stage: L2 + Y|mutate it (hold: on and on)",
-    "macro: X / B|more / less (A all / none, Y zero)",
-    "macro: stick|up / down plays it (Brick Pro)",
+    "macro: X / B|more / less (A all / none)",
+    "macro: Y|the dice (L2 + Y: a nudge)",
+    "macro: stick|up/down it, across the next (Pro)",
     "L1 / R1|pitch down / up an octave",
     "R2 + d-pad|filter (up/down), morph (l/r)",
     "R2 + X / B|fold more / less",
@@ -213,7 +214,7 @@ static const char *const help_edit[] = {
     "X / B|change the setting (L2: fine steps)",
     "Y|dice on the section",
     "L2 + Y|mutate the section (hold: on and on)",
-    "A|BASIC (the main settings) or ALL",
+    "A|BASIC (the main pages and settings) or ALL",
     "tap L2|grab a fresh slice for its voice",
     "R2|MIDI learn on the setting",
     "START + A|back to PLAY",
@@ -319,7 +320,7 @@ static void context(void)
         int pulses = (int)synth_get_param(syn, SEQ_PARAM(q, 2));
         snprintf(sel_name, sizeof sel_name, "%s %s: %s, %d of %d steps", v == SEQ_X ? "THE CROSS" : v ? "VOICE B'S" : "VOICE A'S",
                  stut ? "STUTTER" : "RHYTHM", on ? "on" : "off", pulses, steps);
-        snprintf(sel_what, sizeof sel_what, "%s", stut ? "Its steps chop the sound into ratchets (L2 + B: the mode, L2 + Y / X: how many)."
+        snprintf(sel_what, sizeof sel_what, "%s", stut ? "Its steps chop the sound into ratchets (L2 + A: the mode, L2 + X / B: how many)."
                                             : v == SEQ_X ? "Brings the cross effects in on its pulses."
                                                          : "The voice sounds on its pulses: a Euclidean pattern of pulses spread over steps.");
         return;

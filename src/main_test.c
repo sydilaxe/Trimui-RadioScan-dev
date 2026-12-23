@@ -287,7 +287,7 @@ int joy_test(void)
     ui.screen = SCR_EDIT;
     int tab = ui.tab;
     jt_button(10, 1), jt_button(10, 0);
-    JT_CHECK("R1 (10) next page", ui.tab == (tab + 1) % TAB_COUNT);
+    JT_CHECK("R1 (10) next page", ui.tab == tab_next(tab, 1));
     jt_button(9, 1), jt_button(9, 0);
     JT_CHECK("L1 (9) page back", ui.tab == tab);
     static const struct { int n, b; const char *what; } face[] = {
@@ -405,6 +405,17 @@ int joy_test(void)
                  fabsf(s4 - 0.9f) < 1e-3f && fabsf(s5 - 0.9f) < 1e-3f);
         stick_stay[1] = 0;
         synth_set_param(syn, P_MORPH, 0);
+        /* the macro row: up / down plays the selected macro, across the one to its right (STAY keeps them) */
+        int scr = ui.screen;
+        ui.screen = SCR_PLAY, ui.macro = 1, ui.stage = -1, stick_stay[1] = 1;
+        synth_set_param(syn, P_M_DRIFT, 0.5f), synth_set_param(syn, P_M_DIRT, 0.5f);
+        jt_axis(2, 32767), rstick_step(0.5f), jt_axis(2, 0), rstick_step(0.1f);
+        float across = synth_get_param(syn, P_M_DIRT), still = synth_get_param(syn, P_M_DRIFT);
+        jt_axis(3, -32767), rstick_step(0.5f), jt_axis(3, 0), rstick_step(0.1f);
+        JT_CHECK("right stick on the macro row: across the next macro (DIRT), up / down the selected one (DRIFT)",
+                 across > 0.6f && fabsf(still - 0.5f) < 1e-3f && fabsf(synth_get_param(syn, P_M_DRIFT) - 0.5f) > 0.1f);
+        stick_stay[1] = 0, ui.macro = -1, ui.screen = scr;
+        synth_set_param(syn, P_M_DRIFT, 0), synth_set_param(syn, P_M_DIRT, 0);
     }
     { /* hold MENU: the audio pop-up, over any page; its release doesn't quit; B closes it; MENU + START isn't a tap */
         jt_button(15, 1);
@@ -1016,11 +1027,11 @@ int ui_test(void)
     syn = synth_create(audio_rate);
     int ok = 1;
     grid_all = 1; /* the layout as a whole; BASIC and the idle rows are checked at the end */
-    static const int tabs[5] = {TAB_VOICES, TAB_RHYTHM, TAB_CROSS, TAB_ENGINE, TAB_MOD};
+    static const int tabs[4] = {TAB_VOICES, TAB_RHYTHM, TAB_ENGINE, TAB_MOD};
     { /* every setting of the VOICES, RHYTHM, ENGINE and MOD params on one settings page, once (clock out and MIDI
        * clock on AUDIO, the MIX page's levels on MIX) */
         int seen[P_COUNT] = {0}, good = 1;
-        for (int t = 0; t < 5; t++) {
+        for (int t = 0; t < 4; t++) {
             Grid g;
             build_grid(tabs[t], &g);
             for (int r = 0; r < g.n; r++)
@@ -1034,11 +1045,11 @@ int ui_test(void)
         }
         ok &= ui_check("every setting on one settings page, once", good);
     }
-    for (int t = 0; t < 5; t++) {
+    for (int t = 0; t < 4; t++) {
         Grid g;
         build_grid(tabs[t], &g);
         int good = 1, mirror = 1;
-        if (tabs[t] != TAB_ENGINE && tabs[t] != TAB_CROSS)
+        if (tabs[t] != TAB_ENGINE)
             for (int r = 0; r < g.n; r++) {
                 int a = g.id[r][0], b = g.id[r][1];
                 if (a >= P_A_STATION && a < P_B_STATION && b != a + OSC_STRIDE) mirror = 0;
@@ -1056,7 +1067,7 @@ int ui_test(void)
         }
         char what[96];
         snprintf(what, sizeof what, "%s: %sthe d-pad round each column", tab_names[tabs[t]],
-                 tabs[t] == TAB_ENGINE || tabs[t] == TAB_CROSS ? "" : "B beside A, ");
+                 tabs[t] == TAB_ENGINE ? "" : "B beside A, ");
         ok &= ui_check(what, good && mirror && moved && g.n <= GRID_ROWS);
     }
     /* VOICES: right from A's Pitch is B's Pitch, left goes back; a gap in the other column lands on its nearest */
@@ -1074,7 +1085,8 @@ int ui_test(void)
     edit_nav(B_RIGHT);
     ok &= ui_check("RHYTHM: right from Tempo lands on Wi-Fi Sync", selected_param() == P_SYNC);
     /* X / B: a step up and down; L2 held: a fine step, and letting L2 go then grabs nothing */
-    ui.tab = TAB_ENGINE, ui.col[TAB_ENGINE] = 0, ui.sel[TAB_ENGINE] = 4; /* SHAPE: Treble */
+    ui.tab = TAB_ENGINE;
+    edit_follow(P_HIGH); /* SHAPE: Treble */
     int id = selected_param();
     float v0 = synth_get_param(syn, id);
     memset(ui.held, 0, sizeof ui.held);
@@ -1131,7 +1143,7 @@ int ui_test(void)
         }
         ok &= ui_check("RHYTHM: Y's dice on STUTTER B change it and nothing else", changed_in > 0 && changed_out == 0);
     }
-    /* PLAY: the d-pad round the rings as they sit; X more pulses, Y rotate, L2 + A a new pattern */
+    /* PLAY: the d-pad round the rings as they sit; X more pulses, Y a new pattern, L2 + Y rotate */
     ui.screen = SCR_PLAY, ui.cell = SEQ_A;
     memset(ui.held, 0, sizeof ui.held);
     int path[6], k = 0;
@@ -1147,19 +1159,27 @@ int ui_test(void)
     synth_set_param(syn, SEQ_PARAM(q, 1), 8), synth_set_param(syn, SEQ_PARAM(q, 2), 3), synth_set_param(syn, SEQ_PARAM(q, 3), 0);
     cell_button(B_X);
     int pulses = (int)synth_get_param(syn, SEQ_PARAM(q, 2));
-    cell_button(B_Y);
+    ui.held[B_L2] = 1;
+    cell_button(B_Y); /* L2 + Y: turn the pattern a step */
     int rot = (int)synth_get_param(syn, SEQ_PARAM(q, 3));
+    float len0 = synth_get_param(syn, SEQ_SHAPE(q, LENGTH));
+    cell_button(B_B); /* L2 + B: a shorter gate */
+    int shorter = synth_get_param(syn, SEQ_SHAPE(q, LENGTH)) < len0;
+    int muted = (int)synth_get_param(syn, P_B_MUTE);
+    cell_button(B_A); /* L2 + A: mute the voice */
+    int mute = (int)synth_get_param(syn, P_B_MUTE) != muted;
+    cell_button(B_A);
+    ui.held[B_L2] = 0;
     cell_button(B_B);
     int fewer = (int)synth_get_param(syn, SEQ_PARAM(q, 2));
     synth_set_param(syn, SEQ_PARAM(q, 0), 0);
-    ui.held[B_L2] = 1;
-    cell_button(B_A);
+    cell_button(B_Y); /* Y: the dice, a new pattern, on */
     int fresh = (int)synth_get_param(syn, SEQ_PARAM(q, 0)) == 1;
-    ui.held[B_L2] = 0;
     cell_button(B_A);
     int off = (int)synth_get_param(syn, SEQ_PARAM(q, 0)) == 0;
-    ok &= ui_check("PLAY: X a pulse more, Y rotates, B a pulse fewer, L2 + A a new pattern (on), A on / off",
-                   pulses == 4 && rot == 1 && fewer == 3 && fresh && off);
+    ok &= ui_check("PLAY: X a pulse more, B fewer, Y a new pattern (on), A on / off; L2 + Y rotates, L2 + B a shorter "
+                   "gate, L2 + A mutes",
+                   pulses == 4 && rot == 1 && fewer == 3 && fresh && off && shorter && mute);
     /* START + B: from PLAY to the ring's section; START + A back to that ring */
     memset(ui.held, 0, sizeof ui.held);
     ui.screen = SCR_PLAY, ui.cell = SEQ_SB;
@@ -1167,7 +1187,7 @@ int ui_test(void)
     int j1 = ui.screen == SCR_EDIT && ui.tab == TAB_RHYTHM && selected_param() == P_B_STUT_ON;
     ui.screen = SCR_PLAY, ui.cell = SEQ_X;
     play_edit_page();
-    int j2 = ui.screen == SCR_EDIT && ui.tab == TAB_CROSS && selected_param() == P_X_GATE_ON;
+    int j2 = ui.screen == SCR_EDIT && ui.tab == TAB_RHYTHM && selected_param() == P_X_GATE_ON;
     edit_nav(B_DOWN), edit_nav(B_DOWN), edit_nav(B_DOWN), edit_nav(B_DOWN); /* the cross rhythm's Rate */
     int rate = selected_param() == P_X_RATE;
     ui.cell = SEQ_A;
@@ -1227,6 +1247,35 @@ int ui_test(void)
         synth_set_param(syn, P_OUTPUT, OUT_MONO_CLOCK);
         clk &= !ar_hidden(AR_CLK_PPQN);
         ok &= ui_check("AUDIO: the clock rows only with MONO + CLOCK", clk);
+        { /* BASIC's pages skip MOD, MIX and AUDIO; ALL has them; the cross is on ENGINE and RHYTHM now */
+            int tab = ui.tab, adv = ui.advanced;
+            ui.tab = TAB_ENGINE, ui.advanced = 0;
+            int basic = tab_next(TAB_ENGINE, 1) == TAB_SCENES && tab_next(TAB_SCENES, 1) == TAB_RADIO &&
+                        tab_next(TAB_RADIO, -1) == TAB_SCENES;
+            ui.advanced = 1;
+            int all = tab_next(TAB_ENGINE, 1) == TAB_MOD && tab_next(TAB_RADIO, -1) == TAB_AUDIO;
+            int cross = ON_GRID(TAB_ENGINE, P_VOCODE) && ON_GRID(TAB_RHYTHM, P_X_GATE_ON) && ON_GRID(TAB_RHYTHM, P_X_STUT_ON);
+            ok &= ui_check("BASIC: RADIO, VOICES, RHYTHM, ENGINE, SCENES; ALL: every page; the cross on ENGINE / RHYTHM",
+                           basic && all && cross);
+            ui.tab = tab, ui.advanced = adv;
+        }
+        { /* the macro row: Y the dice, L2 + Y a nudge, A all / none */
+            int scr = ui.screen;
+            ui.screen = SCR_PLAY, ui.macro = 2, ui.stage = -1;
+            memset(ui.held, 0, sizeof ui.held);
+            synth_set_param(syn, P_M_DIRT, 0);
+            int moved = 0;
+            for (int k = 0; k < 4 && !moved; k++) on_press(B_Y), moved = synth_get_param(syn, P_M_DIRT) > 0;
+            synth_set_param(syn, P_M_DIRT, 0.5f);
+            ui.held[B_L2] = 1;
+            on_press(B_Y);
+            ui.held[B_L2] = 0;
+            float d = synth_get_param(syn, P_M_DIRT);
+            on_press(B_A);
+            ok &= ui_check("PLAY's macro row: Y the dice, L2 + Y a nudge, A all or none",
+                           moved && fabsf(d - 0.5f) <= 0.121f && synth_get_param(syn, P_M_DIRT) == 0);
+            ui.macro = -1, ui.screen = scr;
+        }
         { /* rows that come with a change: the cursor stays on its setting; the dice reach the hidden ones */
             int tab = ui.tab, adv = ui.advanced, scr = ui.screen, all = grid_all;
             ui.tab = TAB_MOD, ui.advanced = 0, grid_all = 0, ui.screen = SCR_EDIT;
@@ -1612,6 +1661,25 @@ int feature_test(void)
                        all && !strcmp(scenes[1].name, "Tape Ghost") && scenes[1].p[P_M_DRIFT] > 0.5f &&
                            fabsf(s.p[P_M_CHOP] - 0.65f) < 1e-4f && (int)s.p[P_A_GATE_STEPS] == 16 &&
                            scenes[0].p[P_M_CHOP] == 0);
+        /* each tunes its voices to the kinds it suits (Numbers Station: a voice through a sound), not a dead one */
+        static StationList keep;
+        keep = stations;
+        stations.count = 0;
+        stations_add(&stations, "talk", "http://t/1", CAT_VOICE);
+        stations_add(&stations, "drone", "http://d/1", CAT_SOUND);
+        int dead = stations_add(&stations, "drone 2", "http://d/2", CAT_SOUND);
+        stations.items[dead].dead = 1;
+        int kinds = 1;
+        for (int k = 0; k < 8; k++) {
+            factory_snap(3, &s);
+            kinds &= !strcmp(s.url[0], "http://t/1") && !strcmp(s.url[1], "http://d/1");
+        }
+        factory_snap(0, &s); /* Start Here keeps the stations */
+        kinds &= !s.url[0][0] && !s.url[1][0];
+        factory_snap(1, &s); /* Tape Ghost wants music: there is none, so it keeps them */
+        kinds &= !s.url[0][0];
+        stations = keep;
+        ok &= ft_check("a starting point picks stations of its kinds (not a dead one), or keeps them", kinds);
         memset(scenes, 0, sizeof scenes); /* (the tests below start from none) */
     }
 
@@ -2231,7 +2299,8 @@ int feature_test(void)
     move_station(2, -1); /* back */
     ok &= ft_check("RADIO: L2 + down moves a station down the list, the voices on theirs", moved && station_param(0) == 1);
     { /* and a station deleted before them: the voices keep theirs, a hop too */
-        StationList keep = stations;
+        static StationList keep;
+        keep = stations;
         hop_to[1] = 3;
         delete_station(0);
         int del = station_param(0) == 0 && ui.tuned[0] == 0 && station_param(1) == 1 && hop_to[1] == 2;
@@ -2263,7 +2332,8 @@ int feature_test(void)
     /* the station check: an unreachable station and a missing file dead, a file there alive, the live feed left
      * alone; dead in stations.txt and its own group */
     {
-        StationList keep = stations;
+        static StationList keep;
+        keep = stations;
         stations.count = 0;
         char wp[PATH_MAX + 32];
         snprintf(wp, sizeof wp, "%s/wav", dir);

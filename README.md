@@ -70,7 +70,7 @@ README as a PDF manual beside the package (`RadioScan-manual.pdf`)
   - **Bass** and **treble** shelves.
   - **Drive** (warm saturation), **fold**, and **crush** (fewer bits, lower sample rate).
   - **Echo** (a dotted-eighth ping-pong), **space** (reverb) and **stereo width**.
-  - **Mute** for each voice (L2 + B on PLAY, A on the MIX page); it fades rather than cuts.
+  - **Mute** for each voice (L2 + A on PLAY, A on the MIX page); it fades rather than cuts.
   - **Volume**, a look-ahead **limiter** (push, release, ceiling), and a leveller (**auto level**) that keeps the
     overall loudness steady so the radio comes through clearly.
 - **LFOs.** Each voice has two independent LFOs (MOD page): wave (sine, triangle, saw up, saw down, square,
@@ -142,7 +142,7 @@ The PLAY page is for performing: the two rhythms and the sound, live.
   - Attacks send out ripples.
   - In the fold circle the petals bend through the folder itself.
 
-The EDIT pages (**RADIO, VOICES, RHYTHM, CROSS, ENGINE, MOD, MIX, SCENES, AUDIO**) hold every setting. A strip at the bottom shows the voices
+The EDIT pages (**RADIO, VOICES, RHYTHM, ENGINE, SCENES**, and with ALL also **MOD, MIX, AUDIO**) hold every setting. A strip at the bottom shows the voices
 and the five stages, with the stage you're editing ringed.
 
 | | |
@@ -218,6 +218,20 @@ in `launch.sh` turns the check off. An update replaces `launch.sh`, so set any o
 
 ## Controls
 
+**The pattern.** On PLAY and the settings pages the buttons mean the same everywhere:
+
+| Button | Means |
+|---|---|
+| X / B | more / less of what's selected |
+| A | a switch: on / off, all / none, BASIC / ALL |
+| Y | the dice: something new at random (MENU + L1 takes it back) |
+| L2 + … | the same button's second layer, finer or gentler: L2 + X / B fine steps or the gate, L2 + Y a nudge (a mutation; on a ring, a turn of its pattern), L2 + A a second switch (mute) |
+| START + … | where you are: start / stop, pages, pop-ups |
+| MENU + … | the app: undo / redo, record, help, the audio pop-up, quit |
+| R2 + … | playing: the filter, morph, fold and space by hand, MIDI learn |
+
+The lists (RADIO, SCENES, MIX) have buttons of their own, shown on their pages and in help (MENU + Y).
+
 **PLAY** (performance)
 
 The six rhythm rings are played like hi5's pattern cells. The d-pad moves round them as they sit on screen: voice A,
@@ -231,12 +245,12 @@ shows its pattern briefly, like `A  E(5,8) >2  1/8`.
 | X | more pulses |
 | B | fewer pulses, wrapping back to all |
 | A | rhythm on / off (off = the voice plays continuously; a stutter off never ratchets) |
-| Y | rotate |
-| hold L2 + A | a new random pattern |
+| Y | the dice: a new random pattern (on) |
+| hold L2 + Y | turn the pattern a step (rotate) |
 | hold L2 + up / down | steps |
 | hold L2 + left / right | rate: jump between 1/4, 1/8, 1/16 and 1/32 (right = faster; every rate is on the RHYTHM page) |
-| hold L2 + Y / X | gate length shorter / longer (a stutter: fewer / more ratchets) |
-| hold L2 + B | mute / unmute the selected voice (on a stutter ring: its mode) |
+| hold L2 + X / B | gate length longer / shorter (a stutter: more / fewer ratchets) |
+| hold L2 + A | mute / unmute the selected voice (on a stutter ring: its mode) |
 | hold L2 + L1 / R1 | freeze voice A / B: it loops the last bar it heard and lets the radio go (again: back to the radio) |
 | tap L2 | grab a fresh slice for the selected voice (both voices when the cross rhythm is selected) |
 | hold R2 + D-pad | up/down: filter brighter / darker; left/right: morph toward A / B |
@@ -251,9 +265,9 @@ shows its pattern briefly, like `A  E(5,8) >2  1/8`.
 | START | start / stop (any screen; see below) |
 | D-pad down from a stutter ring | the five stages (cross, filter, fold, echo, space): left / right between them, X / B its main amount, Y dice, up back to the rings |
 | hold L2 + Y on a stage | mutate it: a small random nudge to each of its settings; held, it keeps going, so the sound wanders (one undo for the whole hold) |
-| D-pad down from a stage | the five [macros](#macros) (chop, drift, dirt, air, blend) in the stages' place: left / right between them, X / B more / less, A all or nothing, Y back to 0, up back to the stages; on the Brick Pro the right stick's up / down plays the selected one |
+| D-pad down from a stage | the five [macros](#macros) (chop, drift, dirt, air, blend) in the stages' place: left / right between them, X / B more / less, A all or nothing, Y the dice (L2 + Y a nudge), up back to the stages; on the Brick Pro the right stick's up / down plays the selected one and across the one to its right (marked < >) |
 | START + A | the selected ring's or stage's settings in a pop-up over PLAY (see below) |
-| START + B | the selected ring's section on its EDIT page instead (RHYTHM, or CROSS for the cross rings) |
+| START + B | the selected ring's section on RHYTHM instead (the cross rings: at the bottom) |
 | START + L1 / R1 | previous / next page (any screen): R1 goes to EDIT's RADIO page, L1 to AUDIO |
 | hold MENU + START | clean slate (any screen): both voices plain LIVE feeds, no effects |
 | hold MENU + SELECT | RAW in / out (any screen): the two stations untouched, with a crossfader |
@@ -269,7 +283,7 @@ effects and the cross rhythm, a stage its own settings and its return level. The
 the selected one (hold L2 for fine steps), Y rolls the dice on its section (MENU + L1 takes it back), and A (or START
 + A again, or a tap of MENU) closes it.
 
-**EDIT** (RADIO, VOICES, RHYTHM, CROSS, ENGINE, MOD, MIX, SCENES, AUDIO)
+**EDIT** (RADIO, VOICES, RHYTHM, ENGINE, SCENES; with ALL also MOD, MIX, AUDIO)
 
 | Button | Action |
 |---|---|
@@ -279,19 +293,21 @@ the selected one (hold L2 for fine steps), Y rolls the dice on its section (MENU
 | tap L2 | grab a fresh slice for the voice of the selected setting (both when it isn't a voice setting); on RADIO it sets the station's kind, on AUDIO it does nothing |
 | Y | roll the dice on the selected section (one column's: voice A's or voice B's), its hidden rows too |
 | hold L2 + Y | mutate the selected section: a small random nudge to each setting; held, it keeps going (one undo for the whole hold) |
-| A | the settings pages: **BASIC** (the main settings, the default) or **ALL** of them (see below) |
+| A | the settings pages: **BASIC** (the main pages and settings, the default) or **ALL** of them (see below) |
 | F1 / F2 | new Euclidean patterns / dice on the sound, as on PLAY (L2 + F1 / F2: put back what a stick moved) |
 | SELECT | tap tempo |
 | START | start / stop |
 | START + A | back to PLAY (on the ring of the rhythm setting that's selected) |
 | START + L1 / R1 | previous / next page, PLAY included (R1 on AUDIO or L1 on RADIO goes to PLAY) |
-| R2 | MIDI learn on the selected setting (VOICES, RHYTHM, CROSS, ENGINE, MOD and MIX): move a knob and it's that setting's CC; R2 again cancels, X while learning leaves the setting with no CC |
+| R2 | MIDI learn on the selected setting (VOICES, RHYTHM, ENGINE, MOD and MIX): move a knob and it's that setting's CC; R2 again cancels, X while learning leaves the setting with no CC |
 | hold MENU + START | clean slate (see below) |
 | hold MENU + L1 / R1, A, Y | undo / redo, record, help, as on PLAY |
 | hold MENU | the audio pop-up (see below) |
 
-**BASIC and ALL:** the settings pages start in BASIC, which shows the settings that shape the sound most and leaves
-the finer ones to ALL (A switches; RadioScan remembers which). BASIC leaves out a voice's direction, focus, pan,
+**BASIC and ALL:** RadioScan starts in BASIC, which shows five pages (RADIO, VOICES, RHYTHM, ENGINE, SCENES) and on
+them the settings that shape the sound most, and leaves the rest to ALL (A on a settings page switches; RadioScan
+remembers which; the tab bar says *A: all* while BASIC is on). ALL adds the MOD, MIX and AUDIO pages (the audio
+devices are on the audio pop-up, hold MENU, either way). BASIC leaves out a voice's direction, focus, pan,
 drive, oscillator and freeze; a rhythm's attack, release and chance and a stutter's rotate and chance; Start/Stop
 Fade and Station Hop; the vocoder's bands and FM's direction; bass, treble, width and the pitch root; the second
 LFO of each voice; Scan Among; and the followers' speed. Either way, a setting that does nothing as things are set
@@ -301,12 +317,12 @@ while it's off, FM's direction at 0, a follower's depth and speed with no destin
 rows in STEREO and the MIDI clock rows while it's OFF. Turn the switch on and its settings come back. Where one voice
 shows a setting and the other doesn't, the row stays with a gap beside it, so the two voices still line up.
 
-**VOICES, RHYTHM, CROSS, ENGINE and MOD** are in two columns. On VOICES, RHYTHM and MOD voice A is on the left and
+**VOICES, RHYTHM, ENGINE and MOD** are in two columns. On VOICES, RHYTHM and MOD voice A is on the left and
 voice B on the right, the same setting on the same row, so Left / Right flips between the two voices on one setting.
-RHYTHM has the tempo, Start/Stop Fade and Wi-Fi Sync along the top, then each voice's rhythm and stutter. **CROSS**
-has everything between the voices: the cross effects (vocode, FM, ring, morph, converse) with the cross stutter under
-them on the left, and the cross rhythm, which brings the cross effects in on its pulses, on the right. ENGINE has the
-stages (filter to stereo width, in the order of PLAY's circles), the pitch root and the five macros. MOD has each
+RHYTHM has the tempo, Start/Stop Fade and Wi-Fi Sync along the top, then each voice's rhythm and stutter, and at the
+bottom the cross rhythm (it brings the cross effects in on its pulses) and the cross stutter. ENGINE has the stages
+in the order of PLAY's circles: the cross effects (vocode, FM, ring, morph, converse) and the shape stages on the
+left, echo, space and width on the right, then the pitch root and the five macros. MOD has each
 voice's LFOs, the two input followers and Scan Among. A line under the columns gives the
 selected setting's whole name and value, where the columns cut them short, and the right edge shows a long page: what's
 on screen, a tick for each section, and the section you're in lit.
@@ -453,7 +469,7 @@ turn a page; any other button closes it.
 silent, then stop); start begins on the downbeat and fades back in. The fade time is **RHYTHM → CLOCK →
 Start/Stop Fade** (cut, 0.5 to 16 s; 2 s by default). START only starts or stops when it is let go without another
 button pressed, so START + L1 / R1 just changes page. The pages go round in a ring: PLAY (RAW while RAW is on), then
-EDIT's RADIO, VOICES, RHYTHM, CROSS, ENGINE, MOD, MIX, SCENES and AUDIO.
+EDIT's RADIO, VOICES, RHYTHM, ENGINE, MOD, MIX, SCENES and AUDIO (in BASIC without MOD, MIX and AUDIO).
 
 **Clean slate (hold MENU + START, from any screen):** both voices become plain LIVE feeds at unity level (no
 pitch, crush, oscillator or drive, unmuted), the gate, stutter and cross rhythms are switched off (their patterns
@@ -465,7 +481,8 @@ radio scan stops and the voices glide home). Echo and reverb tails are cleared. 
 
 Five big controls that each move many settings at once, so one gesture changes the whole character of the sound. They
 sit on PLAY under the five stages (D-pad down from a stage), in ENGINE's MACROS section, on MIDI CC 75-79, and on the
-Brick Pro's right stick (up / down, while one is selected on PLAY). At 0 a macro changes nothing; turned up it plays
+Brick Pro's right stick (while one is selected on PLAY: up / down that one, across the one to its right, so one
+stick plays two). At 0 a macro changes nothing; turned up it plays
 over the top of your settings, as an LFO does, so your settings stay as they are and turning it back down puts the
 sound back. They are saved, kept in scenes (so the scene morph and GLIDE sweep them) and undone like any setting.
 
@@ -482,21 +499,22 @@ puts them to 0. An input follower can play a macro (see [Live input](#live-input
 
 ### Starting points
 
-Eight sounds made to show what the macros do. They change the engine, not the stations: each works on whatever the
-two voices are playing. A first start (no `scenes.txt`) finds them in the eight scenes, so A on the SCENES page plays
+Eight sounds made to show what the macros do. Each tunes the two voices to the kinds of station it suits, a voice
+(talk, news), music or a sound (drones, space), picked at random from your list, so each try is a little different;
+where your list has none of a kind, that voice keeps its station. Start Here keeps both. A first start (no `scenes.txt`) finds them in the eight scenes, so A on the SCENES page plays
 one; **L2 + A** on the SCENES page tries the next one at any time (MENU + L1 takes it back; X keeps it in a scene, and
 saving your own sound over one gives the scene a name of its own).
 
 | Starting point | Sweep | What you hear |
 |---|---|---|
-| Start Here | any macro | the default sound, every macro at 0 |
-| Tape Ghost | DRIFT | voice A live, voice B as a wide grain cloud, darker; from steady to a melting tape |
-| Shortwave Chop | CHOP | busy 16- and 12-step rhythms, voice B looping; from long gates to stutters (reversing on A, pitching on B) |
-| Numbers Station | BLEND | voice A speaking through voice B's waveform an octave down, crushed and dark |
-| Cathedral Radio | AIR | both voices as slow grain clouds, B an octave down; from a small room to a nave |
-| Broken Transmitter | DIRT | voice B's waveform, a resonant filter and a dropping-out stutter; from warm to wrecked |
-| Two Voices Talk | BLEND | two live stations trading the floor, morphing into each other |
-| Glitch Choir | CHOP | grain voices scattering in stutters; turn CHOP down and the glitch settles into a choir |
+| Start Here | any macro | the default sound, every macro at 0, on the stations you have |
+| Tape Ghost | DRIFT | two music stations: voice A live, voice B as a wide grain cloud, darker; from steady to a melting tape |
+| Shortwave Chop | CHOP | a voice and music: busy 16- and 12-step rhythms, voice B looping; from long gates to stutters (reversing on A, pitching on B) |
+| Numbers Station | BLEND | a voice speaking through a sound's waveform an octave down, crushed and dark |
+| Cathedral Radio | AIR | music and a sound, both as slow grain clouds, B an octave down; from a small room to a nave |
+| Broken Transmitter | DIRT | two voices, B as its waveform, a resonant filter and a dropping-out stutter; from warm to wrecked |
+| Two Voices Talk | BLEND | two talk stations trading the floor, morphing into each other |
+| Glitch Choir | CHOP | music and a sound as grain voices scattering in stutters; turn CHOP down and the glitch settles into a choir |
 
 **Mutation (L2 + Y):** a gentler dice. On a stage on PLAY, or a section of an EDIT page, it nudges each setting a
 little (an eighth of its range at most) and leaves the switches alone; held, it keeps nudging, so the sound wanders off
@@ -557,7 +575,8 @@ voice glides back to its own station: it is radio scan played by hand, and nothi
 you let go on becomes the voice's own. It takes over from a voice's RADIO SCAN LFO while pushed and works on every
 screen, RAW included.
 
-The right stick: **left / right moves morph toward voice A / voice B, up / down opens / closes the filter**. Pushed
+The right stick: **left / right moves morph toward voice A / voice B, up / down opens / closes the filter**; on PLAY's
+macro row it plays two macros instead (up / down the selected one, across the one to its right). Pushed
 all the way it goes from one end of the range to the other in two seconds. On SPRING BACK it plays them by hand
 over the top of the settings and any LFO, and glides back when you let go: your settings don't change and nothing
 is saved. On STAY it changes the settings themselves: they stay where you leave them, are saved, and MENU + L1
@@ -599,7 +618,7 @@ works from any page:
   oscillator and osc mix; 102-113 the same for voice B; 3 and 9 their rhythms on and off; 75-79 the five macros; 26-31, 85-90 and 114-119
   morph, filter, resonance, FM, ring, converse, vocode, drive, fold, crush, echo, space, width, volume, tempo,
   bass and treble.
-- **MIDI learn:** on any setting of VOICES, RHYTHM, CROSS, ENGINE, MOD or MIX, press **R2** (the panel says *LEARN: move a
+- **MIDI learn:** on any setting of VOICES, RHYTHM, ENGINE, MOD or MIX, press **R2** (the panel says *LEARN: move a
   CC*) and move a knob: that CC is the setting's now, and its only one. R2 again cancels; X while learning leaves
   the setting with no CC. The panel shows each setting's CC. The map is kept in `midimap.txt` in the app folder;
   **AUDIO → MIDI Map** (A) or deleting the file puts RadioScan's own back. A CC a newer version adds (the macros'
