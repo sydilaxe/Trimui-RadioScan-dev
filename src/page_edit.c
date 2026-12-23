@@ -110,14 +110,13 @@ void build_grid(int tab, Grid *g)
         if (param_shown(P_HOP)) grid_put(g, 1, P_HOP, NULL);
         grid_mirror(g, "RHYTHM A", "RHYTHM B", P_A_GATE_ON, P_A_STUT_ON - 1, PAGE_RHYTHM);
         grid_mirror(g, "STUTTER A", "STUTTER B", P_A_STUT_ON, P_A_STUT_CHANCE, PAGE_RHYTHM);
-        break;
-    case TAB_CROSS: /* the cross effects, and the cross rhythm that brings them in and its stutter on the mix after them */
-        grid_section(g, 0, "CROSS", P_VOCODE, P_CONVERSE, PAGE_ENGINE);
-        grid_section(g, 0, "CROSS STUTTER", P_X_STUT_ON, P_X_STUT_CHANCE, PAGE_RHYTHM);
-        grid_section(g, 1, "CROSS RHYTHM", P_X_GATE_ON, P_X_STUT_ON - 1, PAGE_RHYTHM);
+        grid_level(g); /* the cross rhythm that brings the cross effects in, and its stutter on the mix after them */
+        grid_section(g, 0, "CROSS RHYTHM", P_X_GATE_ON, P_X_STUT_ON - 1, PAGE_RHYTHM);
+        grid_section(g, 1, "CROSS STUTTER", P_X_STUT_ON, P_X_STUT_CHANCE, PAGE_RHYTHM);
         grid_level(g);
         break;
-    case TAB_ENGINE: /* the stages, in the order of PLAY's circles, and the key */
+    case TAB_ENGINE: /* the stages, in the order of PLAY's circles (the cross first), the key and the macros */
+        grid_section(g, 0, "CROSS", P_VOCODE, P_CONVERSE, PAGE_ENGINE);
         grid_section(g, 0, "SHAPE", P_TONE, P_CRUSH, PAGE_ENGINE);
         grid_section(g, 1, "SPACE", P_ECHO, P_WIDTH, PAGE_ENGINE);
         if (param_shown(P_ROOT)) grid_section(g, 1, "KEY", P_ROOT, P_ROOT, PAGE_ENGINE);
@@ -186,12 +185,16 @@ static const char *grid_label(int id, const float *p)
 
 static void draw_tabs(void)
 {
-    for (int i = 0, x = 12; i < TAB_COUNT; x += 14 + (int)strlen(tab_names[i]) * FONT_W + 5, i++) {
+    int x = 12;
+    for (int i = 0; i < TAB_COUNT; i++) {
+        if (!tab_shown(i)) continue; /* BASIC: MOD, MIX and AUDIO come with A (ALL) */
         int sel = ui.tab == i;
         if (sel) disc(x, 16, 7, C_LEAF);
         else circle(x, 16, 7, C_DIM);
         text(x + 14, 7, tab_names[i], sel ? C_TEXT : C_DIM, 0);
+        x += 14 + (int)strlen(tab_names[i]) * FONT_W + 5;
     }
+    if (!ui.advanced) text(x + 4, 7, "A: all", C_PANEL2, 0);
 }
 
 /* where a value sits between its parameter's ends, 0..1 (log parameters on a log scale) */
@@ -719,7 +722,7 @@ int learn_target(void)
 static int selected_stage(void)
 {
     if (ui.tab == TAB_MIX) return mix_strips[ui.sel[TAB_MIX]].stage;
-    if (ui.tab != TAB_ENGINE && ui.tab != TAB_CROSS) return -1;
+    if (ui.tab != TAB_ENGINE) return -1;
     int id = selected_param();
     if (id >= P_VOCODE && id <= P_CONVERSE) return 0;
     if (id == P_TONE || id == P_RESO || id == P_LOW || id == P_HIGH) return 1;

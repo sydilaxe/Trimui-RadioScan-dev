@@ -68,7 +68,7 @@ enum { OV_NONE, OV_KEYBOARD, OV_SCANMENU, OV_SCANRESULTS, OV_UPDATE, OV_HELP, OV
 
 enum { KB_ADD_URL, KB_ADD_NAME, KB_SEARCH, KB_SCENE_NAME, KB_FIND };
 
-enum { TAB_RADIO, TAB_VOICES, TAB_RHYTHM, TAB_CROSS, TAB_ENGINE, TAB_MOD, TAB_MIX, TAB_SCENES, TAB_AUDIO, TAB_COUNT };
+enum { TAB_RADIO, TAB_VOICES, TAB_RHYTHM, TAB_ENGINE, TAB_MOD, TAB_MIX, TAB_SCENES, TAB_AUDIO, TAB_COUNT };
 
 #define ROW_HEADER (-3)
 
@@ -201,6 +201,7 @@ enum { AR_H_DEV, AR_OUT, AR_IN, AR_OUTPAIR, AR_INPAIR, AR_MC, AR_BUFFER, AR_LATE
  * (for every controller); a button that isn't mapped is noted in log.txt when pressed. As in Columbia Street, HI5
  * and Jaffedrone. */
 enum { PAD_MUOS_BRICK, PAD_MUOS_BRICKPRO, PAD_KINDS };
+extern int have_sticks; /* a Brick Pro is open */
 
 /* ------------------------------------------------------------------ src/main_trimui.c: the platform layer: the screen, SDL's input, setup and main */
 
@@ -229,6 +230,8 @@ extern int audio_rate;
 extern StationList stations;
 extern char app_dir[PATH_MAX], stations_path[PATH_MAX + 16], settings_path[PATH_MAX + 16];
 extern const char *const tab_names[TAB_COUNT];
+int tab_shown(int t);          /* BASIC: RADIO, VOICES, RHYTHM, ENGINE and SCENES (and the page you're on); ALL: every page */
+int tab_next(int t, int dir);  /* the next page shown, round */
 extern UiState ui;
 extern short midi_map[128]; /* each CC's setting (a P_ id), MIDI_MORPH, or -1 */
 #define MIDI_MORPH P_COUNT   /* midi_map's target for the scene morph */

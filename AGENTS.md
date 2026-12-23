@@ -57,7 +57,7 @@ each callback (`uar_resolve`): it never waits, allocates or logs. `radioscan --r
 inputs, the legacy settings and that OFF gives the same samples as the stereo
 path. The engine's five macros (`P_M_*`) and two input followers (`P_F*`, fed by `follow_feed` in `audio.c` from AUDIO's
 Follower In rows) play over the top of the settings in `lfo_apply`, as the LFOs do. The settings pages show BASIC or
-ALL (`ui.advanced`) and leave out idle rows (`param_shown`, `param_idle`; `grid_all` shows everything, for the tests).
+ALL (`ui.advanced`; BASIC also leaves out the MOD, MIX and AUDIO pages, `tab_shown`) and leave out idle rows (`param_shown`, `param_idle`; `grid_all` shows everything, for the tests).
 The settings pages are two-column grids (`build_grid`: voice A left, voice B right on VOICES, RHYTHM and MOD;
 the clock-out and MIDI-clock params are AUDIO rows, `ar_param`); `radioscan --uitest` checks them and PLAY's ring grid. The buttons go through brickio's `padnav` (`ui.nav`): it paces held buttons' repeats (`held_keys_update`) and says when L2 or START was tapped alone (grab, start / stop); RadioScan's `B_*` buttons are `PN_*` in the same order. A USB interface's output takes over and its input
 is the live feed `input://` (the INPUT station; `link://`, BRICK LINK, is a leading Brick's sound), conditioned by

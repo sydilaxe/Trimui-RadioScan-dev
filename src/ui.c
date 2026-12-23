@@ -29,7 +29,21 @@ int audio_rate = 48000;
 StationList stations;
 char app_dir[PATH_MAX], stations_path[PATH_MAX + 16], settings_path[PATH_MAX + 16];
 
-const char *const tab_names[TAB_COUNT] = {"RADIO", "VOICES", "RHYTHM", "CROSS", "ENGINE", "MOD", "MIX", "SCENES", "AUDIO"};
+const char *const tab_names[TAB_COUNT] = {"RADIO", "VOICES", "RHYTHM", "ENGINE", "MOD", "MIX", "SCENES", "AUDIO"};
+
+int tab_shown(int t)
+{
+    return ui.advanced || t == ui.tab || (t != TAB_MOD && t != TAB_MIX && t != TAB_AUDIO);
+}
+
+int tab_next(int t, int dir)
+{
+    for (int k = 0; k < TAB_COUNT; k++) {
+        t = (t + dir + TAB_COUNT) % TAB_COUNT;
+        if (tab_shown(t)) break;
+    }
+    return t;
+}
 
 
 UiState ui = {.stage = -1, .macro = -1};
@@ -440,12 +454,16 @@ static void macro_button(int b)
         synth_set_param(syn, id, synth_get_param(syn, id) > 0 ? 0 : 1);
         ui.dirty_settings = 1;
         break;
-    case B_Y:
-        if (ui.repeating) return;
-        undo_push("a macro");
-        synth_set_param(syn, id, 0);
+    case B_Y: { /* the dice (L2 + Y: a nudge; held, it wanders; one undo for the hold) */
+        int nudge = ui.held[B_L2];
+        if (nudge) pn_use(&ui.nav, PN_L2);
+        if (ui.repeating && !nudge) return;
+        if (!ui.repeating) undo_push(nudge ? "the mutation" : "the dice");
+        float r = (float)rand() / (float)RAND_MAX, x = synth_get_param(syn, id);
+        synth_set_param(syn, id, nudge ? x + (r - 0.5f) * 0.24f : r);
         ui.dirty_settings = 1;
         break;
+    }
     default: return;
     }
     char v[32];
@@ -646,30 +664,32 @@ void cell_button(int b)
             else { for (int i = 0; i < 4; i++) if (quick[i] > cur) { next = quick[i]; break; } }
             synth_set_param(syn, r, (float)next);
         }
-        if (b == B_A) { /* a new random Euclidean pattern */
-            undo_push("a new pattern");
-            seq_shuffle(q);
-            synth_set_param(syn, on, 1);
+        if (b == B_Y) { /* turn the pattern a step (as plain Y did before 1.2) */
+            synth_set_param(syn, rot, (float)(((int)synth_get_param(syn, rot) + 1) % st));
             cell_say(q);
             ui.dirty_settings = 1;
             return;
         }
-        if (q < SEQ_SA && b == B_B) { /* a voice's ring: mute it */
-            if (q == SEQ_X) toast("select voice A or B to mute it");
+        if (b == B_A) { /* a switch: a voice's mute, a stutter's mode */
+            if (q >= SEQ_SA) {
+                int id = RHYTHM_P(SEQ_VOICE(q), STUT_MODE);
+                synth_set_param(syn, id, param_adjust(id, synth_get_param(syn, id), 1, 0));
+                synth_set_param(syn, on, 1);
+                cell_say(q);
+                ui.dirty_settings = 1;
+            } else if (q == SEQ_X) toast("select voice A or B to mute it");
             else toggle_mute(q);
             return;
         }
-        if (q >= SEQ_SA && (b == B_X || b == B_Y || b == B_B)) { /* stutter: ratchets and mode */
-            int o = SEQ_VOICE(q);
-            int id = b == B_B ? RHYTHM_P(o, STUT_MODE) : RHYTHM_P(o, STUT_RATCHET);
-            if (b == B_B) synth_set_param(syn, id, param_adjust(id, synth_get_param(syn, id), 1, 0));
-            else synth_set_param(syn, id, synth_get_param(syn, id) + (b == B_X ? 1 : -1));
+        if (q >= SEQ_SA && (b == B_X || b == B_B)) { /* a stutter: more / fewer ratchets */
+            int id = RHYTHM_P(SEQ_VOICE(q), STUT_RATCHET);
+            synth_set_param(syn, id, synth_get_param(syn, id) + (b == B_X ? 1 : -1));
             synth_set_param(syn, on, 1);
             cell_say(q);
             ui.dirty_settings = 1;
             return;
         }
-        if (b == B_X || b == B_Y) {
+        if (b == B_X || b == B_B) { /* gate length longer / shorter */
             int l = SEQ_SHAPE(q, LENGTH);
             synth_set_param(syn, l, synth_get_param(syn, l) + (b == B_X ? 0.05f : -0.05f));
             char v[16];
@@ -699,7 +719,12 @@ void cell_button(int b)
             synth_set_param(syn, on, 1);
             break;
         }
-        case B_Y: synth_set_param(syn, rot, (float)(((int)synth_get_param(syn, rot) + 1) % st)); break;
+        case B_Y: /* the dice: a new random Euclidean pattern, on */
+            if (ui.repeating) return;
+            undo_push("a new pattern");
+            seq_shuffle(q);
+            synth_set_param(syn, on, 1);
+            break;
         default: return;
         }
     }
@@ -822,16 +847,21 @@ static void log_press(int b)
 /* the pages in a ring: PLAY (RAW when it is on), then EDIT's RADIO .. MIX */
 static void page_step(int dir)
 {
-    int n = TAB_COUNT + 1, i = ui.screen == SCR_EDIT ? ui.tab + 1 : 0;
     play_popup_close();
+    int seq[TAB_COUNT + 1], n = 0, i = 0; /* PLAY, then the pages shown */
+    seq[n++] = -1;
+    for (int t = 0; t < TAB_COUNT; t++)
+        if (tab_shown(t)) seq[n++] = t;
+    for (int k = 1; k < n && ui.screen == SCR_EDIT; k++)
+        if (seq[k] == ui.tab) i = k;
     i = (i + dir + n) % n;
-    if (i == 0) ui.screen = raw_on ? SCR_RAW : SCR_PLAY;
-    else ui.screen = SCR_EDIT, ui.tab = i - 1;
+    if (seq[i] < 0) ui.screen = raw_on ? SCR_RAW : SCR_PLAY;
+    else ui.screen = SCR_EDIT, ui.tab = seq[i];
     ui.confirm_delete = 0;
     ui.dirty_settings = 1; /* the page is kept for the next start */
 }
 
-/* START + A. From PLAY: the selected ring's section (RHYTHM for a voice's ring or stutter, CROSS for the cross ones),
+/* START + A. From PLAY: the selected ring's section on RHYTHM,
  * on its first setting. From EDIT: back to PLAY (RAW when it is on), on the ring of a rhythm setting that was selected */
 void play_edit_jump(void)
 {
@@ -850,10 +880,10 @@ void play_edit_jump(void)
     play_popup_toggle(); /* the selected ring's or stage's settings, in a pop-up over PLAY */
 }
 
-/* the selected ring's section on EDIT (RHYTHM for a voice's ring or stutter, CROSS for the cross ones) */
+/* the selected ring's section on EDIT: RHYTHM (the cross rhythm and its stutter at the bottom) */
 void play_edit_page(void)
 {
-    int q = ui.cell, tab = SEQ_VOICE(q) == SEQ_X ? TAB_CROSS : TAB_RHYTHM, want = SEQ_PARAM(q, 0);
+    int q = ui.cell, tab = TAB_RHYTHM, want = SEQ_PARAM(q, 0);
     Grid g;
     build_grid(tab, &g);
     for (int r = 0; r < g.n; r++)
@@ -946,7 +976,7 @@ void on_press(int b)
         if (b == B_L1 && ui.octave > -3) { ui.octave--; set_pitch(); ui.dirty_settings = 1; return; }
         if (b == B_R1 && ui.octave < 3) { ui.octave++; set_pitch(); ui.dirty_settings = 1; return; }
         if (play_popup_open()) { play_popup_button(b); return; }
-        if (ui.macro >= 0) { if (!ui.held[B_L2]) macro_button(b); return; }
+        if (ui.macro >= 0) { if (!ui.held[B_L2] || b == B_Y) macro_button(b); return; }
         if (ui.stage >= 0 && !ui.held[B_L2]) { stage_button(b); return; }
         if (ui.stage >= 0) { /* L2 + Y: mutate the stage; nothing else with L2 there */
             if (b == B_Y) { int ids[10], n = stage_ids(ui.stage, ids); pn_use(&ui.nav, PN_L2); dice_ids(ids, n, stage_say[ui.stage], 0.12f); }
@@ -958,7 +988,7 @@ void on_press(int b)
 
     /* EDIT */
     if (b == B_L1 || b == B_R1) {
-        ui.tab = (ui.tab + (b == B_R1 ? 1 : TAB_COUNT - 1)) % TAB_COUNT;
+        ui.tab = tab_next(ui.tab, b == B_R1 ? 1 : -1);
         ui.confirm_delete = 0, learn_id = -1, ui.dirty_settings = 1;
         return;
     }

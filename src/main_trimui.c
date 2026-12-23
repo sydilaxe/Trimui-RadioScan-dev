@@ -219,6 +219,7 @@ static struct {
     int kind;
 } pads[MAX_PADS];
 static int npads;
+int have_sticks; /* a Brick Pro: PLAY shows what its right stick plays */
 
 /* vendor and product from the GUID (Linux: bytes 4-5 and 8-9, little-endian), which every SDL2 has, unlike
  * SDL_JoystickGetVendor */
@@ -276,6 +277,7 @@ static void open_joysticks(void)
         }
         int kind = pad_kind(j);
         if (npads < MAX_PADS) pads[npads].id = id, pads[npads].kind = kind, npads++;
+        have_sticks |= kind == PAD_MUOS_BRICKPRO;
         fprintf(stderr, "controller %d: %s (%04x:%04x), %d buttons, %d axes, %d hats: %s\n", i,
                 SDL_JoystickName(j), pad_vendor(j), pad_product(j), SDL_JoystickNumButtons(j), SDL_JoystickNumAxes(j),
                 SDL_JoystickNumHats(j), kind >= 0 ? pad_names[kind] : "not read");
@@ -676,7 +678,7 @@ int main(int argc, char **argv)
         if (!strcmp(shot_view, "midi")) ui.tab = TAB_AUDIO, ui.sel[TAB_AUDIO] = AR_MIDI; /* AUDIO at MIDI CLOCK */
         if (!strcmp(shot_view, "voices")) ui.tab = TAB_VOICES, ui.col[TAB_VOICES] = 1, ui.sel[TAB_VOICES] = 3;
         if (!strcmp(shot_view, "engine")) ui.tab = TAB_ENGINE;
-        if (!strcmp(shot_view, "cross")) ui.tab = TAB_CROSS;
+        if (!strcmp(shot_view, "cross")) ui.tab = TAB_ENGINE; /* the cross effects are on ENGINE now */
         if (!strcmp(shot_view, "mod")) ui.tab = TAB_MOD;
         if (!strcmp(shot_view, "mix")) ui.tab = TAB_MIX;
         if (!strcmp(shot_view, "raw")) { /* RAW, partway from A to B */

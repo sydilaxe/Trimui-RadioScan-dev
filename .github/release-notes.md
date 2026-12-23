@@ -15,7 +15,7 @@ RadioScan checks for new releases when it starts and offers to update itself.
 
 **The manual:** `RadioScan-manual.pdf`, attached here, is this version's manual (made from the README).
 
-**New in 1.1: big controls, and simpler pages**
+**New in 1.1: big controls, simpler pages, one button pattern**
 - **Macros**: CHOP (shorter, harder gates, then stutters), DRIFT (tape wobble), DIRT (drive, fold, then crush), AIR
   (echo, space, width) and BLEND (the voices into each other). Each moves many settings at once and plays over the
   top of them, so turning it back to 0 gives your sound back. On PLAY (D-pad down past the stages), on ENGINE, on
@@ -30,6 +30,16 @@ RadioScan checks for new releases when it starts and offers to update itself.
   nothing as things are set (a rhythm's settings while it's off, an LFO's with no destination, the clock-out rows in
   STEREO) are left out until they would.
 - **Mutation (L2 + Y)**: a gentle dice on a stage or section; held, the sound keeps wandering; one undo for the hold.
+- **Fewer pages**: BASIC shows RADIO, VOICES, RHYTHM, ENGINE and SCENES; ALL (A) adds MOD, MIX and AUDIO. The CROSS
+  page is gone: its effects are on ENGINE, its rhythm and stutter at the bottom of RHYTHM.
+- **One button pattern**: X / B more / less, A a switch, Y the dice, L2 the second layer (finer or gentler), START
+  where you are, MENU the app (the README's Controls starts with it). On PLAY's rings this moves three: **Y** is a new
+  random pattern (was L2 + A), **L2 + Y** turns the pattern (was Y), **L2 + X / B** the gate (was L2 + X / Y) and
+  **L2 + A** mutes (was L2 + B). On the macro row, Y rolls the dice and L2 + Y nudges.
+- **Starting points pick stations**: each tunes the voices to the kinds it suits (a voice, music, a sound) from your
+  list, at random; Start Here keeps yours.
+- **Two macros on one stick (Brick Pro)**: on the macro row, the right stick's up / down plays the selected macro and
+  across the one to its right.
 - **Sticks (Brick Pro)**: they nudge what they play, faster the further they're pushed; SPRING BACK or STAY for each
   stick on AUDIO; **L2 + a stick's click** puts back what it moved.
 - HLS stations keep their connection; a station that fails is left for a minute.

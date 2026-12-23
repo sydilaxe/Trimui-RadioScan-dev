@@ -224,23 +224,43 @@ void scene_recall(int k)
 /* The starting points: eight sounds built to show what the macros do, on whatever the voices are playing (they keep
  * the stations). A first start, with no scenes.txt, finds them in the eight scenes; L2 + A on the SCENES page tries
  * them one after another at any time. Each is the defaults and these settings. */
-static const struct { const char *name, *set, *hint; } factory[FACTORY] = {
-    {"Start Here", "", "every macro at 0: sweep each one on PLAY (down past the stages)"},
+static const struct { const char *name, *set, *hint, *kinds; } factory[FACTORY] = {
+    {"Start Here", "", "every macro at 0: sweep each one on PLAY (down past the stages)", ""},
     {"Tape Ghost", "a_gate_on=0 b_gate_on=0 b_engine=3 b_size=900 b_texture=0.6 tone=-0.25 macro_drift=0.7 macro_air=0.45",
-     "sweep DRIFT: from steady to a melting tape"},
+     "sweep DRIFT: from steady to a melting tape", "mm"},
     {"Shortwave Chop", "a_gate_steps=16 a_gate_pulses=9 b_gate_steps=12 b_gate_pulses=5 b_engine=1 a_stut_mode=1 "
-     "b_stut_mode=3 reso=0.5 tone=0.2 macro_chop=0.65 macro_dirt=0.3", "sweep CHOP: from long gates to stutters"},
+     "b_stut_mode=3 reso=0.5 tone=0.2 macro_chop=0.65 macro_dirt=0.3", "sweep CHOP: from long gates to stutters", "vm"},
     {"Numbers Station", "a_gate_on=0 b_gate_on=0 b_engine=2 b_tune=-12 vocode=1 vocode_amt=0.9 bands=3 crush=0.3 "
-     "tone=-0.35 macro_blend=0.55 macro_dirt=0.25 macro_air=0.2", "sweep BLEND: voice A speaking through voice B"},
+     "tone=-0.35 macro_blend=0.55 macro_dirt=0.25 macro_air=0.2", "sweep BLEND: voice A speaking through voice B", "vs"},
     {"Cathedral Radio", "a_gate_on=0 b_gate_on=0 a_engine=3 a_size=1200 a_texture=0.7 b_engine=3 b_size=2000 "
-     "b_texture=0.5 b_tune=-12 echo_level=1.2 macro_air=0.9 macro_drift=0.3", "sweep AIR: from a small room to a nave"},
+     "b_texture=0.5 b_tune=-12 echo_level=1.2 macro_air=0.9 macro_drift=0.3", "sweep AIR: from a small room to a nave", "ms"},
     {"Broken Transmitter", "b_engine=2 reso=0.6 tone=0.3 fold=0.2 a_stut_on=1 a_stut_mode=4 macro_dirt=0.85 macro_chop=0.35",
-     "sweep DIRT: from warm to wrecked"},
+     "sweep DIRT: from warm to wrecked", "vv"},
     {"Two Voices Talk", "a_gate_on=0 b_gate_on=0 b_engine=0 morph=0.2 converse=0.8 macro_blend=0.7 macro_air=0.25",
-     "sweep BLEND: the voices trading the floor"},
+     "sweep BLEND: the voices trading the floor", "vv"},
     {"Glitch Choir", "a_engine=3 b_engine=3 a_gate_steps=16 a_gate_pulses=11 a_stut_mode=5 b_stut_mode=5 a_ratchet=5 "
-     "b_ratchet=4 macro_chop=0.95 macro_air=0.35", "sweep CHOP back down: the glitch settles into a choir"},
+     "b_ratchet=4 macro_chop=0.95 macro_air=0.35", "sweep CHOP back down: the glitch settles into a choir", "ms"},
 };
+
+/* a station of the kind a starting point asks for (v voice, m music, s sound), at random, not dead, not the other
+ * voice's; none of that kind leaves the voice's station as it is */
+static void factory_station(Snap *s, int o, char kind)
+{
+    int cat = kind == 'v' ? CAT_VOICE : kind == 'm' ? CAT_MUSIC : kind == 's' ? CAT_SOUND : -1, n = 0, pick;
+    if (cat < 0) return;
+    for (int pass = 0; pass < 2; pass++) {
+        if (pass) {
+            if (!n) return;
+            pick = rand() % n, n = 0;
+        }
+        for (int i = 0; i < stations.count; i++) {
+            const Station *st = &stations.items[i];
+            if (st->cat != cat || st->dead || !strcmp(st->url, s->url[!o])) continue;
+            if (pass && n == pick) { snprintf(s->url[o], sizeof s->url[o], "%s", st->url); return; }
+            n++;
+        }
+    }
+}
 
 void scene_save(int k)
 {
@@ -448,6 +468,7 @@ void factory_snap(int k, Snap *s)
             if (!strcmp(param_info[i].key, key)) s->p[i] = param_clamp(i, v);
         c += used;
     }
+    for (int o = 0; o < 2 && factory[k].kinds[0]; o++) factory_station(s, o, factory[k].kinds[o]);
 }
 const char *factory_hint(int k) { return factory[k].hint; }
 
