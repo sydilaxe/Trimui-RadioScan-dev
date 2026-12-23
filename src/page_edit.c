@@ -339,13 +339,14 @@ static const char *const ar_names[AR_COUNT] = {"DEVICES", "Output", "Input", "Ou
                                                "Noise Gate", "CLOCK OUT AND MIDI CLOCK", "", "", "", "", "", "", "",
                                                "", "", "RECORDING", "Record", "Rec Stems", "Rec As Station",
                                                "Record Back", "STATIONS", "Check Stations", "Station Lost",
+                                               "STICKS (BRICK PRO)", "Left Stick", "Right Stick",
                                                "MIDI AND LOG", "MIDI Map", "Log"};
 /* the clock-out and MIDI-clock rows are settings (settings.cfg, MIDI learn aside): AR_OUTPUT .. AR_MIDI_OUT_DIV */
 _Static_assert(AR_MIDI_OUT_DIV - AR_OUTPUT == P_MIDI_OUT_DIV - P_OUTPUT, "AUDIO's clock rows follow the params");
 int ar_param(int r) { return r >= AR_OUTPUT && r <= AR_MIDI_OUT_DIV ? P_OUTPUT + (r - AR_OUTPUT) : -1; }
 const char *ar_name(int r) { return ar_param(r) >= 0 ? param_label(ar_param(r), synth_params(syn)) : ar_names[r]; }
 #define AR_VISIBLE 16 /* rows on screen at once: the page scrolls to keep the selected one in view */
-int ar_header(int r) { return r == AR_H_DEV || r == AR_H_LIVE || r == AR_H_CLOCK || r == AR_H_REC || r == AR_H_STATIONS || r == AR_H_MORE; }
+int ar_header(int r) { return r == AR_H_DEV || r == AR_H_LIVE || r == AR_H_CLOCK || r == AR_H_REC || r == AR_H_STATIONS || r == AR_H_STICKS || r == AR_H_MORE; }
 static float in_meter; /* the live input's peak as shown, decaying */
 
 void audio_row_value(int r, char *v, int n)
@@ -409,6 +410,8 @@ void audio_row_value(int r, char *v, int n)
         break;
     case AR_CHECK: check_status(v, n); break;
     case AR_LOST: snprintf(v, n, "%s", ui.lost_hop ? "HOP on to the next" : "WAIT for it"); break;
+    case AR_STICK_L:
+    case AR_STICK_R: snprintf(v, n, "%s", stick_stay[r == AR_STICK_R] ? "STAY where it's left" : "SPRING BACK"); break;
     case AR_MIDIMAP: snprintf(v, n, "%d CCs%s  (A: RadioScan's)", midimap_count(), access(midimap_path, F_OK) ? "" : ", learned"); break;
     case AR_LOG: {
         static const char *const lv[] = {"OFF", "BASIC (every 10 s)", "DETAIL (every second)"};
@@ -503,6 +506,8 @@ void audio_adjust(int r, int dir)
     case AR_REC_STATION: rec_station = !rec_station, live_changed = 0, ui.dirty_settings = 1; break;
     case AR_REC_BACK: rec_back = (rec_back + dir + REC_BACKS) % REC_BACKS, live_changed = 0, ui.dirty_settings = 1; break;
     case AR_LOST: ui.lost_hop = !ui.lost_hop, live_changed = 0, ui.dirty_settings = 1; break;
+    case AR_STICK_L:
+    case AR_STICK_R: stick_stay[r == AR_STICK_R] ^= 1, live_changed = 0, ui.dirty_settings = 1; break;
     default: live_changed = 0;
     }
     if (live_changed) {

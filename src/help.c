@@ -136,6 +136,8 @@ static const char *audio_row_help(int r)
     case AR_REC_STATION: return "A finished recording joins the station list, so a voice can loop or slice it at once.";
     case AR_REC_BACK: return "Keep the last 15, 30 or 60 s heard in memory: a recording starts that far back, with the moment you just heard.";
     case AR_CHECK: return "A: try every station in the background, three at a time. The silent ones are marked DEAD (their own group on RADIO); the next check that hears one clears it.";
+    case AR_STICK_L: return "The Brick Pro's left stick walks the stations (across voice A, up / down voice B), faster the further it's pushed. Let go: SPRING BACK glides the voice back to its own station; STAY keeps the station it was left on. L2 + the stick's click puts the voices back on the stations they had before.";
+    case AR_STICK_R: return "The Brick Pro's right stick moves morph (across) and the filter (up / down), faster the further it's pushed; the crossfader in RAW, the scene morph on SCENES. Let go: SPRING BACK puts them back; STAY leaves the settings where they are (saved, MENU + L1 undoes). L2 + the stick's click puts them back to before the stick moved them.";
     case AR_LOST: return "When a station drops and hasn't come back after three tries: WAIT for it (it's tried every 15 s), or HOP on to the next station of the scan pool.";
     case AR_MIDIMAP: return "The CCs that move the settings (MIDI learn changes them: R2 on a setting). A: RadioScan's own back.";
     case AR_LOG: return "The performance log in log.txt: OFF, BASIC every 10 s, DETAIL every second.";
@@ -151,6 +153,7 @@ static const char *const help_any[] = {
     "SELECT|tap tempo",
     "F1|new patterns on all six rings",
     "F2|dice on the sound",
+    "L2 + stick click|put back what it moved (Brick Pro)",
     "MENU + L1/R1|undo / redo (settings, dice, scenes)",
     "MENU + A|record (again: stop)",
     "MENU + START|clean slate",

@@ -39,7 +39,7 @@ void write_settings(int background)
         int idx = (int)synth_get_param(syn, P_A_STATION + o * OSC_STRIDE);
         if (idx >= 0 && idx < stations.count) n += snprintf(save_buf + n, cap - n, "%c_url=%s\n", 'a' + o, stations.items[idx].url);
     }
-    if (n < cap) n += snprintf(save_buf + n, cap - n, "octave=%d\nrec_stems=%d\nrec_station=%d\nrec_back=%d\nlost_hop=%d\n", ui.octave, rec_stems, rec_station, rec_back, ui.lost_hop);
+    if (n < cap) n += snprintf(save_buf + n, cap - n, "octave=%d\nrec_stems=%d\nrec_station=%d\nrec_back=%d\nlost_hop=%d\nstick_stay_l=%d\nstick_stay_r=%d\n", ui.octave, rec_stems, rec_station, rec_back, ui.lost_hop, stick_stay[0], stick_stay[1]);
     for (int k = recent_count() - 1; k >= 0 && n < cap; k--) /* oldest first, so loading pushes them back in order */
         n += snprintf(save_buf + n, cap - n, "recent=%s\n", recent_url(k));
     if (n < cap) n += snprintf(save_buf + n, cap - n, "raw=%d\nraw_xf=%g\nraw_fade=%d\n", raw_on, raw_xf, ui.raw_fade);
@@ -87,6 +87,7 @@ int load_settings(void)
         if (!strcmp(line_, "rec_station")) { rec_station = atoi(v) != 0; continue; }
         if (!strcmp(line_, "rec_back")) { int k = atoi(v); rec_back = k < 0 ? 0 : k >= REC_BACKS ? REC_BACKS - 1 : k; continue; }
         if (!strcmp(line_, "lost_hop")) { ui.lost_hop = atoi(v) != 0; continue; }
+        if (!strcmp(line_, "stick_stay_l") || !strcmp(line_, "stick_stay_r")) { stick_stay[line_[11] == 'r'] = atoi(v) != 0; continue; }
         if (!strcmp(line_, "recent")) { recent_push(v); continue; }
         if (!strcmp(line_, "raw")) { raw_on = atoi(v) != 0; continue; }
         if (!strcmp(line_, "raw_xf")) { float x = (float)atof(v); raw_xf = x < 0 ? 0 : x > 1 ? 1 : x; continue; }
@@ -184,6 +185,8 @@ static void stations_remap(int (*map)(int, int, int), int a, int b)
         int cur = station_param(o), now = cur >= 0 ? map(cur, a, b) : cur;
         if (ui.tuned[o] >= 0) ui.tuned[o] = map(ui.tuned[o], a, b);
         if (hop_to[o] >= 0) hop_to[o] = map(hop_to[o], a, b);
+        if (stick_home[o] >= 0) stick_home[o] = map(stick_home[o], a, b);
+        if (stick_left_at[o] >= 0) stick_left_at[o] = map(stick_left_at[o], a, b);
         if (ui.pending_station[o] >= 0 && (ui.pending_station[o] = map(ui.pending_station[o], a, b)) < 0)
             ui.pending_station[o] = -2; /* its station went: nothing pending */
         if (cur >= 0 && now < 0) tune_now(o, -1);

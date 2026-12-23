@@ -342,26 +342,51 @@ int joy_test(void)
     jt_axis(0, 4000); /* inside the dead zone */
     jt_axis(1, 0);
     JT_CHECK("left stick sweeps A across, B up / down", sa && sb && sweep[0] == 0.0f && sweep[1] == 0.0f);
-    JT_CHECK("sweep: half the list either way, a station at a time near the centre, held on a boundary",
-             sweep_offset(1, 21, 0) == 10 && sweep_offset(-1, 21, 0) == -10 && sweep_offset(0.3f, 21, 0) == 1 &&
-             sweep_offset(1, 3, 0) == 1 && sweep_offset(0.51f, 21, 2) == 2 && sweep_offset(0.6f, 21, 2) == 4);
-    { /* the right stick plays morph and the filter by hand and springs back, the settings untouched */
+    JT_CHECK("left stick nudges: 6 stations a second pushed all the way, slower pushed less, round the list",
+             fabsf(sweep_nudge(0, 1, 1, 21) - 6) < 1e-4f && fabsf(sweep_nudge(0, -1, 0.5f, 21) + 3) < 1e-4f &&
+                 fabsf(sweep_nudge(0, 0.3f, 1, 21) - 0.54f) < 1e-4f && fabsf(sweep_nudge(20, 1, 1, 21) - 5) < 1e-4f);
+    { /* the right stick nudges morph and the filter: SPRING BACK by hand, the settings untouched; STAY changes them,
+       * L2 + its click puts them back */
         static float in0[512 * 2], out0[512 * 2];
+        float played[4][2];
+        ui.screen = SCR_PLAY;
+        stick_stay[1] = 0;
         synth_set_param(syn, P_MORPH, 0.25f);
         synth_set_param(syn, P_TONE, 0);
         jt_axis(2, 32767), jt_axis(3, -32767);
-        rstick_apply();
-        audio_lock();
-        for (int i = 0; i < 40; i++) synth_process(syn, in0, in0, out0, 512);
-        float m1 = synth_played_param(syn, P_MORPH), t1 = synth_played_param(syn, P_TONE);
-        jt_axis(2, 0), jt_axis(3, 0);
-        rstick_apply();
-        for (int i = 0; i < 40; i++) synth_process(syn, in0, in0, out0, 512);
-        float m0 = synth_played_param(syn, P_MORPH), t0 = synth_played_param(syn, P_TONE);
-        audio_unlock();
-        JT_CHECK("right stick (2, 3) morphs to B and opens the filter, then springs back",
-                 m1 > 0.99f && t1 > 0.99f && fabsf(m0 - 0.25f) < 1e-3f && fabsf(t0) < 1e-3f &&
+        for (int k = 0; k < 4; k++) {
+            if (k == 1) jt_axis(2, 0), jt_axis(3, 0);                /* let go: back */
+            if (k == 2) jt_axis(2, 16384), jt_axis(3, 0);            /* half way across: slower */
+            if (k == 3) jt_axis(2, -32767);                          /* the other way: toward A */
+            rstick_step(k == 0 ? 2.0f : k == 2 ? 0.5f : 1.0f);
+            audio_lock();
+            for (int i = 0; i < 40; i++) synth_process(syn, in0, in0, out0, 512);
+            played[k][0] = synth_played_param(syn, P_MORPH), played[k][1] = synth_played_param(syn, P_TONE);
+            audio_unlock();
+        }
+        jt_axis(2, 0);
+        rstick_step(0);
+        JT_CHECK("right stick SPRING BACK: pushed it moves morph and the filter along, let go they're back",
+                 played[0][0] > 0.99f && played[0][1] > 0.99f && fabsf(played[1][0] - 0.25f) < 1e-3f &&
+                     fabsf(played[1][1]) < 1e-3f && played[2][0] > 0.3f && played[2][0] < 0.4f && played[3][0] < 0.25f &&
                      synth_get_param(syn, P_MORPH) == 0.25f && synth_get_param(syn, P_TONE) == 0);
+        stick_stay[1] = 1;
+        jt_axis(2, 32767);
+        rstick_step(0.5f); /* full push, half a second: a quarter of the way */
+        jt_axis(2, 0);
+        rstick_step(0.1f);
+        float s1 = synth_get_param(syn, P_MORPH);
+        jt_axis(2, 32767);
+        rstick_step(0.2f);
+        jt_axis(2, 0);
+        rstick_step(0.1f);
+        float s2 = synth_get_param(syn, P_MORPH);
+        Uint32 t = SDL_GetTicks();
+        button(B_L2, 1, t), button(B_F2, 1, t), button(B_F2, 0, t), button(B_L2, 0, t);
+        float s3 = synth_get_param(syn, P_MORPH);
+        JT_CHECK("right stick STAY: the setting stays where it's left, L2 + its click (F2) puts it back",
+                 fabsf(s1 - 0.5f) < 1e-3f && fabsf(s2 - 0.6f) < 1e-3f && fabsf(s3 - 0.25f) < 1e-3f);
+        stick_stay[1] = 0;
         synth_set_param(syn, P_MORPH, 0);
     }
     { /* hold MENU: the audio pop-up, over any page; its release doesn't quit; B closes it; MENU + START isn't a tap */
@@ -1606,6 +1631,31 @@ int feature_test(void)
                    station_param(0) == 0);
     hop_to[0] = -1;
     synth_set_param(syn, P_HOP, HOP_NOW);
+
+    /* the left stick STAY: the station it's left on becomes the voice's own; L2 + its click puts the old one back */
+    for (int o = 0; o < 2; o++) st[o] = stream_create(audio_rate), st_next[o] = stream_create(audio_rate);
+    synth_set_param(syn, P_A_STATION, 0);
+    synth_set_param(syn, P_B_STATION, 1);
+    ui.tuned[0] = 0, ui.tuned[1] = 1, ui.pending_station[0] = ui.pending_station[1] = -2;
+    stick_stay[0] = 1;
+    Uint32 lt = 100000;
+    sweep[0] = 1;
+    logic_update(lt), logic_update(lt + 50), logic_update(lt + 100), logic_update(lt + 150), logic_update(lt + 200);
+    int walked = station_param(0) == 0; /* still the voice's own while pushed */
+    sweep[0] = 0;
+    logic_update(lt + 250);
+    int stayed = station_param(0) == 1; /* 0.2 s at full push: a station on */
+    Uint32 t = SDL_GetTicks();
+    button(B_L2, 1, t), button(B_F1, 1, t), button(B_F1, 0, t), button(B_L2, 0, t);
+    ok &= ft_check("left stick STAY: the station it's left on stays, L2 + its click (F1) puts it back",
+                   walked && stayed && station_param(0) == 0 && station_param(1) == 1);
+    stick_stay[0] = 0;
+    sweep[0] = 1;
+    logic_update(lt + 300), logic_update(lt + 400);
+    sweep[0] = 0;
+    logic_update(lt + 450);
+    ok &= ft_check("left stick SPRING BACK: let go, the voice's station is its own again", station_param(0) == 0);
+    for (int o = 0; o < 2; o++) stream_destroy(st[o]), stream_destroy(st_next[o]), st[o] = st_next[o] = NULL;
 
     /* recording: the mix and the stems, sample for sample, then a station */
     rec_stems = 1, rec_station = 1;

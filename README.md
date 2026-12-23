@@ -12,7 +12,7 @@ This is the TrimUI port of the Miyoo Mini Plus version ([Miyoo-RadioScan-dev](ht
 the same instrument and the same sound, on SDL2, with the 640x480 pages scaled 1.6x to fill the Brick's 1024x768
 screen. What's new on the TrimUI: half the Miyoo's audio delay, a USB audio interface takes over the output while
 it's plugged in and its **input becomes a live feed** a voice can play like a station, MIDI learn, and the Brick
-Pro's sticks sweep the stations and play morph and the filter by hand. The sound, MIDI, clock and Brick link are
+Pro's sticks walk the stations and move morph and the filter, springing back or staying where they're left. The sound, MIDI, clock and Brick link are
 [brickio](https://github.com/sydilaxe/Brickio-dev), shared with Columbia Street, Jaffedrone and Conduit. Settings and
 station lists from the Miyoo load as they are.
 
@@ -240,6 +240,7 @@ shows its pattern briefly, like `A  E(5,8) >2  1/8`.
 | R2 + L1 / R1 / SELECT | dice: new rhythms / new sound / hop both stations |
 | F1 | new Euclidean patterns on all six rings (each stays on or off as it was) |
 | F2 | dice on every voice and engine setting (as R2 + R1) |
+| L2 + F1 / F2 | Brick Pro: put back what the left / right stick moved (L2 + the stick's click; see [the sticks](#brick-pro-the-sticks)) |
 | L1 / R1 | pitch down / up an octave (LOOP, WAVE and GRAIN voices) |
 | SELECT | tap tempo |
 | START | start / stop (any screen; see below) |
@@ -270,7 +271,7 @@ the selected one (hold L2 for fine steps), Y rolls the dice on its section (MENU
 | X / B | the selected setting up / down (held: it keeps going); hold L2 for fine steps |
 | tap L2 | grab a fresh slice for the voice of the selected setting (both when it isn't a voice setting) |
 | Y | roll the dice on the selected section (one column's: voice A's or voice B's) |
-| F1 / F2 | new Euclidean patterns / dice on the sound, as on PLAY |
+| F1 / F2 | new Euclidean patterns / dice on the sound, as on PLAY (L2 + F1 / F2: put back what a stick moved) |
 | SELECT | tap tempo |
 | START | start / stop |
 | START + A | back to PLAY (on the ring of the rhythm setting that's selected) |
@@ -312,7 +313,8 @@ output to the input, A measures the round trip. Then the live input (see [Live i
 (see [Clock out](#clock-out-mono--clock)), then MIDI Clock, Start/Stop, Start Out, In Div and Out Div (see
 [USB MIDI](#usb-midi)). **RECORDING**: Record (A), Rec Stems, Rec As Station and Record Back (see
 [Recording](#recording)). **STATIONS**: Check Stations (A: try every station, see the RADIO page) and Station Lost
-(WAIT or HOP, see "When a station drops"). X / B change a row too, as Right / Left. **MIDI Map** shows how many CCs are mapped (A: RadioScan's own
+(WAIT or HOP, see "When a station drops"). **STICKS (BRICK PRO)**: Left Stick and Right Stick, SPRING BACK or
+STAY (see [the sticks](#brick-pro-the-sticks)). X / B change a row too, as Right / Left. **MIDI Map** shows how many CCs are mapped (A: RadioScan's own
 again) and **Log** sets `log.txt`'s level. Lines under the rows say what runs: DUPLEX or DIRECT, the hardware's
 format, real-time priority, dropouts, and the Brick leading over the link. The page scrolls: a mark at the right
 edge shows there are rows above or below.
@@ -405,8 +407,8 @@ start from the downbeat starts it again from step 1. Each recall can be undone (
 choose the scenes (X / B step through the saved ones), **MORPH** is how far from one to the other (X / B, L2 for
 fine steps; A jumps to the other end), and **MORPH CC** the MIDI CC that plays it from any page (CC 1, the mod wheel,
 by default): X / B step it to a CC no setting has (or OFF), R2 learns it from a knob as on a setting. It's kept in
-`midimap.txt` with the settings' CCs (a setting that learns its CC takes it over). On the Brick Pro, the right stick across moves it while the SCENES page is up (as far and
-as fast as it's pushed; it stays where it's left). Each setting is on its way from one scene's value to the other's
+`midimap.txt` with the settings' CCs (a setting that learns its CC takes it over). On the Brick Pro, the right stick across moves it while the SCENES page is up (faster the further it's pushed;
+it springs back or stays as AUDIO's Right Stick says). Each setting is on its way from one scene's value to the other's
 (a rate or size in even steps of its curve, a count rounded); a choice, the octave and each voice's station change
 over at half-way (the station as a hop). The morph is played, not stored: its first move is one undo step (MENU + L1
 brings back the sound from before it), and its moves after that make none until something else changes.
@@ -473,19 +475,27 @@ when the output is set to mono + clock.
 
 ### Brick Pro: the sticks
 
-The left stick sweeps the stations by hand, like turning a tuning dial: **left / right for voice A, up / down for
-voice B** (right and down go further down the station list, as on the RADIO page). The further you push, the further
-from the voice's own station it goes, up to half the list either way; a light push moves a station at a time, and
-the name of the station under the stick shows as you sweep. Rest the stick on one and the voice crossfades into it
-once it is playing (sweeping straight past doesn't connect to every station on the way). Let go and the voice glides
-back to its own station. It is radio scan played by hand: it takes over from a voice's RADIO SCAN LFO while pushed,
-works on every screen including RAW, and nothing it does is saved.
+Both sticks **nudge**: pushed, a stick moves what it plays along its whole range, faster the further you push it,
+and the centre means "no change". What happens when you let go is yours to choose on the AUDIO page (**STICKS**,
+kept in `settings.cfg`): **SPRING BACK** (the default) or **STAY**, for each stick. **L2 + a stick's click** puts
+back what that stick moved, to where it was before the stick moved it (in STAY that is from before the first push,
+unless you changed the setting another way since).
 
-The right stick plays the sound by hand and springs back when you let go: **left / right morphs toward voice A /
-voice B, up / down opens / closes the filter**. Pushed all the way it takes morph or the filter to the end of its
-range, from wherever the setting and any LFO have it; let go and it glides back. Your settings don't change and
-nothing it does is saved. The centre of PLAY shows the morph as it plays. In RAW, left / right moves the crossfader
-the same way, springing back to where you left the fader.
+The left stick walks the stations, like turning a tuning dial: **left / right for voice A, up / down for voice B**
+(right and down go further down the station list, as on the RADIO page). Pushed all the way it walks six stations a
+second, a light push one now and then, round the list (all stations, or the favourites by VOICES' Scan Among); the
+name of the station under the stick shows as you walk. Rest the stick on one and the voice crossfades into it once
+it is playing (walking straight past doesn't connect to every station on the way). Let go and, on SPRING BACK, the
+voice glides back to its own station: it is radio scan played by hand, and nothing is saved. On STAY the station
+you let go on becomes the voice's own. It takes over from a voice's RADIO SCAN LFO while pushed and works on every
+screen, RAW included.
+
+The right stick: **left / right moves morph toward voice A / voice B, up / down opens / closes the filter**. Pushed
+all the way it goes from one end of the range to the other in two seconds. On SPRING BACK it plays them by hand
+over the top of the settings and any LFO, and glides back when you let go: your settings don't change and nothing
+is saved. On STAY it changes the settings themselves: they stay where you leave them, are saved, and MENU + L1
+undoes them like any change. The centre of PLAY shows the morph as it plays. In RAW, left / right moves the
+crossfader; on the SCENES page (with a morph to play), the scene morph.
 
 Clicking the sticks does F1 (left) and F2 (right): the Brick Pro's controller numbers its clicks where the Brick's
 F1 and F2 are.
