@@ -183,7 +183,7 @@ enum { MG_A, MG_B, MG_FX, MG_MASTER, MG_COUNT };
 enum { AR_H_DEV, AR_OUT, AR_IN, AR_OUTPAIR, AR_INPAIR, AR_MC, AR_BUFFER, AR_LATENCY, AR_H_LIVE,
        AR_GAIN, AR_INMODE, AR_HUM, AR_LOWCUT, AR_GATE, AR_H_CLOCK, AR_OUTPUT, AR_CLK_SIDE, AR_CLK_PPQN, AR_CLK_PULSE,
        AR_MIDI, AR_MIDI_START, AR_MIDI_START_OUT, AR_MIDI_IN_DIV, AR_MIDI_OUT_DIV, AR_H_REC, AR_REC, AR_REC_STEMS,
-       AR_REC_STATION, AR_REC_BACK, AR_H_STATIONS, AR_CHECK, AR_LOST, AR_H_MORE, AR_MIDIMAP, AR_LOG, AR_COUNT };
+       AR_REC_STATION, AR_REC_BACK, AR_H_STATIONS, AR_CHECK, AR_LOST, AR_H_STICKS, AR_STICK_L, AR_STICK_R, AR_H_MORE, AR_MIDIMAP, AR_LOG, AR_COUNT };
 
 /* ================================================================== input
  * The buttons, as SDL sees them: MustardOS's "muOS-Keys" controller, numbered as in MustardOS's own controller maps
@@ -408,14 +408,19 @@ extern const SyncClock sync_clock;
 extern const MidiClock midi_clock;
 extern float sweep[2];
 extern float rstick[2];
+extern int stick_stay[2];  /* AUDIO's Left / Right Stick: SPRING BACK (0) or STAY (1), settings.cfg */
+extern int stick_home[2];  /* each voice's station before the left stick moved it (L2 + click goes back), -1 none */
+extern int stick_left_at[2]; /* the station the left stick last left a voice on (STAY) */
 
 int sc_mode(void);
 void clock_latency(float seconds);
 void tap_tempo(void);
 void rstick_apply(void);
+void rstick_step(float secs);
 void leds_try(int brickpro, const char *why);
 void leds_update(void);
-int sweep_offset(float x, int n, int off);
+float sweep_nudge(float pos, float x, float secs, int m);
+void stick_reset(int which);
 void logic_update(Uint32 now);
 
 /* ------------------------------------------------------------------ src/midimap.c: USB MIDI: the CC map, MIDI learn, notes */
