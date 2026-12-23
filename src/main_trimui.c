@@ -5,6 +5,7 @@
  * main_trimui.c: the platform layer: the keyboard's buttons, the screen (presentation), SDL's input (MustardOS's
  * "muOS-Keys" controller, the Brick Pro's sticks), setup and main. What the files share is in app.h. */
 #include "app.h"
+#include "shown.h"
 
 /* ================================================================== buttons */
 
@@ -61,6 +62,7 @@ static void make_texture(void)
     if (tex) SDL_SetTextureBlendMode(tex, SDL_BLENDMODE_NONE); /* copied as it is, alpha and all (the pixels are opaque) */
 }
 
+static int tex_whole = 1; /* the texture is new, or its last upload failed: all of the picture goes up */
 static void screen_rebuild(int renderer, const char *why)
 {
     if (tex) SDL_DestroyTexture(tex);
@@ -71,6 +73,7 @@ static void screen_rebuild(int renderer, const char *why)
         make_renderer();
     }
     make_texture();
+    tex_whole = 1;
     last_rebuild = SDL_GetTicks();
     perf_log("SCREEN", "%s made again (%s)%s%s", renderer ? "renderer and picture" : "picture", why,
              tex ? "" : ": failed, ", tex ? "" : SDL_GetError());
@@ -112,18 +115,29 @@ static void present(void)
         screen_rebuild(screen_reset == 2, "SDL reset it");
         screen_reset = 0;
     }
-    int bad = !tex || SDL_UpdateTexture(tex, NULL, screen->pixels, screen->pitch) < 0;
-    if (ren) {
-        SDL_SetRenderDrawColor(ren, 0, 0, 0, 255);
-        SDL_RenderClear(ren);
-        bad |= !tex || SDL_RenderCopyEx(ren, tex, NULL, &dst_rect, rotate, NULL, SDL_FLIP_NONE) < 0;
-        SDL_RenderPresent(ren);
-    } else
-        bad = 1;
-    if (bad) {
-        if (draw_fails++ < 5) perf_log("SCREEN", "drawing failed: %s", SDL_GetError());
-        /* at most once a second: the texture first, then everything */
-        if (SDL_GetTicks() - last_rebuild > 1000) screen_rebuild(draw_fails > 2 || !ren, "drawing failed");
+    /* sent only if it changed, except through the screen wake and its rebuild, and every 2 s in case the display lost it */
+    static uint32_t shown[SCREEN_W * SCREEN_H];
+    static Uint32 shown_at;
+    const uint32_t *fb = screen->pixels; /* (32 bits, SCREEN_W wide: no padding) */
+    Uint32 now = SDL_GetTicks();
+    int y0, y1, whole = tex_whole || frames < SCREEN_WAKE_FRAME + SCREEN_REBUILD_AFTER + 10 || now - shown_at > 2000;
+    if (shown_rows(shown, fb, SCREEN_W, SCREEN_H, whole, &y0, &y1)) {
+        shown_at = now;
+        SDL_Rect rows = {0, y0, SCREEN_W, y1 - y0 + 1};
+        int bad = !tex || SDL_UpdateTexture(tex, &rows, fb + y0 * SCREEN_W, SCREEN_W * 4) < 0;
+        if (ren) {
+            SDL_SetRenderDrawColor(ren, 0, 0, 0, 255);
+            SDL_RenderClear(ren);
+            bad |= !tex || SDL_RenderCopyEx(ren, tex, NULL, &dst_rect, rotate, NULL, SDL_FLIP_NONE) < 0;
+            SDL_RenderPresent(ren);
+        } else
+            bad = 1;
+        if (bad) {
+            if (draw_fails++ < 5) perf_log("SCREEN", "drawing failed: %s", SDL_GetError());
+            /* at most once a second: the texture first, then everything */
+            if (SDL_GetTicks() - last_rebuild > 1000) screen_rebuild(draw_fails > 2 || !ren, "drawing failed");
+        }
+        tex_whole = bad;
     }
     if (++frames == SCREEN_WAKE_FRAME) screen_wake();
     /* the wake has finished (it runs twice, a second apart): the renderer is made again in case the display took its
