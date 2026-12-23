@@ -48,8 +48,9 @@ numbers are ones MIDI leaves free. While another unit leads by Wi-Fi sync, it se
 The table is RadioScan's own map. **MIDI learn** changes it: on a setting of VOICES, RHYTHM, ENGINE, MOD or MIX,
 press R2 and move a knob, and that CC is the setting's (its only one; a CC another setting had is taken from it). R2
 again cancels; X while learning leaves the setting with no CC. The map is kept in `midimap.txt` in the app folder, a
-line `cc <number> <setting>` for each CC (the settings' names as in `settings.cfg`); it is the whole map, so a CC not
-in it does nothing. **AUDIO → MIDI Map** (A), or deleting the file, puts the table below back. The **scene morph**
+line `cc <number> <setting>` for each CC (the settings' names as in `settings.cfg`), and `nocc <setting>` for one of
+the table's settings given no CC; it is the whole map, so a CC not in it does nothing, except that a setting of the
+table the file never names (one a newer version added, like the macros' 75-79) gets its CC where that CC is free. **AUDIO → MIDI Map** (A), or deleting the file, puts the table below back. The **scene morph**
 is in the map too (`scene_morph`, the mod wheel by default): on the SCENES page's MORPH CC, X / B step it to a CC no
 setting has, and R2 learns it as on a setting.
 

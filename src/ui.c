@@ -406,18 +406,7 @@ static const int stage_main[5] = {P_CROSS_LEVEL, P_TONE, P_FOLD, P_ECHO, P_SPACE
 
 static void cell_say(int q);
 /* a stage's settings (0 cross .. 4 space): the ones Y's dice and L2 + Y's mutation move */
-static int stage_ids(int s, int *ids)
-{
-    static const int all[5][6] = {{P_VOCODE, P_VOCODE_AMT, P_FM, P_RING, P_MORPH, P_CONVERSE},
-                                  {P_TONE, P_RESO, P_LOW, P_HIGH, -1},
-                                  {P_DRIVE, P_FOLD, P_CRUSH, -1},
-                                  {P_ECHO, -1},
-                                  {P_SPACE, P_WIDTH, -1}};
-    int n = 0;
-    while (n < 6 && all[s][n] >= 0) ids[n] = all[s][n], n++;
-    return n;
-}
-static const char *const stage_say[5] = {"cross stage", "filter", "shape", "echo", "space"};
+static const char *const stage_say[5] = {"the cross stage", "the filter", "the shape", "the echo", "the space"};
 
 /* L2 + Y: a nudge to every setting of what's selected, an eighth of their range at most (held: again and again,
  * so the sound wanders off by itself), one undo for the whole hold */
@@ -425,7 +414,7 @@ static void mutate(const int *ids, int n, const char *what)
 {
     if (!ui.repeating) undo_push("the mutation");
     synth_randomize(syn, ids, n, 0.12f);
-    if (!ui.repeating) toast("mutating the %s (hold L2 + Y to keep going)", what);
+    if (!ui.repeating) toast("mutating %s (hold L2 + Y to keep going)", what);
     ui.dirty_settings = 1;
 }
 
@@ -479,14 +468,7 @@ static void stage_button(int b)
     case B_DOWN: ui.macro = s, ui.stage = -1; macro_button(B_NONE); return; /* the macros, under the stages */
     case B_X: case B_B: adjust_param(stage_main[s], b == B_X ? 1 : -1); break;
     case B_A: toast("START + A: this stage's settings"); return;
-    case B_Y: {
-        int ids[6], n = stage_ids(s, ids);
-        undo_push("the dice");
-        synth_randomize(syn, ids, n, 1.0f);
-        toast("rolled the dice on the %s", stage_say[s]);
-        ui.dirty_settings = 1;
-        return;
-    }
+    case B_Y: { int ids[10], n = stage_ids(s, ids); dice_ids(ids, n, stage_say[s], 1.0f); return; }
     default: return;
     }
     char v[32];
@@ -725,25 +707,36 @@ void cell_button(int b)
     ui.dirty_settings = 1;
 }
 
-void dice_section(float amount)
+void dice_ids(const int *ids, int n, const char *name, float amount)
+{
+    if (n <= 0) return;
+    if (amount < 1.0f) { mutate(ids, n, name); return; }
+    undo_push("the dice");
+    synth_randomize(syn, ids, n, 1.0f);
+    toast("rolled the dice on %s", name);
+    ui.dirty_settings = 1;
+}
+
+void edit_follow(int id)
 {
     Grid g;
     build_grid(ui.tab, &g);
-    int row = ui.sel[ui.tab], c = ui.col[ui.tab];
-    if (!g.n) return;
-    grid_fix_sel(&g, &row, &c);
-    int start = row, end = row;
-    while (start > 0 && g.id[start - 1][c] != ROW_HEADER) start--;
-    while (end + 1 < g.n && g.id[end + 1][c] != ROW_HEADER) end++;
-    int ids[64], k = 0;
-    for (int i = start; i <= end && k < 64; i++)
-        if (g.id[i][c] >= 0) ids[k++] = g.id[i][c];
-    const char *name = start > 0 && g.hdr[start - 1][c] && g.hdr[start - 1][c][0] ? g.hdr[start - 1][c] : "section";
-    if (amount < 1.0f) { mutate(ids, k, name); return; }
-    undo_push("the dice");
-    synth_randomize(syn, ids, k, 1.0f);
-    toast("rolled the dice on %s", name);
-    ui.dirty_settings = 1;
+    grid_seek(&g, id, &ui.sel[ui.tab], &ui.col[ui.tab]);
+}
+
+void dice_section(float amount)
+{
+    int id = selected_param(), ids[64];
+    if (id < 0) return;
+    const char *name;
+    Grid g;
+    int all = grid_all;
+    grid_all = 1; /* the whole section, hidden rows too */
+    build_grid(ui.tab, &g);
+    grid_all = all;
+    int n = grid_section_of(&g, id, ids, 64, &name); /* (sets name first) */
+        dice_ids(ids, n, name, amount);
+    edit_follow(id);
 }
 
 /* EDIT: the voice the selected setting belongs to, or -1 (both) */
@@ -956,7 +949,7 @@ void on_press(int b)
         if (ui.macro >= 0) { if (!ui.held[B_L2]) macro_button(b); return; }
         if (ui.stage >= 0 && !ui.held[B_L2]) { stage_button(b); return; }
         if (ui.stage >= 0) { /* L2 + Y: mutate the stage; nothing else with L2 there */
-            if (b == B_Y) { int ids[6], n = stage_ids(ui.stage, ids); pn_use(&ui.nav, PN_L2); mutate(ids, n, stage_say[ui.stage]); }
+            if (b == B_Y) { int ids[10], n = stage_ids(ui.stage, ids); pn_use(&ui.nav, PN_L2); dice_ids(ids, n, stage_say[ui.stage], 0.12f); }
             return;
         }
         cell_button(b);
@@ -1017,11 +1010,7 @@ void on_press(int b)
         int id = selected_param();
         ui.advanced = !ui.advanced;
         ui.dirty_settings = 1;
-        Grid g; /* the cursor stays on its setting, if it's still there */
-        build_grid(ui.tab, &g);
-        for (int r = 0; r < g.n && id >= 0; r++)
-            for (int c = 0; c < 2; c++)
-                if (g.id[r][c] == id) ui.sel[ui.tab] = r, ui.col[ui.tab] = c;
+        edit_follow(id); /* the cursor stays on its setting, if it's still there */
         toast(ui.advanced ? "ALL settings (A: just the main ones)" : "BASIC: the main settings (A: all of them)");
         return;
     }
@@ -1029,7 +1018,7 @@ void on_press(int b)
     if (b == B_Y && ui.repeating) return;
     if ((b == B_X || b == B_B) && ui.tab != TAB_MIX) { /* the settings pages: X up, B down */
         int id = selected_param();
-        if (id >= 0) adjust_param(id, b == B_X ? 1 : -1);
+        if (id >= 0) adjust_param(id, b == B_X ? 1 : -1), edit_follow(id); /* rows may have come or gone */
         return;
     }
     if (b == B_A && ui.tab == TAB_MIX) { /* mute the voice of the selected control */

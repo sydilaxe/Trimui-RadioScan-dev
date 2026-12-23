@@ -1227,6 +1227,23 @@ int ui_test(void)
         synth_set_param(syn, P_OUTPUT, OUT_MONO_CLOCK);
         clk &= !ar_hidden(AR_CLK_PPQN);
         ok &= ui_check("AUDIO: the clock rows only with MONO + CLOCK", clk);
+        { /* rows that come with a change: the cursor stays on its setting; the dice reach the hidden ones */
+            int tab = ui.tab, adv = ui.advanced, scr = ui.screen, all = grid_all;
+            ui.tab = TAB_MOD, ui.advanced = 0, grid_all = 0, ui.screen = SCR_EDIT;
+            synth_set_param(syn, P_A_LFO1_DEST, 0);
+            edit_follow(P_A_LFO1_DEST);
+            int on = selected_param() == P_A_LFO1_DEST;
+            on_press(B_X); /* OFF to a destination: wave, rate, sync, depth appear above it */
+            int kept = on && synth_params(syn)[P_A_LFO1_DEST] != 0 && selected_param() == P_A_LFO1_DEST;
+            synth_set_param(syn, P_A_LFO1_DEST, 0);
+            edit_follow(P_A_LFO1_DEST);
+            float d0 = synth_params(syn)[P_A_LFO1_DEPTH];
+            int rolled = 0;
+            for (int k = 0; k < 8 && !rolled; k++) dice_section(1.0f), rolled = synth_params(syn)[P_A_LFO1_DEPTH] != d0;
+            ok &= ui_check("a change that brings rows keeps the cursor on its setting; the dice roll hidden rows too",
+                           kept && rolled && selected_param() >= 0);
+            ui.tab = tab, ui.advanced = adv, ui.screen = scr, grid_all = all;
+        }
 #undef ON_GRID
         ui.advanced = 0;
         grid_all = 1;
@@ -2037,6 +2054,22 @@ int feature_test(void)
             midimap_load();
             ok &= ft_check("scene morph CC: an older midimap.txt gets the mod wheel; an old morph_cc a setting had: none",
                            wheel && midimap_cc_of(MIDI_MORPH) < 0 && midi_map[2] == P_RESO);
+            /* a midimap.txt from before the macros gets CCs 75-79; one whose CHOP was given "no CC" keeps none */
+            midimap_reset();
+            midimap_assign(P_RESO, 2); /* now there's a file */
+            mf = fopen(midimap_path, "r");
+            got = mf ? fread(was, 1, sizeof was - 1, mf) : 0, k = 0;
+            if (mf) fclose(mf);
+            was[got] = 0;
+            for (char *l = strtok(was, "\n"); l; l = strtok(NULL, "\n"))
+                if (!strstr(l, "macro_")) k += (size_t)snprintf(kept + k, sizeof kept - k, "%s\n", l);
+            if ((mf = fopen(midimap_path, "w"))) fputs(kept, mf), fclose(mf);
+            midimap_load();
+            int macros = midimap_cc_of(P_M_CHOP) == 75 && midimap_cc_of(P_M_BLEND) == 79 && midi_map[2] == P_RESO;
+            midimap_assign(P_M_CHOP, -1);
+            midimap_load();
+            ok &= ft_check("MIDI map: an older midimap.txt gets the macros' CCs; a macro given no CC keeps none",
+                           macros && midimap_cc_of(P_M_CHOP) < 0 && midimap_cc_of(P_M_DRIFT) == 76);
         }
         midimap_reset();
         scn.morph_from = 0, scn.morph_to = 1;

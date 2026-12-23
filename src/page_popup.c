@@ -11,29 +11,41 @@ int play_popup_open(void) { return open_; }
 void play_popup_close(void) { open_ = 0; }
 
 /* the settings of a stage: the ones on it, and its MIX return */
-static void stage_grid(Grid *g, int s)
-{
-    static const char *const names[5] = {"CROSS", "FILTER", "SHAPE", "ECHO", "SPACE"};
-    static const int ids[5][6] = {
+static const int stage_on[5][6] = {
         {P_VOCODE, P_VOCODE_AMT, P_BANDS, P_FM, P_FM_DIR, -1},
         {P_TONE, P_RESO, P_LOW, P_HIGH, -1},
         {P_DRIVE, P_FOLD, P_CRUSH, -1},
         {P_ECHO, -1},
         {P_SPACE, P_WIDTH, -1},
-    };
-    static const int more[5][4] = {
+};
+static const int stage_more[5][4] = {
         {P_RING, P_MORPH, P_CONVERSE, P_CROSS_LEVEL},
         {P_SHAPE_LEVEL, -1},
         {P_SHAPE_LEVEL, -1},
         {P_ECHO_LEVEL, -1},
         {P_SPACE_LEVEL, P_VOLUME, -1},
-    };
+};
+static int stage_level(int id) { return id == P_CROSS_LEVEL || id == P_SHAPE_LEVEL || id == P_ECHO_LEVEL || id == P_SPACE_LEVEL || id == P_VOLUME; }
+
+/* what the dice and mutation move on a stage: its settings, not the MIX levels */
+int stage_ids(int s, int *ids)
+{
+    int n = 0;
+    for (int i = 0; i < 6 && stage_on[s][i] >= 0; i++) ids[n++] = stage_on[s][i];
+    for (int i = 0; i < 4 && stage_more[s][i] >= 0; i++)
+        if (!stage_level(stage_more[s][i])) ids[n++] = stage_more[s][i];
+    return n;
+}
+
+static void stage_grid(Grid *g, int s)
+{
+    static const char *const names[5] = {"CROSS", "FILTER", "SHAPE", "ECHO", "SPACE"};
     grid_put(g, 0, ROW_HEADER, names[s]);
-    for (int i = 0; i < 6 && ids[s][i] >= 0; i++)
-        if (param_shown(ids[s][i])) grid_put(g, 0, ids[s][i], NULL);
+    for (int i = 0; i < 6 && stage_on[s][i] >= 0; i++)
+        if (param_shown(stage_on[s][i])) grid_put(g, 0, stage_on[s][i], NULL);
     grid_put(g, 1, ROW_HEADER, s == 0 ? "" : "MIX");
-    for (int i = 0; i < 4 && more[s][i] >= 0; i++)
-        if (param_shown(more[s][i])) grid_put(g, 1, more[s][i], NULL);
+    for (int i = 0; i < 4 && stage_more[s][i] >= 0; i++)
+        if (param_shown(stage_more[s][i])) grid_put(g, 1, stage_more[s][i], NULL);
     grid_level(g);
 }
 
@@ -118,23 +130,21 @@ void play_popup_button(int b)
         if (c != col) { col = c; grid_fix_sel(&g, &sel, &col); }
         return;
     }
-    if (b == B_X || b == B_B) {
-        int id = play_popup_param();
-        if (id >= 0) adjust_param(id, b == B_X ? 1 : -1);
-        return;
+    int id = g.id[sel][col];
+    if (b == B_X || b == B_B) adjust_param(id, b == B_X ? 1 : -1);
+    if (b == B_Y) { /* the dice on the selected section, hidden rows too */
+        int ids[64];
+        const char *name;
+        int all = grid_all;
+        grid_all = 1;
+        popup_grid(&g, t, sizeof t);
+        grid_all = all;
+        int n = grid_section_of(&g, id, ids, 64, &name); /* (sets name first) */
+        dice_ids(ids, n, name, 1.0f);
     }
-    if (b == B_Y) { /* the dice on the selected section */
-        int start = sel, end = sel;
-        while (start > 0 && g.id[start - 1][col] != ROW_HEADER) start--;
-        while (end + 1 < g.n && g.id[end + 1][col] != ROW_HEADER) end++;
-        int ids[64], k = 0;
-        for (int i = start; i <= end && k < 64; i++)
-            if (g.id[i][col] >= 0) ids[k++] = g.id[i][col];
-        undo_push("the dice");
-        synth_randomize(syn, ids, k, 1.0f);
-        const char *name = start > 0 && g.hdr[start - 1][col] && g.hdr[start - 1][col][0] ? g.hdr[start - 1][col] : "section";
-        toast("rolled the dice on %s", name);
-        ui.dirty_settings = 1;
+    if (b == B_X || b == B_B || b == B_Y) { /* rows may have come or gone: the cursor stays on its setting */
+        popup_grid(&g, t, sizeof t);
+        grid_seek(&g, id, &sel, &col);
     }
 }
 

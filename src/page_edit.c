@@ -149,6 +149,31 @@ void grid_fix_sel(const Grid *g, int *row, int *col)
         }
 }
 
+/* the cursor put back on setting id after rows came or went (a change, A's BASIC / ALL); unchanged if it's gone */
+void grid_seek(const Grid *g, int id, int *row, int *col)
+{
+    for (int r = 0; r < g->n && id >= 0; r++)
+        for (int c = 0; c < 2; c++)
+            if (g->id[r][c] == id) { *row = r, *col = c; return; }
+}
+
+/* the settings of the section that holds id (its column, between headings) and the section's name: g is built with
+ * grid_all set, so the dice and mutation reach what BASIC or idle rows hide */
+int grid_section_of(const Grid *g, int id, int *ids, int max, const char **name)
+{
+    int row = -1, c = 0;
+    grid_seek(g, id, &row, &c);
+    *name = "section";
+    if (row < 0) return 0;
+    int start = row, end = row, k = 0;
+    while (start > 0 && g->id[start - 1][c] != ROW_HEADER) start--;
+    while (end + 1 < g->n && g->id[end + 1][c] != ROW_HEADER) end++;
+    for (int i = start; i <= end && k < max; i++)
+        if (g->id[i][c] >= 0) ids[k++] = g->id[i][c];
+    if (start > 0 && g->hdr[start - 1][c] && g->hdr[start - 1][c][0]) *name = g->hdr[start - 1][c];
+    return k;
+}
+
 /* the setting a row's label shows, shortened where the column's heading already says it (RHYTHM A: "Steps") */
 static const char *grid_label(int id, const float *p)
 {

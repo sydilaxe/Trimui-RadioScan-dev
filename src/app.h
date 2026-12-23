@@ -249,6 +249,9 @@ void adjust_param(int id, int dir);
 void raw_update(Uint32 now);
 void cell_button(int b);
 void dice_section(float amount); /* Y: the dice (1) on the selected section; L2 + Y: a mutation (0.12) */
+int stage_ids(int s, int *ids); /* a stage's settings (not its MIX levels), at most 10 */
+void dice_ids(const int *ids, int n, const char *name, float amount); /* the same on a list of settings */
+void edit_follow(int id); /* the EDIT cursor back on setting id after rows came or went */
 extern const char *const macro_names[MACROS];
 void edit_nav(int b);
 void play_edit_jump(void);
@@ -286,6 +289,8 @@ int param_idle(int id);        /* does nothing as things are set (a rhythm off, 
 void draw_grid(const Grid *gp, int *sel, int *col, int *scroll, int gx, int gy, int colw, int rows);
 void draw_param_full(int id, int x, int y, int chars);
 void grid_fix_sel(const Grid *g, int *row, int *col);
+void grid_seek(const Grid *g, int id, int *row, int *col);
+int grid_section_of(const Grid *g, int id, int *ids, int max, const char **name);
 int ar_param(int r);
 const char *ar_name(int r);
 void audio_row_value(int r, char *v, int n);
