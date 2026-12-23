@@ -185,8 +185,6 @@ static void stations_remap(int (*map)(int, int, int), int a, int b)
         int cur = station_param(o), now = cur >= 0 ? map(cur, a, b) : cur;
         if (ui.tuned[o] >= 0) ui.tuned[o] = map(ui.tuned[o], a, b);
         if (hop_to[o] >= 0) hop_to[o] = map(hop_to[o], a, b);
-        if (stick_home[o] >= 0) stick_home[o] = map(stick_home[o], a, b);
-        if (stick_left_at[o] >= 0) stick_left_at[o] = map(stick_left_at[o], a, b);
         if (ui.pending_station[o] >= 0 && (ui.pending_station[o] = map(ui.pending_station[o], a, b)) < 0)
             ui.pending_station[o] = -2; /* its station went: nothing pending */
         if (cur >= 0 && now < 0) tune_now(o, -1);

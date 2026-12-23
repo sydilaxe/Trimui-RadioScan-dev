@@ -73,19 +73,15 @@ static int bio_recv(void *ctx, unsigned char *buf, size_t len)
     return r; /* 0 = EOF */
 }
 
-static void tls_free_session(struct TlsSession *t)
+static void tls_free(HttpConn *c)
 {
+    struct TlsSession *t = c->tls;
+    if (!t) return;
     mbedtls_ssl_free(&t->ssl);
     mbedtls_ssl_config_free(&t->conf);
     mbedtls_ctr_drbg_free(&t->drbg);
     mbedtls_entropy_free(&t->entropy);
     free(t);
-}
-
-static void tls_free(HttpConn *c)
-{
-    if (!c->tls) return;
-    tls_free_session(c->tls);
     c->tls = NULL;
 }
 
@@ -297,14 +293,16 @@ static int open_once(HttpConn *c, const char *url, int want_icy, char *err, size
         if (c->tls) mbedtls_ssl_set_bio(&c->tls->ssl, c, bio_send, bio_recv, NULL);
         reused = 1;
     } else {
-        if (k) http_keep_close(k);
+        if (k) { /* this server's connection is the one kept from now on */
+            http_keep_close(k);
+            snprintf(k->host, sizeof k->host, "%s", host);
+            k->port = port, k->secure = tls;
+        }
         c->fd = tcp_connect(host, port, err, errlen);
         if (c->fd < 0) return -1;
         if (tls && tls_start(c, host, err, errlen)) return -1;
     }
     c->keep = k != NULL;
-    snprintf(c->host, sizeof c->host, "%s", host);
-    c->port = port, c->secure = tls;
 
     char req[4600];
     int len = snprintf(req, sizeof req,
@@ -360,6 +358,7 @@ static int open_follow(HttpConn *c, const char *url, int want_icy, char *err, si
     volatile int *af = c->abort_flag;
     int av = c->abort_value;
     snprintf(cur, sizeof cur, "%s", url);
+    int retried = 0;
     for (int hop = 0; hop < 6; hop++) {
         memset(c, 0, sizeof *c);
         c->fd = -1;
@@ -367,11 +366,10 @@ static int open_follow(HttpConn *c, const char *url, int want_icy, char *err, si
         c->abort_flag = af;
         c->abort_value = av;
         int r = open_once(c, cur, want_icy, err, errlen, k);
-        if (r == -2) { /* the kept connection had gone: once more, on a new one */
+        if (r == -2 && !retried) { /* the kept connection had gone: once more, on a new one */
             http_close(c);
-            memset(c, 0, sizeof *c);
-            c->fd = -1, c->abort_flag = af, c->abort_value = av;
-            r = open_once(c, cur, want_icy, err, errlen, k);
+            retried = 1, hop--;
+            continue;
         }
         if (r) { http_close(c); return -1; }
         if (c->status >= 300 && c->status < 400 && c->location[0]) {
@@ -407,25 +405,18 @@ void http_keep_init(HttpKeep *k)
 
 void http_keep_close(HttpKeep *k)
 {
-    if (k->tls) {
-        HttpConn t; /* the TLS session's sends go through a connection: this one, for its goodbye */
-        memset(&t, 0, sizeof t);
-        t.fd = k->fd;
-        mbedtls_ssl_set_bio(&k->tls->ssl, &t, bio_send, bio_recv, NULL);
-        mbedtls_ssl_close_notify(&k->tls->ssl);
-        tls_free_session(k->tls);
-        k->tls = NULL;
-    }
-    if (k->fd >= 0) close(k->fd);
-    k->fd = -1;
+    HttpConn t; /* closed as a connection: the TLS session's goodbye goes through one */
+    memset(&t, 0, sizeof t);
+    t.fd = k->fd, t.tls = k->tls;
+    if (t.tls) mbedtls_ssl_set_bio(&t.tls->ssl, &t, bio_send, bio_recv, NULL);
+    http_close(&t);
+    k->fd = -1, k->tls = NULL;
 }
 
 void http_done(HttpConn *c, HttpKeep *k)
 {
-    if (k && c->keep && c->reusable && c->eof && c->buf_pos >= c->buf_len && c->fd >= 0) {
-        http_keep_close(k);
-        k->fd = c->fd, k->tls = c->tls, k->port = c->port, k->secure = c->secure;
-        snprintf(k->host, sizeof k->host, "%s", c->host);
+    if (k && c->keep && c->reusable && (c->eof || c->body_left == 0) && c->buf_pos >= c->buf_len && c->fd >= 0) {
+        k->fd = c->fd, k->tls = c->tls; /* open_once set k's host, port and secure */
         c->fd = -1, c->tls = NULL;
         return;
     }
@@ -457,13 +448,15 @@ long http_fetch(const char *url, char **out, long max_bytes, char *err, size_t e
 
 long http_read_all(HttpConn *c, char **out, long max_bytes, int *broken)
 {
-    long cap = 65536, len = 0;
+    /* a body of a stated length is read into one buffer of that size; else it grows from 64 KB */
+    int sized = c->content_length >= 0 && !c->chunked;
+    long cap = sized ? (c->content_length < max_bytes ? c->content_length : max_bytes) : 65536, len = 0;
     char *b = malloc(cap + 1);
     *out = NULL, *broken = 0;
     if (!b) return -1;
     for (;;) {
         if (len == cap) {
-            if (cap >= max_bytes) break;
+            if (sized || cap >= max_bytes) break;
             cap *= 2;
             char *nb = realloc(b, cap + 1);
             if (!nb) break;

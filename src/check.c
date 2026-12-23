@@ -63,8 +63,7 @@ void check_toggle(void)
 /* the verdict on a station: dead or alive (and what it was heard as) */
 static void verdict(int k, int alive, int fmt, const char *why)
 {
-    int i = slot[k].idx;
-    if (i >= stations.count || strcmp(stations.items[i].url, slot[k].url)) i = stations_find_url(&stations, slot[k].url);
+    int i = stations_find_url_hint(&stations, slot[k].url, &slot[k].idx);
     checked++;
     if (i >= 0) {
         Station *s = &stations.items[i];

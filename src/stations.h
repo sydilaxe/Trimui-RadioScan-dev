@@ -38,7 +38,7 @@ int category_from_text(const char *s);     /* "voice"/"music"/"sound" (or genre 
 void stations_remove(StationList *l, int idx);
 int stations_find_url(const StationList *l, const char *url);
 /* the same, first trying *hint (where it was found last time) and keeping where it's found there: one compare while
- * the list stays as it is, a search after it moved */
+ * the list stays as it is, a search after it moved (hint NULL: just the search) */
 int stations_find_url_hint(const StationList *l, const char *url, int *hint);
 /* stations shipped after the user's stations.txt was made (an update never replaces that file): `path`'s stations
  * that aren't in the list already join it, once for each set the file names ("# set=N"); the set done is kept in
