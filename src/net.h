@@ -49,7 +49,7 @@ void http_close(HttpConn *c);
 /* http_open through k: the connection k holds if it's to the same server (one fresh try if it was closed meanwhile),
  * else a new one. Finish with http_done, which gives the connection back to k when it can serve another request. */
 void http_keep_init(HttpKeep *k);
-int http_open_keep(HttpConn *c, HttpKeep *k, const char *url, char *err, size_t errlen);
+int http_open_keep(HttpConn *c, HttpKeep *k, const char *url, int want_icy, char *err, size_t errlen);
 void http_done(HttpConn *c, HttpKeep *k);
 void http_keep_close(HttpKeep *k);
 /* The rest of an open connection's body into a malloc'd NUL-terminated buffer (max_bytes at most): its length, or -1

@@ -347,9 +347,9 @@ int http_open(HttpConn *c, const char *url, int want_icy, char *err, size_t errl
     return open_follow(c, url, want_icy, err, errlen, NULL);
 }
 
-int http_open_keep(HttpConn *c, HttpKeep *k, const char *url, char *err, size_t errlen)
+int http_open_keep(HttpConn *c, HttpKeep *k, const char *url, int want_icy, char *err, size_t errlen)
 {
-    return open_follow(c, url, 0, err, errlen, k);
+    return open_follow(c, url, want_icy, err, errlen, k);
 }
 
 static int open_follow(HttpConn *c, const char *url, int want_icy, char *err, size_t errlen, HttpKeep *k)

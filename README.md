@@ -369,6 +369,8 @@ connected again by itself, after 1, 2, 4 and 8 s and then every 15 s, saying `Re
 while what it had buffered (up to six seconds) plays on. **AUDIO → Station Lost** decides what happens if it doesn't
 come back: **WAIT** for it (the default), or **HOP** on to the next station of the scan pool that isn't marked dead
 after three tries (about 7 s), as a station hop (in time by Station Hop), and the one after if that won't play.
+A station that won't play or keeps dropping, a voice's own or one radio scan tried, is left alone for a minute by
+radio scan, the hops and Station Lost.
 
 **Checking the stations (AUDIO → Check Stations, or L2 + X on RADIO):** every station is tried in the background,
 three at a time, while the voices play on: one that gets as far as playing is alive (and its format is noted), one

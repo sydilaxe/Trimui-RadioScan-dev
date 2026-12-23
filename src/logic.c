@@ -315,6 +315,11 @@ static void lost_hop(Uint32 now)
     static Uint32 last[2];
     for (int o = 0; o < 2; o++) {
         int cur = ui.tuned[o], m = pool_size();
+        /* the voice's own station failed (or keeps dropping): radio scan, hops and Station Lost leave it a minute,
+         * as they do a station they tried that wouldn't play */
+        if (cur >= 0 && cur < stations.count && (stream_state(st[o]) == ST_ERROR || stream_drops(st[o]) >= 3) &&
+            !station_wont_play(cur, now))
+            stations.items[cur].wont_until = (now + 60000) | 1;
         if (stream_drops(st[o]) < 3) continue;
         if (!ui.lost_hop || cur < 0 || cur >= stations.count || cur != station_param(o) || xf_state[o] || hop_to[o] >= 0 ||
             m < 2 || now - last[o] < 5000)

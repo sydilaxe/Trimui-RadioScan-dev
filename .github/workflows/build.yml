@@ -158,13 +158,13 @@ jobs:
             grep -q "OSC A: Playing HLS" t/hls.txt
             grep -q "OSC A: station format HLS" t/hls.txt
           done
-          # the segments come over kept connections (keep-alive: the first request, the playlists, the segments), not one each
+          # the segments come over kept connections (keep-alive: the playlists, the segments), not one each
           read r0 c0 < <(curl -s http://127.0.0.1:8765/hls/stats)
           printf 'HLS|http://127.0.0.1:8765/hls/aac.m3u8|music\n' > t/stations.txt
           RADIOSCAN_DIR=t ./build/desktop/radioscan --render 8 t/hls.wav > /dev/null 2>&1
           read r1 c1 < <(curl -s http://127.0.0.1:8765/hls/stats)
           echo "HLS: $((r1 - r0)) requests over $((c1 - c0)) connections"
-          test $((r1 - r0)) -ge 8 && test $((c1 - c0)) -le 3
+          test $((r1 - r0)) -ge 8 && test $((c1 - c0)) -le 2
           # a live list over 16 KB is read whole and played from its live end; a recording's list plays once
           printf 'Long|http://127.0.0.1:8765/hls/long.m3u8|music\n' > t/stations.txt
           RADIOSCAN_DIR=t ./build/desktop/radioscan --render 4 t/hls.wav 2>&1 | tee t/hls.txt
