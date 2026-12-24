@@ -99,4 +99,4 @@ it to each release beside the .muxapp. The README is the manual, so keep it true
 
 The app updates itself from the latest GitHub release of this repo (`src/update.c`, HTTPS through the Mbed TLS in
 `third_party/mbedtls`). Releases are built as the version in their tag (`make VERSION=x.y.z`); `RS_VERSION` in
-`src/update.h` is only the version of untagged builds.
+`src/update.h` is the version of untagged builds, and must be the tag's version before a release (CI checks).
