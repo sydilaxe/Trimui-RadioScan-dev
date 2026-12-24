@@ -3,7 +3,7 @@
 #endif
 #include "stream.h"
 #include "interp.h"
-#include "net.h"
+#include "https.h"
 #include "decode.h"
 #include "hls.h"
 #include "mbedtls/aes.h"
@@ -231,9 +231,10 @@ static long fetch_all(Stream *s, HttpKeep *k, const char *url, int gen, unsigned
 {
     HttpConn c;
     memset(&c, 0, sizeof c);
-    c.abort_flag = &s->generation;
-    c.abort_value = gen;
-    if (http_open_keep(&c, k, url, 0, err, errlen)) return -1;
+    c.opt.abort_flag = &s->generation;
+    c.opt.abort_value = gen;
+    c.opt.lenient = 1; /* a station: played even if its server can't be checked */
+    if (http_open_keep(&c, k, url, err, errlen)) return -1;
     int broken;
     long len = http_read_all(&c, (char **)out, max, &broken);
     http_done(&c, k);
@@ -424,9 +425,10 @@ static void play_url_kept(Stream *s, const char *start_url, int gen, HttpKeep *f
     for (int depth = 0;; depth++) {
         set_status(s, ST_CONNECTING, "Connecting...");
         memset(&c, 0, sizeof c);
-        c.abort_flag = &s->generation;
-        c.abort_value = gen;
-        if (http_open_keep(&c, first, url, 1, err, sizeof err)) {
+        c.opt.abort_flag = &s->generation;
+        c.opt.abort_value = gen;
+        c.opt.lenient = c.opt.icy = 1;
+        if (http_open_keep(&c, first, url, err, sizeof err)) {
             fail(s, 0, "%s", err);
             return;
         }

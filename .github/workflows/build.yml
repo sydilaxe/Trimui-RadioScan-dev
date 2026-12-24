@@ -61,7 +61,7 @@ jobs:
           if objdump -T build/trimui/radioscan | grep -o "GLIBC_[0-9.]*" | sort -uV | awk -F'[_.]' '$2 > 2 || ($2 == 2 && $3 > 28)' | grep .; then
             echo "::error::the binary needs a glibc newer than 2.28"; exit 1
           fi
-          strings build/trimui/radioscan | grep -qx "/RadioScan-mustardos.muxapp"
+          strings build/trimui/radioscan | grep -qx "RadioScan-mustardos.muxapp"
           # the app folder in "RadioScan/", with mux_launch.sh, wake_screen.sh and the list glyph
           # (the self-updater needs the CA bundle for HTTPS, and VERSION for install.sh)
           m=build/RadioScan-mustardos.muxapp
@@ -222,7 +222,7 @@ jobs:
           cp LICENSE rel/RadioScan/LICENSE.txt && cp third_party/faad2/COPYING rel/RadioScan/LICENSE-faad2.txt
           echo 9.9.9 > rel/RadioScan/VERSION
           (cd rel && zip -qr RadioScan-mustardos.muxapp RadioScan)
-          python3 tools/fake_github.py rel --port 8767 --tag v9.9.9 --asset RadioScan-mustardos.muxapp &
+          python3 lib/brickio/tools/fake_github.py rel --port 8767 --tag v9.9.9 --asset RadioScan-mustardos.muxapp &
           for i in $(seq 1 30); do curl -s -o /dev/null http://127.0.0.1:8767/latest.json && break; sleep 1; done
           # without its CA certificates the updater can't tell whose server it is: HTTPS must not open at all
           mkdir -p nocert

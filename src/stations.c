@@ -2,7 +2,7 @@
 #define _GNU_SOURCE
 #endif
 #include "stations.h"
-#include "net.h"
+#include "https.h"
 #include "dsp.h"
 #include "safefile.h"
 
@@ -390,7 +390,8 @@ int directory_search(int kind, const char *query, StationList *out, char *err, i
         char url[800];
         snprintf(url, sizeof url, "%s%s", i < 0 ? custom : rb_servers[i], path);
         char *body = NULL;
-        long n = http_fetch(url, &body, 4 << 20, e, sizeof e);
+        const HttpOpt opt = {.lenient = 1}; /* (a list of stations, nothing that is run) */
+        long n = http_fetch(url, &opt, &body, 4 << 20, e, sizeof e);
         if (n > 0) {
             int c = parse_stations(body, out);
             free(body);

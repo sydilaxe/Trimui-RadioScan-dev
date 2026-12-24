@@ -6,7 +6,7 @@ version (sydilaxe/Miyoo-RadioScan-dev) the way Columbia Street and Jaffedrone we
 (sydilaxe/Trimui-Columbiastreet-dev, sydilaxe/Trimui-Jaffedrone-dev).
 
 `make` cross-compiles `build/trimui/radioscan` with zig (aarch64, glibc 2.28) against a stand-in for the device's
-SDL2 (`tools/mksdlstub.py`; the headers are in `third_party/SDL2-2.30.9-headers`). `make package` zips it as
+SDL2 (`lib/brickio/tools/mksdlstub.py`; the headers are in `third_party/SDL2-2.30.9-headers`). `make package` zips it as
 `build/RadioScan-mustardos.muxapp`, the only package built, holding the app folder (`Apps/RadioScan` in this repo)
 as `RadioScan/` plus `mustardos/` (`mux_launch.sh`; `wake_screen.sh`, run through `RS_SCREEN_WAKE` once the window is
 up, as the Brick Pro's screen can stay dark on MustardOS; the list glyph). One build serves all three devices. Only
@@ -70,7 +70,7 @@ needs Wi-Fi the whole time: it sets `RS_WIFI=1` before `ua_pin` and never calls 
 however `main` ends (it is also registered with `atexit`): the driver's safety net counts a run that never gets
 there as a crash and turns the driver off (`driver-off.txt`). Everything else (the synth in `src/dsp.c` with `src/hold.c` (a moment held as a spectrum, for Freeze As) and `src/pads.c` (finding the words and hits, pad files), streams, stations, Wi-Fi sync, the updater) is shared with
 the Miyoo version: keep it the same so changes can be carried across in either direction. HLS (`src/hls.c`: playlists, the TS demuxer; `stream.c` fetches the
-segments over kept connections (one for the playlists, one for the segments and keys), `net.c`'s `http_open_keep`, AES-128 through Mbed TLS) and reconnecting are in the shared stream code too. The stream decoders (`src/decode.c`: minimp3,
+segments over kept connections (one for the playlists, one for the segments and keys), brickio's `http_open_keep` (`https.c`; a station's connection is `lenient`, the updater's never), AES-128 through Mbed TLS) and reconnecting are in the shared stream code too. The stream decoders (`src/decode.c`: minimp3,
 faad2 for AAC, stb_vorbis and libopus for Ogg, with its own ADTS and Ogg page readers) came after the split from the
 Miyoo version, with the GPL-3.0-or-later license faad2 brings (`LICENSE`); the decoder libraries are in
 `third_party/` (faad2's `libfaad`, the decoder sources of Opus listed in `third_party/opus/SOURCES`, `stb_vorbis.c`),
@@ -92,13 +92,13 @@ Pro's lights. The audio callback only calls
 
 When you change a control or a screen, update the README's Controls section and the footer hints in `src/page_play.c` and `src/page_edit.c`.
 When you change the input code, keep `radioscan --joytest` passing (it covers MustardOS's numbering too). When you change the updater or the package
-layout, run the self-update test from the workflow (it serves the .muxapp with `tools/fake_github.py`).
+layout, run the self-update test from the workflow (it serves the .muxapp with `lib/brickio/tools/fake_github.py`).
 
 `make manual` (`tools/mkmanual.py`: python's `markdown`, printed by headless Chrome) turns README.md's sections for
 players, with `docs/MIDI.md` after them, into `build/RadioScan-manual.pdf`; CI builds it on every run and attaches
 it to each release beside the .muxapp. The README is the manual, so keep it true to what the app does.
 
-The app updates itself from the latest GitHub release of this repo (`src/update.c`, HTTPS through the Mbed TLS in
+The app updates itself from the latest GitHub release of this repo (brickio's `appupdate`, told by `src/update.c`; HTTPS through the Mbed TLS in
 `third_party/mbedtls`). Releases are built as the version in their tag (`make VERSION=x.y.z`); `RS_VERSION` in
 `src/update.h` is the version of untagged builds, and must be the tag's version before a release (CI checks).
 

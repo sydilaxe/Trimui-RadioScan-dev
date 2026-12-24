@@ -375,7 +375,7 @@ other choices are kept in `audio.txt` for the next time; `RS_TUNE`, `RS_DRIVER` 
 `launch.sh` still win. A tap of MENU is still the first half of quitting, now when it's let go.
 
 <!-- brickio popup-rows: this text is brickio's (docs/popup-rows.md), the same in every app; change it there -->
-**CLOCK, USB MIDI and IPAD USB** are rows of the audio pop-up that show only when they apply:
+**CLOCK, USB MIDI, IPAD USB and BRICK AUDIO** are rows of the audio pop-up that show only when they apply:
 
 - **CLOCK**, for an interface with more than one clock source, such as the MCHStreamer: INTERNAL (its own) or ADAT
   (the clock on its ADAT input). **CLOCK ... NOT LOCKED** comes up when the chosen one has no signal: with ADAT, the
@@ -385,17 +385,33 @@ other choices are kept in `audio.txt` for the next time; `RS_TUNE`, `RS_DRIVER` 
 - **IPAD USB** joins an iPad to the Brick's **bottom** USB-C port, with nothing to install on the iPad:
   - **RECORD**: the iPad records the app. Choose the Brick as the input in AUM, GarageBand or another audio app. The
     app plays on through its own output too.
+  - **RECORD 4 CH** and **RECORD 8 CH**, in the apps with a ROUTING page: the iPad records outputs 1-4 or 1-8, each on
+    its own, as ROUTING sends them, even with a stereo interface. That one plays outputs 1-2 only: a part sent to 3-4
+    is heard there only if ROUTING keeps it in the mix.
   - **SAMPLE**: what the iPad plays is the app's input, in place of the interface's. Choose the Brick as the iPad's
     output.
+  - **SAMPLE 4 CH** and **SAMPLE 8 CH**, in the apps with a ROUTING page: the iPad's channels are inputs 1-4 or 1-8,
+    each one for ROUTING to pick, in place of the interface's inputs of those numbers. In AUM, send tracks to the
+    Brick's outputs 1-2, 3-4 and so on.
   - MIDI goes both ways in either. Sound goes one way at a time, which is the port's limit.
   - The row says **plug in the iPad** until the iPad is there, then **iPad connected**. It is OFF each time the app
     starts. The clock link between Bricks uses the same port, so an app that has one stops following over it until
     this is OFF again.
   - Tried on a Brick Pro; not yet on a Brick or Brick Hammer.
+- **BRICK AUDIO** plays one Brick into another, over the cable of the clock link: a powered USB hub in the **top** port
+  of the Brick that sends, and the **bottom** port of the Brick that listens in that hub.
+  - **SEND**: the app's output goes to every Brick listening. The app plays on through its own output too.
+  - **LISTEN**: the other Brick's sound is the app's input, in place of the interface's.
+  - The row says **link a Brick** until the other one is there, then the name of its app. Both need the same sample
+    rate; the row says so when they differ, and nothing is played until they agree.
+  - It is OFF each time the app starts. LISTEN and IPAD USB use the same port: turning one on turns the other off.
+  - Not yet tried on two Bricks.
 
 CLOCK and USB MIDI are kept for each interface, in `audio.txt`: `clock@<vendor:product>=internal` or `=adat`, and
 `midi@<vendor:product>=off`.
 <!-- end brickio popup-rows -->
+
+RadioScan has no BRICK AUDIO row: it takes another Brick's sound by itself, as the BRICK LINK feed.
 
 **RADIO page:** the list can be shown four ways, changed with **L2 + left / right** and kept in `settings.cfg`:
 **AS LISTED** (the order in `stations.txt`; left / right move a page), **BY KIND** (VOICE, MUSIC, SOUND, OTHER),
@@ -894,7 +910,8 @@ pressed and `RS_JOYMAP=F1=..,F2=..` moves them.
 | `src/logic.c` | Tempo, Wi-Fi sync, radio scan, the Brick Pro's sticks and lights, run once a frame |
 | `src/midimap.c`, `src/midi.c` | The CC map and MIDI learn; USB MIDI on brickio |
 | `src/app.h` | What the files above share |
-| `src/dsp.c`, `src/hold.c`, `src/pads.c`, `src/stream.c`, `src/stations.c`, `src/net.c`, `src/update.c` | The synth, its held moment, the pad cutter, the streams, the station list, HTTP(S) and the updater, shared with the Miyoo version |
+| `src/dsp.c`, `src/hold.c`, `src/pads.c`, `src/stream.c`, `src/stations.c` | The synth, its held moment, the pad cutter, the streams and the station list, shared with the Miyoo version |
+| `src/update.c` | Self-update: which release is RadioScan's and which files are yours; the rest is brickio's `appupdate` and `https` (the stations' HTTP too) |
 | `src/route.c`, `src/ringleds.c` | The routing (brickio's routing page); the Brick Pro's lights |
 | `src/main_test.c` | `--render` and the test modes CI runs |
 | `lib/brickio/` | The TrimUI apps' shared USB audio, MIDI, clock, link and log (a copy; see above) |
@@ -946,7 +963,7 @@ interface's channels silent, the old `multichannel` settings read into the page,
 the audio thread and its dip, and that OFF gives exactly the same samples as the stereo path before it.
 
 `radioscan --update [--force]` checks for a newer release and installs it into `RADIOSCAN_DIR`, the way the app
-does. `tools/fake_github.py` serves a local zip as GitHub's latest release, redirect and all; point
+does. `lib/brickio/tools/fake_github.py` serves a local zip as GitHub's latest release, redirect and all; point
 `RS_UPDATE_API` at it (`http://127.0.0.1:8766/latest.json`) to test an update without publishing one.
 
 CI runs all of these on every push.
