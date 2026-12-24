@@ -43,6 +43,7 @@ int param_idle(int id)
     }
     if (f == P_A_OSC_MIX && !(int)p[base + P_A_OSC]) return 1;
     if ((id == P_VOCODE_AMT || id == P_BANDS) && !(int)p[P_VOCODE]) return 1;
+    if ((id == P_STR_CHORD || id == P_STR_RING) && p[P_STRINGS] < 0.001f) return 1;
     if (id == P_FM_DIR && p[P_FM] < 0.001f) return 1;
     for (int k = 0; k < FOLLOWERS; k++)
         if ((id == FOLLOW_P(k, DEPTH) || id == FOLLOW_P(k, SPEED)) && !(int)p[FOLLOW_P(k, DEST)]) return 1;
@@ -53,7 +54,7 @@ int param_idle(int id)
 /* the settings only ADVANCED shows: the finer ones, the second LFOs */
 static int param_advanced(int id)
 {
-    static const short adv[] = {P_A_DIR, P_A_FOCUS, P_A_PAN, P_A_DRIVE, P_A_OSC, P_A_OSC_MIX, P_A_FREEZE,
+    static const short adv[] = {P_A_DIR, P_A_FOCUS, P_A_PAN, P_A_DRIVE, P_A_OSC, P_A_OSC_MIX, P_A_FREEZE, P_A_FREEZE_AS,
                                 P_A_ATTACK, P_A_RELEASE, P_A_CHANCE, P_A_STUT_ROT, P_A_STUT_CHANCE,
                                 P_FADE, P_HOP, P_BANDS, P_FM_DIR, P_LOW, P_HIGH, P_WIDTH, P_ROOT, P_SCAN_POOL,
                                 P_F1_SPEED, P_F2_SPEED};
@@ -119,6 +120,7 @@ void build_grid(int tab, Grid *g)
         grid_section(g, 0, "CROSS", P_VOCODE, P_CONVERSE, PAGE_ENGINE);
         grid_section(g, 0, "SHAPE", P_TONE, P_CRUSH, PAGE_ENGINE);
         grid_section(g, 1, "SPACE", P_ECHO, P_WIDTH, PAGE_ENGINE);
+        grid_section(g, 1, "STRINGS", P_STRINGS, P_STR_RING, PAGE_ENGINE);
         if (param_shown(P_ROOT)) grid_section(g, 1, "KEY", P_ROOT, P_ROOT, PAGE_ENGINE);
         grid_section(g, 1, "MACROS", P_M_CHOP, P_M_BLEND, PAGE_ENGINE);
         grid_level(g);

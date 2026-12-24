@@ -11,9 +11,9 @@ int play_popup_open(void) { return open_; }
 void play_popup_close(void) { open_ = 0; }
 
 /* the settings of a stage: the ones on it, and its MIX return */
-static const int stage_on[5][6] = {
+static const int stage_on[5][8] = {
         {P_VOCODE, P_VOCODE_AMT, P_BANDS, P_FM, P_FM_DIR, -1},
-        {P_TONE, P_RESO, P_LOW, P_HIGH, -1},
+        {P_TONE, P_RESO, P_LOW, P_HIGH, P_STRINGS, P_STR_CHORD, P_STR_RING, -1},
         {P_DRIVE, P_FOLD, P_CRUSH, -1},
         {P_ECHO, -1},
         {P_SPACE, P_WIDTH, -1},
@@ -31,7 +31,7 @@ static int stage_level(int id) { return id == P_CROSS_LEVEL || id == P_SHAPE_LEV
 int stage_ids(int s, int *ids)
 {
     int n = 0;
-    for (int i = 0; i < 6 && stage_on[s][i] >= 0; i++) ids[n++] = stage_on[s][i];
+    for (int i = 0; i < 8 && stage_on[s][i] >= 0; i++) ids[n++] = stage_on[s][i];
     for (int i = 0; i < 4 && stage_more[s][i] >= 0; i++)
         if (!stage_level(stage_more[s][i])) ids[n++] = stage_more[s][i];
     return n;
@@ -41,7 +41,7 @@ static void stage_grid(Grid *g, int s)
 {
     static const char *const names[5] = {"CROSS", "FILTER", "SHAPE", "ECHO", "SPACE"};
     grid_put(g, 0, ROW_HEADER, names[s]);
-    for (int i = 0; i < 6 && stage_on[s][i] >= 0; i++)
+    for (int i = 0; i < 8 && stage_on[s][i] >= 0; i++)
         if (param_shown(stage_on[s][i])) grid_put(g, 0, stage_on[s][i], NULL);
     grid_put(g, 1, ROW_HEADER, s == 0 ? "" : "MIX");
     for (int i = 0; i < 4 && stage_more[s][i] >= 0; i++)
@@ -54,7 +54,7 @@ static void popup_grid(Grid *g, char *title, int n)
 {
     memset(g, 0, sizeof *g);
     if (ui.stage >= 0) {
-        static const char *const t[5] = {"the cross stage", "the filter", "drive, fold, crush", "the echo", "the space"};
+        static const char *const t[5] = {"the cross stage", "the filter and the strings", "drive, fold, crush", "the echo", "the space"};
         snprintf(title, n, "%s", t[ui.stage]);
         stage_grid(g, ui.stage);
         return;

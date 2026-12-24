@@ -35,11 +35,12 @@ RECENT, find and moving stations), `src/check.c` (the station check), `src/gfx.c
 `src/logic.c` (tempo, Wi-Fi sync, radio scan, the sticks and lights), `src/midimap.c` (the CC map and learn),
 `src/scenes.c` (snapshots, undo / redo with the single-setting watcher, the eight scenes, their sequence and the scene
 morph, `scenes.txt`, and the eight starting points that show off the macros), `src/page_scenes.c` (the
-SCENES page), `src/page_popup.c` (PLAY's settings pop-up, START + A), `src/help.c` (help, MENU + Y, laid out as
+SCENES page), `src/page_popup.c` (PLAY's settings pop-up, START + A), `src/page_pads.c` (the
+eight pads: cutting and keeping them, `pads/1.wav` to `8.wav`, and their pop-up, START + X), `src/help.c` (help, MENU + Y, laid out as
 Jaffedrone's: the selection and what it does, then the buttons; and the question before quitting), `src/rec.c`
 (recording to WAV, and Record Back's ring: the callback only copies into lock-free rings, a writer thread writes the
 files) and `src/main_test.c` (`--render` and the test modes; `--featuretest` covers undo (single settings
-too), scenes on the bar, the sequence, the morph, freeze, hops, favourites, the macros, the input followers, mutation and the starting points, recording and Record Back, the pop-ups,
+too), scenes on the bar, the sequence, the morph, freeze, the held moment, the pads, the strings, hops, favourites, the macros, the input followers, mutation and the starting points, recording and Record Back, the pop-ups,
 the RADIO views, find, moves and the station check, HLS's playlists and TS, help and quit). A function or variable stays `static` unless another file uses it.
 The 640x480
 pages are drawn into a software surface as on the Miyoo and scaled to the screen with an SDL2 renderer; the TrimUI's
@@ -67,7 +68,7 @@ for the app run only, never the test modes) also starts brickio's audio mode (`t
 driver (`kdrv`, `snd-usb-audio-bk.ko` from `lib/brickio/kmod`, shipped in the package beside the binary). RadioScan
 needs Wi-Fi the whole time: it sets `RS_WIFI=1` before `ua_pin` and never calls `ua_wifi(0)`. `ua_stop` must run
 however `main` ends (it is also registered with `atexit`): the driver's safety net counts a run that never gets
-there as a crash and turns the driver off (`driver-off.txt`). Everything else (the synth in `src/dsp.c`, streams, stations, Wi-Fi sync, the updater) is shared with
+there as a crash and turns the driver off (`driver-off.txt`). Everything else (the synth in `src/dsp.c` with `src/hold.c` (a moment held as a spectrum, for Freeze As) and `src/pads.c` (finding the words and hits, pad files), streams, stations, Wi-Fi sync, the updater) is shared with
 the Miyoo version: keep it the same so changes can be carried across in either direction. HLS (`src/hls.c`: playlists, the TS demuxer; `stream.c` fetches the
 segments over kept connections (one for the playlists, one for the segments and keys), `net.c`'s `http_open_keep`, AES-128 through Mbed TLS) and reconnecting are in the shared stream code too. The stream decoders (`src/decode.c`: minimp3,
 faad2 for AAC, stb_vorbis and libopus for Ogg, with its own ADTS and Ogg page readers) came after the split from the
@@ -100,3 +101,6 @@ it to each release beside the .muxapp. The README is the manual, so keep it true
 The app updates itself from the latest GitHub release of this repo (`src/update.c`, HTTPS through the Mbed TLS in
 `third_party/mbedtls`). Releases are built as the version in their tag (`make VERSION=x.y.z`); `RS_VERSION` in
 `src/update.h` is the version of untagged builds, and must be the tag's version before a release (CI checks).
+
+The pads: `synth_pad_swap` (audio lock held) trades one pad's memory with the caller's, so the audio thread never
+allocates or frees and the main thread owns what comes back; a pad swapped while it plays is eased over.

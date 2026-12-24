@@ -3,6 +3,7 @@
 #include "app.h"
 #include "shown.h"
 #include "hls.h"
+#include "pads.h"
 #include <signal.h>
 #include <sys/resource.h>
 
@@ -1676,6 +1677,228 @@ static long ft_size(const char *p)
     struct stat st;
     return stat(p, &st) ? -1 : (long)st.st_size;
 }
+/* how much of a stretch of stereo sound is at hz: 0 none .. 1 a sine that loud */
+static float ft_tone(const float *x, int n, double hz)
+{
+    double c = 0, s = 0;
+    for (int i = 0; i < n; i++) {
+        double a = 2 * M_PI * hz * i / 48000, w = 0.5 - 0.5 * cos(2 * M_PI * i / n), v = 0.5 * (x[i * 2] + x[i * 2 + 1]);
+        c += w * v * cos(a), s += w * v * sin(a);
+    }
+    return (float)(4 * sqrt(c * c + s * s) / n);
+}
+static float ft_rms(const float *x, int n)
+{
+    double e = 0;
+    for (int i = 0; i < n * 2; i++) e += x[i] * x[i];
+    return (float)sqrt(e / (n * 2));
+}
+/* n frames of the engine, with x on both voices' stations (NULL: silence, as when a station is lost) */
+static void ft_play(const float *x, float *out, int n)
+{
+    static const float z[512 * 2];
+    for (int i = 0; i + 512 <= n; i += 512) synth_process(syn, x ? x + i * 2 : z, x ? x + i * 2 : z, out + i * 2, 512);
+}
+/* a voice alone, dry and level: nothing but its engine in the way */
+static void ft_plain(int mode)
+{
+    synth_clean(syn);
+    static float o[4096 * 2];
+    ft_play(NULL, o, 4096);
+    synth_set_param(syn, P_AUTO_LEVEL, 0), synth_set_param(syn, P_VOLUME, 0), synth_set_param(syn, P_A_PAN, 0);
+    synth_set_param(syn, P_B_MUTE, 1), synth_set_param(syn, P_A_MODE, (float)mode);
+    synth_set_param(syn, P_A_SIZE, 2700), synth_set_param(syn, P_BPM, 120);
+}
+
+/* the pads, the held moment and the strings */
+static int pads_test(void)
+{
+    enum { SEC = 48000, N = 4 * SEC / 512 * 512 };
+    static const float hit_at[6] = {0.31f, 0.92f, 1.40f, 2.05f, 2.66f, 3.31f}, hit_hz[6] = {300, 700, 450, 1100, 600, 900};
+    float *in = calloc(N * 2, sizeof *in), *out = calloc(N * 2, sizeof *out);
+    Pad got[PADS] = {{0}};
+    int ok = in && out;
+    if (!ok) return 0;
+    for (int i = 0; i < N; i++) { /* six words over a little noise */
+        float v = 0.002f * ((float)rand() / (float)RAND_MAX - 0.5f);
+        for (int h = 0; h < 6; h++) {
+            float t = (float)i / SEC - hit_at[h];
+            if (t >= 0 && t < 0.28f) v += 0.3f * sinf(2 * (float)M_PI * hit_hz[h] * t) * sinf((float)M_PI * fminf(1, t / 0.02f) / 2) * (1 - t / 0.28f);
+        }
+        in[i * 2] = in[i * 2 + 1] = v;
+    }
+    int n = pads_cut(in, N, SEC, got, 6), right = n == 6;
+    for (int k = 0; k < n; k++) { /* each is its word, from the start of it, without the gap after */
+        float a = ft_tone(got[k].x + 960 * 2, 4800, hit_hz[k]), b = ft_tone(got[k].x + 960 * 2, 4800, hit_hz[(k + 1) % 6]);
+        right &= a > 0.3f && b < 0.1f * a && got[k].len > SEC / 5 && got[k].len < SEC * 2 / 5;
+        right &= ft_rms(got[k].x, 240) < 0.2f && got[k].x[0] == 0 && fabsf(got[k].x[got[k].len * 2 - 1]) < 0.001f;
+    }
+    ok &= ft_check("a cut finds the six words, each from its start, without the gap after", right);
+    for (int k = 0; k < n; k++) free(got[k].x);
+    memset(out, 0, N * 2 * sizeof *out);
+    ok &= ft_check("silence cuts nothing", pads_cut(out, N, SEC, got, 8) == 0);
+
+    /* on the engine: choosing PADS cuts them, the rhythm plays them in turn, whatever becomes of the station */
+    memset(ui.held, 0, sizeof ui.held);
+    ui.screen = SCR_PLAY, ui.overlay = OV_NONE, ui.cell = SEQ_A;
+    ft_plain(OSC_LIVE);
+    ft_play(in, out, N);
+    set_engine(0, OSC_PADS);
+    synth_set_param(syn, P_A_GATE_ON, 1), synth_set_param(syn, P_A_GATE_STEPS, 4), synth_set_param(syn, P_A_GATE_PULSES, 4);
+    synth_set_param(syn, P_A_RATE, 7), synth_set_param(syn, P_A_CHANCE, 1), synth_set_param(syn, P_A_SIZE, 300);
+    int seen[12], ns = 0;
+    float loud = 1;
+    synth_tap_reset(syn);
+    for (int b = 0; b < 10; b++) { /* ten beats at 120 */
+        ft_play(NULL, out, 4608);
+        loud = fminf(loud, ft_rms(out, 4096));
+        seen[ns++] = synth_pad_playing(syn, 0, NULL);
+        ft_play(NULL, out, 23552 - 4608 + (b % 2 ? 512 : 0) + (b % 8 == 0 ? 512 : 0));
+    }
+    int turn = pads_filled() == 8;
+    for (int k = 1; k < ns; k++) turn &= seen[k] == (seen[k - 1] + 1) % 8;
+    ok &= ft_check("a voice on PADS plays them in turn on its pulses, with the station lost", turn && loud > 0.01f);
+    synth_set_param(syn, P_A_PAD, 3);
+    ft_play(NULL, out, 48128);
+    ok &= ft_check("Pads set to one plays that one", synth_pad_playing(syn, 0, NULL) == 2 || synth_pad_playing(syn, 0, NULL) < 0);
+    synth_set_param(syn, P_A_GATE_ON, 0); /* the rhythm off: it comes round again by itself */
+    ft_play(NULL, out, 96256);
+    ok &= ft_check("with the rhythm off a pad repeats", synth_pad_playing(syn, 0, NULL) == 2 && ft_rms(out + 48128 * 2, 48128) > 0.01f);
+
+    /* the pop-up: keep one (locked), cut the rest, put them back */
+    synth_set_param(syn, P_A_PAD, 0);
+    ft_play(in, out, N);
+    const float *p0 = synth_pad(syn, 0)->x, *p5 = synth_pad(syn, 5)->x;
+    button(B_START, 1, 0), button(B_X, 1, 0), button(B_X, 0, 0), button(B_START, 0, 0);
+    int open = ui.overlay == OV_PADS;
+    on_press(B_X);
+    const float *kept = synth_pad(syn, 0)->x;
+    on_press(B_Y);
+    int cut = synth_pad(syn, 0)->x == kept && kept != p0 && synth_pad(syn, 5)->x != p5 && pads_locked == 1;
+    const float *c5 = synth_pad(syn, 5)->x;
+    ui.held[B_L2] = 1;
+    on_press(B_Y);
+    int back = synth_pad(syn, 5)->x == p5;
+    on_press(B_Y);
+    back &= synth_pad(syn, 5)->x == c5 && synth_pad(syn, 0)->x == kept;
+    ui.held[B_L2] = 0;
+    synth_set_param(syn, P_A_LEVEL, 0);
+    ft_play(NULL, out, 9728);
+    float quiet = ft_rms(out + 4096 * 2, 4096);
+    on_press(B_A);
+    ft_play(NULL, out, 9728);
+    int heard = quiet < 1e-4f && ft_rms(out, 9728) > 1e-3f && synth_pad_playing(syn, 2, NULL) == 0;
+    help_open();
+    help_input(B_X);
+    int helped = ui.overlay == OV_PADS;
+    on_press(B_B);
+    ok &= ft_check("START + X: X keeps a pad and locks it, Y cuts the rest, L2 + Y puts them back, A plays one, help, B closes",
+                   open && cut && back && heard && helped && ui.overlay == OV_NONE);
+
+    /* swapped, stopped and restarted in full flow: no step bigger than the sound's own */
+    synth_set_param(syn, P_A_LEVEL, 1);
+    Pad tone[2] = {{0}};
+    for (int k = 0; k < 2; k++) {
+        tone[k].x = malloc(SEC * 2 * sizeof(float)), tone[k].len = SEC;
+        for (int i = 0; i < SEC * 2; i++) tone[k].x[i] = 0.5f * cosf(2 * (float)M_PI * 110 * (i / 2) / SEC + k * 2.5f);
+    }
+    synth_pad_swap(syn, 4, &tone[0]);
+    synth_pad_play(syn, 4);
+    synth_set_param(syn, P_A_MUTE, 1);
+    float worst = 0, last = 0;
+    for (int b = 0; b < 40; b++) {
+        ft_play(NULL, out, 1024);
+        if (b % 9 == 4) synth_pad_swap(syn, 4, &tone[1]);
+        if (b % 13 == 7) synth_pad_play(syn, 4);
+        for (int i = 0; i < 1024; i++) {
+            if (b > 1) worst = fmaxf(worst, fabsf(out[i * 2] - last));
+            last = out[i * 2];
+        }
+    }
+    if (worst > 0.03f) printf("  the biggest step: %.4f\n", worst);
+    ok &= ft_check("swapping and restarting a pad as it plays doesn't click", worst <= 0.03f);
+    synth_pad_swap(syn, 4, &tone[0]);
+    free(tone[0].x), free(tone[1].x);
+    synth_set_param(syn, P_A_MUTE, 0);
+
+    /* the files */
+    pads_flush(0);
+    char path[PATH_MAX + 32];
+    int files = 0, same = 1;
+    for (int i = 0; i < PADS; i++) {
+        const Pad *p = synth_pad(syn, i);
+        Pad q = {0};
+        snprintf(path, sizeof path, "%s/pads/%d.wav", app_dir, i + 1);
+        if (!pad_load(path, SEC, &q)) continue;
+        files++;
+        same &= i == 4 || q.len == p->len; /* (4 was swapped behind its back, above) */
+        for (int k = 0; k < q.len * 2 && i != 4 && same; k++) same = fabsf(q.x[k] - p->x[k]) < 1e-4f;
+        free(q.x);
+    }
+    snprintf(path, sizeof path, "%s/pads/1.wav", app_dir);
+    Pad half = {0};
+    int rates = pad_load(path, SEC / 2, &half) && abs(half.len * 2 - synth_pad(syn, 0)->len) < 4;
+    free(half.x);
+    FILE *f = fopen(path, "r+b");
+    if (f) fseek(f, 40, SEEK_SET), fwrite("\xff\xff\xff\xff", 4, 1, f), fclose(f); /* a length that is a lie */
+    int lie = pad_load(path, SEC, &half) && half.len <= PAD_MAX;
+    free(half.x), half = (Pad){0};
+    if (truncate(path, 30)) {}
+    int bad = !pad_load(path, SEC, &half);
+    ok &= ft_check("the pads' files come back as they were, at any rate; a damaged one is let be", files == 8 && same && rates && lie && bad);
+
+    /* a held moment: a chord on the station, then the station gone, and an octave up */
+    ft_plain(OSC_LIVE);
+    for (int i = 0; i < N; i++) {
+        float t = (float)i / SEC, l = 0.2f * sinf(2 * (float)M_PI * 220 * t), r = 0.1f * sinf(2 * (float)M_PI * 554 * t);
+        in[i * 2] = l + r, in[i * 2 + 1] = l + r;
+    }
+    ft_play(in, out, SEC / 512 * 512);
+    float rms0 = ft_rms(out + SEC, SEC / 4);
+    synth_set_param(syn, P_A_FREEZE_AS, FREEZE_MOMENT);
+    ui.held[B_L2] = 1;
+    on_press(B_L1);
+    ui.held[B_L2] = 0;
+    ft_play(NULL, out, N);
+    float rms1 = ft_rms(out + SEC * 2, SEC * 2), lo = 0, hi = 0, off = 0;
+    for (int k = 0; k < 8; k++) { /* (it shimmers: over several looks) */
+        const float *x = out + (SEC + k * 12000) * 2;
+        lo += ft_tone(x, 12000, 220), hi += ft_tone(x, 12000, 554), off += ft_tone(x, 12000, 370);
+    }
+    int held = fabsf(20 * log10f(rms1 / rms0)) < 2.5f && lo > 3 * off && hi > 1.5f * off && lo > hi;
+    synth_set_param(syn, P_A_TUNE, 12);
+    ft_play(NULL, out, N);
+    float up = 0, old = 0;
+    for (int k = 0; k < 8; k++) up += ft_tone(out + (SEC + k * 12000) * 2, 12000, 440), old += ft_tone(out + (SEC + k * 12000) * 2, 12000, 220);
+    if (!held || up < 5 * old) printf("  held %.4f of %.4f; 220 %.3f 554 %.3f between %.3f; up %.3f old %.3f\n", rms1, rms0, lo, hi, off, up, old);
+    ok &= ft_check("Freeze As THIS MOMENT holds a chord as loud as it was with the station gone, and Pitch plays it", held && up > 5 * old);
+    synth_set_param(syn, P_A_TUNE, 0), synth_set_param(syn, P_A_FREEZE, 0);
+    ft_play(NULL, out, 48128);
+    ok &= ft_check("and lets go", ft_rms(out + 24064 * 2, 24064) < 1e-4f);
+
+    /* the strings: noise sets the chord ringing, and it dies away in about Ring */
+    ft_plain(OSC_LIVE);
+    ui.octave = 0;
+    synth_set_param(syn, P_ROOT, 9);
+    set_pitch();
+    synth_set_param(syn, P_STRINGS, 1), synth_set_param(syn, P_STR_CHORD, 2), synth_set_param(syn, P_STR_RING, 4000);
+    ft_play(NULL, out, 48128);
+    for (int i = 0; i < N * 2; i++) in[i] = i < SEC ? 0.3f * ((float)rand() / (float)RAND_MAX - 0.5f) : 0;
+    ft_play(in, out, N);
+    const float *x = out + SEC * 2;
+    float a1 = ft_tone(x, SEC, 110), a3 = ft_tone(x, SEC, 138.6), between = ft_tone(x, SEC, 123.5), minor = ft_tone(x, SEC, 130.8);
+    float e1 = ft_rms(out + SEC * 2, SEC / 2), e2 = ft_rms(out + SEC * 6, SEC / 2);
+    int rings = a1 > 4 * between && a3 > 4 * minor && e2 < 0.4f * e1 && e2 > 0.003f * e1;
+    if (!rings) printf("  A %.4f C# %.4f B %.4f C %.4f; %.4f then %.4f\n", a1, a3, between, minor, e1, e2);
+    ok &= ft_check("the strings ring an A major chord after a burst of noise, and die away", rings);
+    synth_set_param(syn, P_STRINGS, 0), synth_set_param(syn, P_ROOT, 0), set_pitch();
+    ft_play(NULL, out, 48128);
+    ok &= ft_check("Strings at 0 is silent again", ft_rms(out + 24064 * 2, 24064) < 1e-5f);
+    free(in), free(out);
+    pads_locked = 0;
+    return ok;
+}
+
 int feature_test(void)
 {
     pn_init(&ui.nav);
@@ -1854,6 +2077,16 @@ int feature_test(void)
     for (int i = 0; i < 48000 / 512; i++) ft_run_to(synth_position(syn) + 0.1);
     ok &= ft_check("L2 + L1 freezes voice A, the dice leave it frozen", fz && (int)synth_get_param(syn, P_A_FREEZE) == 1);
     synth_set_param(syn, P_A_FREEZE, 0);
+
+    { /* on an engine of its own: the tests around it go on with theirs */
+        Synth *mine = syn;
+        int cell = ui.cell, oct = ui.octave;
+        syn = synth_create(audio_rate);
+        ok &= pads_test();
+        synth_destroy(syn);
+        syn = mine, ui.cell = cell, ui.octave = oct;
+        undo_sync();
+    }
 
     /* the favourites: radio scan keeps to them, stations.txt keeps them */
     stations.count = 0;

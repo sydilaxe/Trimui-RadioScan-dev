@@ -44,7 +44,7 @@ void write_settings(int background)
         int idx = (int)synth_get_param(syn, P_A_STATION + o * OSC_STRIDE);
         if (idx >= 0 && idx < stations.count) n += snprintf(save_buf + n, cap - n, "%c_url=%s\n", 'a' + o, stations.items[idx].url);
     }
-    if (n < cap) n += snprintf(save_buf + n, cap - n, "octave=%d\nrec_stems=%d\nrec_station=%d\nrec_back=%d\nlost_hop=%d\nstick_stay_l=%d\nstick_stay_r=%d\nadvanced=%d\n", ui.octave, rec_stems, rec_station, rec_back, ui.lost_hop, stick_stay[0], stick_stay[1], ui.advanced);
+    if (n < cap) n += snprintf(save_buf + n, cap - n, "octave=%d\nrec_stems=%d\nrec_station=%d\nrec_back=%d\nlost_hop=%d\nstick_stay_l=%d\nstick_stay_r=%d\nadvanced=%d\npads_locked=%u\n", ui.octave, rec_stems, rec_station, rec_back, ui.lost_hop, stick_stay[0], stick_stay[1], ui.advanced, pads_locked);
     for (int k = recent_count() - 1; k >= 0 && n < cap; k--) /* oldest first, so loading pushes them back in order */
         n += snprintf(save_buf + n, cap - n, "recent=%s\n", recent_url(k));
     if (n < cap) n += snprintf(save_buf + n, cap - n, "raw=%d\nraw_xf=%g\nraw_fade=%d\n", raw_on, raw_xf, ui.raw_fade);
@@ -89,6 +89,7 @@ int load_settings(void)
         char *v = eq + 1;
         v[strcspn(v, "\r\n")] = 0;
         if (!strcmp(line_, "octave")) { ui.octave = atoi(v); continue; }
+        if (!strcmp(line_, "pads_locked")) { pads_locked = (unsigned)atoi(v) & ((1u << PADS) - 1); continue; }
         if (!strcmp(line_, "advanced")) { ui.advanced = atoi(v) != 0; continue; }
         if (!strcmp(line_, "rec_stems")) { rec_stems = atoi(v) != 0; continue; }
         if (!strcmp(line_, "rec_station")) { rec_station = atoi(v) != 0; continue; }

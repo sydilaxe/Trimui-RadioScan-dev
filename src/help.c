@@ -14,7 +14,8 @@ static const char *const voice_help[OSC_STRIDE] = {
     [P_A_FOCUS - P_A_STATION] = "What the voice listens to: everything, only speech or only music (it ducks the rest).",
     [P_A_LEVEL - P_A_STATION] = "How loud the voice is in the mix (the MIX page's fader).",
     [P_A_MUTE - P_A_STATION] = "Mutes the voice with a short fade (L2 + A on PLAY, A on MIX).",
-    [P_A_FREEZE - P_A_STATION] = "Keeps the last bar the voice heard, looped, and lets the radio go (L2 + L1 / R1 on PLAY).",
+    [P_A_FREEZE - P_A_STATION] = "Keeps the last bar the voice heard, looped, and lets the radio go (L2 + L1 / R1 on PLAY). Freeze As says what it keeps.",
+    [P_A_FREEZE_AS - P_A_STATION] = "What Freeze keeps: THE LAST BAR, looped, or THIS MOMENT, a vowel or a chord held for as long as you like (on LIVE, Pitch and L1 / R1 play it).",
     [P_A_PAN - P_A_STATION] = "Where the voice sits, left to right.",
     [P_A_DRIVE - P_A_STATION] = "Warm saturation on the voice alone, before the mix.",
     [P_A_OSC - P_A_STATION] = "An oscillator mixed into the voice (sine, triangle, saw, square): a cleaner tone, or a carrier for the cross effects.",
@@ -46,19 +47,21 @@ static const char *help_field(int id)
 {
     static const char *const size_h[] = {"Unused on LIVE.", "How long the loop is.",
                                          "How long a cycle of the waveform is: its pitch before Pitch moves it.",
-                                         "How long each grain is."};
+                                         "How long each grain is.", "The most of a pad that is heard: short makes them tighter."};
     static const char *const tex_h[] = {"LIVE: a sample-rate crush, from clean to gritty.",
                                         "LOOP: how often it grabs a fresh slice by itself (0: only when you tap L2).",
                                         "WAVE: how fast it re-scans the broadcast for a new cycle.",
-                                        "GRAIN: how many grains play at once."};
+                                        "GRAIN: how many grains play at once.",
+                                        "PADS: how often it jumps to any pad rather than the next."};
     static const char *const dir_h[] = {"Unused on LIVE.", "Forward, in reverse, or both (the loop ping-pongs).",
                                         "Forward, in reverse, or both (the cycle ping-pongs).",
-                                        "Which way the grains play: forward, reversed, or either at random."};
+                                        "Which way the grains play: forward, reversed, or either at random.",
+                                        "Forward, in reverse, or every other pad backwards."};
     int voice = id >= P_A_STATION && id <= P_B_STUT_CHANCE;
     int x = id >= P_X_GATE_ON;
     if (voice || x) {
         int base = voice ? (id >= P_B_STATION ? P_B_STATION : P_A_STATION) : P_X_GATE_ON - (P_A_GATE_ON - P_A_STATION);
-        int f = id - base, mode = voice ? (int)synth_get_param(syn, base + (P_A_MODE - P_A_STATION)) & 3 : 0;
+        int f = id - base, mode = voice ? (int)synth_get_param(syn, base + (P_A_MODE - P_A_STATION)) : 0;
         if (f == P_A_SIZE - P_A_STATION) return size_h[mode];
         if (f == P_A_TEXTURE - P_A_STATION) return tex_h[mode];
         if (f == P_A_DIR - P_A_STATION) return dir_h[mode];
@@ -98,6 +101,9 @@ static const char *help_field(int id)
     case P_DRIVE: return "Warm saturation on the mix.";
     case P_FOLD: return "Wavefolding: more overtones, growling at the top (R2 + X / B on PLAY).";
     case P_CRUSH: return "Fewer bits and a lower sample rate.";
+    case P_STRINGS: return "Six tuned strings that whatever is broadcast sets ringing: speech hums a chord. How much of them is heard.";
+    case P_STR_CHORD: return "What the strings are tuned to, on the pitch being played (L1 / R1, Pitch Root).";
+    case P_STR_RING: return "How long the strings ring, 0.1 to 12 s.";
     case P_ECHO: return "A dotted-eighth ping-pong echo: how much comes round again.";
     case P_SPACE: return "Reverb: how big the space is (R2 + Y / A on PLAY).";
     case P_WIDTH: return "Stereo width: 0 mono, 1 as it is, 2 wider.";
@@ -180,7 +186,8 @@ static const char *const help_play[] = {
     "A|rhythm on / off",
     "Y|the dice: a new pattern",
     "START + A|its settings, in a pop-up",
-    "tap L2|grab a fresh slice",
+    "tap L2|grab a fresh slice (PADS: cut new pads)",
+    "START + X|the pads",
     "L2 + A|mute the voice (stutter: its mode)",
     "L2 + up/down|steps",
     "L2 + left/rt|rate: 1/4, 1/8, 1/16, 1/32",
@@ -206,6 +213,18 @@ static const char *const help_popup[] = {
     "Y|dice on its section",
     "A|close it (or START + A again)",
     "START + B|its full EDIT page instead",
+    NULL};
+
+static const char *const help_pads[] = {
+    "d-pad|the pads",
+    "A|play it, over the radio",
+    "L1 / R1|cut and keep from voice A / B",
+    "X|keep the voice's sound in it, locked",
+    "Y|cut the voice into all the unlocked ones",
+    "L2 + Y|the pads before that, and back",
+    "SELECT|lock it or not (a cut leaves it)",
+    "R2|the voice plays them, or LIVE",
+    "B|close",
     NULL};
 
 static const char *const help_edit[] = {
@@ -277,6 +296,7 @@ static const char *const help_raw[] = {
 
 /* ------------------------------------------------------------------ what's selected */
 
+static int help_back; /* what closing it goes back to: the PADS pop-up, or none */
 static char sel_name[96], sel_what[400], sel_where[24];
 
 static void param_context(int id)
@@ -291,6 +311,11 @@ static void param_context(int id)
 static void context(void)
 {
     sel_name[0] = sel_what[0] = 0;
+    if (ui.overlay == OV_PADS) {
+        snprintf(sel_where, sizeof sel_where, "THE PADS");
+        pads_help(sel_name, sizeof sel_name, sel_what, sizeof sel_what);
+        return;
+    }
     if (play_popup_open()) {
         snprintf(sel_where, sizeof sel_where, "PLAY'S POP-UP");
         int id = play_popup_param();
@@ -300,10 +325,10 @@ static void context(void)
     if (ui.screen == SCR_PLAY) {
         snprintf(sel_where, sizeof sel_where, "PLAY");
         if (ui.stage >= 0) {
-            static const char *const st[5] = {"THE CROSS STAGE", "THE FILTER", "DRIVE, FOLD, CRUSH", "THE ECHO", "THE SPACE"};
+            static const char *const st[5] = {"THE CROSS STAGE", "THE FILTER AND THE STRINGS", "DRIVE, FOLD, CRUSH", "THE ECHO", "THE SPACE"};
             static const char *const wh[5] = {
                 "Where the two voices meet: vocode, FM, ring, morph and converse. X / B: more or less of it; START + A: all of them.",
-                "One knob from dark through open to thin, with resonance. X / B move it.",
+                "One knob from dark through open to thin, with resonance. X / B move it; START + A: all of it, and the tuned strings before it.",
                 "Saturation, wavefolding and the bit and rate crush. X / B: more or less.",
                 "A ping-pong echo in time. X / B: more or less.",
                 "The reverb and the stereo width. X / B: more or less."};
@@ -373,10 +398,12 @@ static void help_add(const char *head, const char *const *l)
 void help_open(void)
 {
     help_n = help_top = 0;
+    help_back = ui.overlay == OV_PADS ? OV_PADS : OV_NONE;
     context();
     static char here_head[48]; /* kept: help_lines points at it */
     snprintf(here_head, sizeof here_head, "#BUTTONS ON %s", sel_where);
-    if (play_popup_open()) help_add(here_head, help_popup), help_add("#ON PLAY", help_play);
+    if (help_back == OV_PADS) help_add(here_head, help_pads);
+    else if (play_popup_open()) help_add(here_head, help_popup), help_add("#ON PLAY", help_play);
     else if (ui.screen == SCR_PLAY) help_add(here_head, help_play);
     else if (ui.screen == SCR_RAW) help_add(here_head, help_raw);
     else help_add(here_head, ui.tab == TAB_RADIO ? help_radio : ui.tab == TAB_MIX ? help_mix : ui.tab == TAB_SCENES ? help_scenes
@@ -395,7 +422,7 @@ void help_input(int b)
         if (help_top > help_n - help_rows) help_top = help_n > help_rows ? help_n - help_rows : 0;
         return;
     }
-    ui.overlay = OV_NONE; /* anything else closes it */
+    ui.overlay = help_back; /* anything else closes it */
 }
 
 /* text in lines of at most w characters, split at spaces; returns the y below it */

@@ -1,9 +1,9 @@
 /* RadioScan synth engine — two internet radio streams, each played through a voice and opened
  * and closed by its own Euclidean rhythm.
  *
- *  stream A -> [voice sense] -> VOICE A (LIVE | LOOP | WAVE | GRAIN) (+ osc) -> RHYTHM A --\
+ *  stream A -> [voice sense] -> VOICE A (LIVE | LOOP | WAVE | GRAIN | PADS) (+ osc) -> RHYTHM A --\
  *                                                       FM between the voices, either way    CROSS: ring, vocode, morph
- *  stream B -> [voice sense] -> VOICE B (LIVE | LOOP | WAVE | GRAIN) (+ osc) -> RHYTHM B --/   -> FILTER -> FOLD
+ *  stream B -> [voice sense] -> VOICE B (LIVE | LOOP | WAVE | GRAIN | PADS) (+ osc) -> RHYTHM B --/   -> STRINGS -> FILTER -> FOLD
  *                                                                                             -> ECHO -> SPACE
  *                                                                                             -> VOLUME -> LEVELLER
  *  The tempo clock (tap tempo, Wi-Fi sync) drives both rhythms.
@@ -20,8 +20,8 @@
     P_##X##_STUT_RATCHET, P_##X##_STUT_MODE, P_##X##_STUT_CHANCE
 
 #define VOICE_FIELDS(X)                                                                                       \
-    P_##X##_STATION, P_##X##_MODE, P_##X##_TUNE, P_##X##_SIZE, P_##X##_TEXTURE, P_##X##_DIR, P_##X##_FOCUS,     \
-    P_##X##_LEVEL, P_##X##_MUTE, P_##X##_FREEZE, P_##X##_PAN, P_##X##_DRIVE, P_##X##_OSC, P_##X##_OSC_MIX,                     \
+    P_##X##_STATION, P_##X##_MODE, P_##X##_TUNE, P_##X##_SIZE, P_##X##_TEXTURE, P_##X##_DIR, P_##X##_PAD, P_##X##_FOCUS, \
+    P_##X##_LEVEL, P_##X##_MUTE, P_##X##_FREEZE, P_##X##_FREEZE_AS, P_##X##_PAN, P_##X##_DRIVE, P_##X##_OSC, P_##X##_OSC_MIX, \
     P_##X##_LFO1_WAVE, P_##X##_LFO1_RATE, P_##X##_LFO1_SYNC, P_##X##_LFO1_DEPTH, P_##X##_LFO1_DEST,            \
     P_##X##_LFO2_WAVE, P_##X##_LFO2_RATE, P_##X##_LFO2_SYNC, P_##X##_LFO2_DEPTH, P_##X##_LFO2_DEST,                                    \
     RHYTHM_FIELDS(X)
@@ -38,6 +38,7 @@ enum {
     P_SCAN_POOL,           /* the stations radio scan, the left stick and a hop move among: all, or the favourites */
     P_ROOT,
     P_TONE, P_RESO, P_LOW, P_HIGH, P_DRIVE, P_FOLD, P_CRUSH,
+    P_STRINGS, P_STR_CHORD, P_STR_RING, /* six tuned strings the mix sets ringing, before the filter */
     P_ECHO, P_SPACE, P_WIDTH, P_VOLUME,
     P_CROSS_LEVEL, P_SHAPE_LEVEL, P_ECHO_LEVEL, P_SPACE_LEVEL, /* MIX page: how loud each effect comes back */
     P_LIMIT, P_LIM_RELEASE, P_LIM_CEILING, P_AUTO_LEVEL,      /* MIX page: master limiter and leveller */
@@ -75,7 +76,8 @@ enum { SEQ_A, SEQ_B, SEQ_X, SEQ_SA, SEQ_SB, SEQ_SX, SEQ_COUNT };
  * sample at random places, directions and octaves (a grab re-latches) */
 enum { STUT_REPEAT, STUT_REVERSE, STUT_RANDOM, STUT_PITCH, STUT_DROPOUT, STUT_SCATTER };
 
-enum { OSC_LIVE, OSC_LOOP, OSC_WAVE, OSC_GRAIN };
+enum { OSC_LIVE, OSC_LOOP, OSC_WAVE, OSC_GRAIN, OSC_PADS, OSC_MODES };
+enum { FREEZE_BAR, FREEZE_MOMENT }; /* what a frozen voice holds: its last bar, looped, or this moment (hold.h) */
 /* P_HOP: a station change at once, or on the next beat, bar or second bar line (16ths: hop_steps) */
 enum { HOP_NOW, HOP_BEAT, HOP_BAR, HOP_2BARS, HOPS };
 enum { POOL_ALL, POOL_FAVS };
@@ -145,6 +147,22 @@ float param_lerp(int id, float a, float b, float t);
 void synth_note_on(Synth *s, int midi_note);
 void synth_note_off(Synth *s, int midi_note);
 void synth_grab(Synth *s, int osc);                    /* fresh slice from the stream; osc 0, 1 or -1 */
+/* the pads: eight sounds cut or kept from the radio (or from .wav files), shared by both voices: a voice on PADS plays
+ * the next one on each pulse of its rhythm (with the rhythm off, one after another) */
+#define PADS 8
+#define PAD_MAX (1 << 17) /* frames */
+typedef struct { float *x; int len; } Pad; /* stereo, len frames; len 0: empty */
+/* pad i becomes *p and *p what it was, whatever is playing it (hold the audio lock); the main thread owns the memory */
+void synth_pad_swap(Synth *s, int i, Pad *p);
+const Pad *synth_pad(const Synth *s, int i);           /* (main thread) */
+void synth_pad_play(Synth *s, int i);                  /* by hand, into the mix (hold the audio lock) */
+/* the pad playing now (-1 none) on voice A (0), voice B (1) or by hand (2), and how far through it is */
+int synth_pad_playing(const Synth *s, int who, float *place);
+/* main thread, no lock needed: the last n frames (at most synth_heard_max) a voice's capture took in, oldest first */
+void synth_heard(const Synth *s, int osc, float *dst, int n);
+int synth_heard_max(const Synth *s);
+/* a LOOP voice's slice (hold the audio lock): copies it, returns its frames, 0 if it has none */
+int synth_slice(const Synth *s, int osc, float *dst, int max);
 /* clean slate: both voices plain LIVE feeds at unity, rhythms off (patterns kept), every effect neutral and its
  * tail cleared; stations, volume and tempo stay. Faded out and back in by the audio thread, so it doesn't click. */
 void synth_clean(Synth *s);

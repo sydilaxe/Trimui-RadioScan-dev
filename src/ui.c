@@ -390,6 +390,12 @@ void set_pitch(void)
 static void do_grab(int osc)
 {
     synth_grab(syn, osc);
+    for (int o = 0; o < 2; o++) /* a voice on PADS: new pads (from voice A when both are) */
+        if ((osc < 0 || osc == o) && (int)synth_get_param(syn, P_A_MODE + o * OSC_STRIDE) == OSC_PADS) {
+            int made = pads_cut_from(o);
+            if (osc >= 0) { if (made) ui.grab_osc = osc, ui.grab_flash = SDL_GetTicks() + 600; return; }
+            break;
+        }
     ui.grab_osc = osc;
     ui.grab_flash = SDL_GetTicks() + 600;
     for (int o = 0; o < 2; o++)
@@ -411,7 +417,8 @@ static void toggle_freeze(int o)
 {
     int id = P_A_FREEZE + o * OSC_STRIDE, on = !(int)synth_get_param(syn, id);
     synth_set_param(syn, id, (float)on);
-    toast(on ? "voice %c frozen: it holds what it heard" : "voice %c back to the radio", 'A' + o);
+    int moment = (int)synth_get_param(syn, P_A_FREEZE_AS + o * OSC_STRIDE) == FREEZE_MOMENT;
+    toast(!on ? "voice %c back to the radio" : moment ? "voice %c holds this moment" : "voice %c frozen: it loops the last bar", 'A' + o);
     ui.dirty_settings = 1;
 }
 
@@ -494,6 +501,18 @@ static void stage_button(int b)
     toast("%s %s", param_label(stage_main[ui.stage], synth_params(syn)), v);
 }
 
+void set_engine(int o, int mode)
+{
+    static const float size_for[OSC_MODES] = {250, 300, 5, 120, 2700};
+    synth_set_param(syn, P_A_MODE + o * OSC_STRIDE, (float)mode);
+    synth_set_param(syn, P_A_SIZE + o * OSC_STRIDE, size_for[mode]);
+    if (mode == OSC_PADS) {
+        synth_set_param(syn, P_A_TEXTURE + o * OSC_STRIDE, 0); /* in turn, until Wander says otherwise */
+        if (!pads_filled()) pads_cut_from(o); /* something to play from the start */
+    }
+    ui.dirty_settings = 1;
+}
+
 void adjust_param(int id, int dir)
 {
     int fine = ui.screen == SCR_EDIT && ui.tab == TAB_MIX ? ui.held[B_B] : ui.held[B_L2]; /* MIX: hold B; else hold L2 */
@@ -509,11 +528,8 @@ void adjust_param(int id, int dir)
     }
     float before = synth_get_param(syn, id);
     float v = param_adjust(id, before, dir, fine);
-    synth_set_param(syn, id, v);
-    if ((id == P_A_MODE || id == P_B_MODE) && v != before) { /* pick a size that suits the new engine */
-        static const float size_for[] = {250, 300, 5, 120};
-        synth_set_param(syn, id + (P_A_SIZE - P_A_MODE), size_for[(int)v]);
-    }
+    if ((id == P_A_MODE || id == P_B_MODE) && v != before) set_engine(id == P_B_MODE, (int)v);
+    else synth_set_param(syn, id, v);
     if (id == P_ROOT) set_pitch();
     ui.dirty_settings = 1;
 }
@@ -826,6 +842,7 @@ static void log_press(int b)
     if (ui.overlay == OV_KEYBOARD) snprintf(where, sizeof where, "keyboard");
     else if (ui.overlay == OV_SCANMENU || ui.overlay == OV_SCANRESULTS) snprintf(where, sizeof where, "scan");
     else if (ui.overlay == OV_HELP) snprintf(where, sizeof where, "controls");
+    else if (ui.overlay == OV_PADS) snprintf(where, sizeof where, "pads");
     else if (ui.overlay == OV_QUIT) snprintf(where, sizeof where, "leave?");
     else if (ui.screen == SCR_PLAY && play_popup_open()) snprintf(where, sizeof where, "PLAY pop-up, %s", ui.stage >= 0 ? "a stage" : seq_name(ui.cell));
     else if (ui.screen == SCR_PLAY && ui.stage >= 0) snprintf(where, sizeof where, "PLAY, stage %d", ui.stage + 1);
@@ -914,7 +931,7 @@ void on_press(int b)
         if (b == B_L1) { undo_do(); return; }
         if (b == B_R1) { redo_do(); return; }
         if (b == B_A) { rec_toggle(); return; }
-        if (b == B_Y) { if (ui.overlay == OV_NONE) help_open(); return; }
+        if (b == B_Y) { if (ui.overlay == OV_NONE || ui.overlay == OV_PADS) help_open(); return; }
     }
     if (pop_button(b)) return;
     if (rpage_button(b)) return;
@@ -924,6 +941,7 @@ void on_press(int b)
     if (ui.overlay == OV_UPDATE) { update_input(b); return; }
     if (ui.overlay == OV_HELP) { help_input(b); return; }
     if (ui.overlay == OV_QUIT) { quit_input(b); return; }
+    if (ui.overlay == OV_PADS) { pads_button(b); return; }
 
     /* F1 and F2, from any screen: new Euclidean patterns for every rhythm (each stays on or off as it was), and the
      * dice on every voice and engine setting (as R2 + R1) */
@@ -965,6 +983,7 @@ void on_press(int b)
     if (ui.held[B_START]) { /* START + L1 / R1, from anywhere: previous / next page, PLAY (or RAW) first */
         if (b == B_L1 || b == B_R1) page_step(b == B_R1 ? 1 : -1);
         if (b == B_A) play_edit_jump(); /* START + A: PLAY's pop-up of the selected ring's settings; EDIT back to PLAY */
+        if (b == B_X && !ui.repeating) pads_open(); /* START + X, from anywhere: the pads */
         if (b == B_B && ui.screen == SCR_PLAY && ui.stage < 0) { play_popup_close(); play_edit_page(); } /* START + B: its EDIT page */
         return;
     }
@@ -1076,6 +1095,7 @@ void on_release(int b, int tap)
             else if (ui.overlay == OV_UPDATE) update_input(b);
             else if (ui.overlay == OV_HELP) help_input(b);
             else if (ui.overlay == OV_QUIT) quit_input(b);
+            else if (ui.overlay == OV_PADS) pads_button(b);
             return;
         }
         if (play_popup_open()) { play_popup_close(); return; } /* MENU closes PLAY's pop-up first */
