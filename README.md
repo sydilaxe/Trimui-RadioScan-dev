@@ -837,8 +837,9 @@ pressed and `RS_JOYMAP=F1=..,F2=..` moves them.
 Any of these builds, tests and publishes a GitHub Release with
 `RadioScan-mustardos.muxapp` attached (notes come from
 `.github/release-notes.md`). The release is built as the version in its tag (`make VERSION=1.2.3`), which the app
-compares with newer release tags, so there's no need to bump the source first. The tag must look like `v1.2.3`.
-`RS_VERSION` in `src/update.h` is only the version of untagged builds; keep it, and the README's **Latest release** line, at the latest release (CI checks the two match).
+compares with newer release tags. The tag must look like `v1.2.3`. First set the new version in `RS_VERSION`
+(`src/update.h`, also the version of untagged builds) and in the README's **Latest release** line, and merge that: CI
+fails when the tag isn't that version, when the two differ, or when they are behind the newest tag.
 
 - **Actions → build → Run workflow**, with a tag such as `v1.2.3` filled in.
 - Push a version tag: `git tag v0.2.0 && git push origin v0.2.0`.
