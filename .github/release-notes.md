@@ -15,6 +15,24 @@ RadioScan checks for new releases when it starts and offers to update itself.
 
 **The manual:** `RadioScan-manual.pdf`, attached here, is this version's manual (made from the README).
 
+**New in 1.2: play the radio as pads**
+- **PADS**, a fifth engine: it cuts what a voice just heard, at its words and hits, into eight pads, and the voice's rhythm plays
+  them in turn, one of them, or wandering.
+- **START + X** opens the pads from any screen: A plays one, X keeps the voice's sound in it and locks it, Y cuts new ones into
+  the unlocked pads, L2 + Y puts the old ones back, SELECT locks, L1 / R1 choose the source voice, R2 puts that voice on the pads.
+- They are kept in `pads/` and play with no Wi-Fi. There is one set, shared by both voices and every scene.
+
+**New in 1.2: a held moment, and tuned strings**
+- **Freeze As: THIS MOMENT** sustains the instant you froze; on LIVE, Pitch and L1 / R1 play it as a note. THE LAST BAR is the
+  freeze as it was.
+- **Strings**, before the filter: six tuned strings that ring with whatever is on air, in nine tunings.
+- MIDI CC 80 is the strings; 81 and 82 choose the pads. Old settings and scenes load as they were.
+
+**Also in 1.2**
+- **IPAD USB** also has 4 and 8 channels each way (RECORD 4 CH / 8 CH, SAMPLE 4 CH / 8 CH).
+- **BRICK LINK** takes the sound of any Brick that sends (the other apps' new BRICK AUDIO row).
+- The updater is now the one every sydilaxe app shares. It takes over from the update after this one.
+
 **New in 1.1.1**
 - **A full SD card no longer costs your scenes, MIDI map, stations or settings.** Each keeps its last good copy, and a
   save that fails says so instead of "saved".

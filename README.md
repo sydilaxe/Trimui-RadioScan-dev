@@ -16,7 +16,7 @@ Pro's sticks walk the stations and move morph and the filter, springing back or 
 [brickio](https://github.com/sydilaxe/Brickio-dev), shared with Columbia Street, Jaffedrone and Conduit. Settings and
 station lists from the Miyoo load as they are.
 
-**Latest release:** [v1.1.1](../../releases/tag/v1.1.1) · [all releases](../../releases) · each release has this
+**Latest release:** [v1.2.0](../../releases/tag/v1.2.0) · [all releases](../../releases) · each release has this
 README as a PDF manual beside the package (`RadioScan-manual.pdf`)
 
 ## How it works
