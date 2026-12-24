@@ -86,6 +86,8 @@ README as a PDF manual beside the package (`RadioScan-manual.pdf`)
   full depth), the wave sets how (sine sweeps up and down the dial, random jumps), and the voice crossfades into
   each new station once it is playing (slower LFOs, longer fades, 0.3 to 4 s). A station that won't play is skipped.
   With scan off the voice glides back to its own station. The station name shows `~` while it is away.
+- **Dial static.** The sound between stations: crackling static and a carrier's whistle that falls as a station comes
+  into tune. See [Dial static](#dial-static).
 - **Macros.** Five big controls (CHOP, DRIFT, DIRT, AIR, BLEND) on PLAY, each moving many settings at once, and
   eight starting points that show them off. See [Macros](#macros).
 - **Input followers.** An input's level can move a setting or a macro, so a drum machine or a voice on the USB
@@ -326,7 +328,7 @@ RHYTHM has the tempo, Start/Stop Fade and Wi-Fi Sync along the top, then each vo
 bottom the cross rhythm (it brings the cross effects in on its pulses) and the cross stutter. ENGINE has the stages
 in the order of PLAY's circles: the cross effects (vocode, FM, ring, morph, converse) and the shape stages on the
 left, echo, space and width, then the [strings](#strings), on the right, then the pitch root and the five macros. MOD has each
-voice's LFOs, the two input followers and Scan Among. A line under the columns gives the
+voice's LFOs, the two input followers, Scan Among and Dial Static. A line under the columns gives the
 selected setting's whole name and value, where the columns cut them short, and the right edge shows a long page: what's
 on screen, a tick for each section, and the section you're in lit.
 
@@ -461,6 +463,14 @@ at the next check) is cleared. The RADIO page's top line shows the progress, and
 chosen by hand (the RADIO page, a hop, a scene) connects in the background while the old one plays on, then crossfades
 in over 30 ms exactly on that line, so a change lands in time. A station that doesn't connect is let go and the old
 one stays. While the clock is stopped a station changes at once.
+
+<a id="dial-static"></a>**Dial Static (MOD → RADIO SCAN; MIDI CC 83):** what a voice hears between stations, from 0 (nothing,
+the default) to 1 (static alone). It comes in while the Brick Pro's left stick or a RADIO SCAN LFO moves the voice from
+one station to the next, and while a station you chose is connecting, so a change of station is a sweep across the dial
+instead of a gap. Sweeping with the stick, the whistle falls and rises as each station goes by; as the new station fades
+in, it falls to nothing. It goes into the voice like any broadcast, so LOOP, GRAIN, the rhythms and the effects all play
+it. A hop on a beat or bar line keeps its old station clean up to the line, a station that failed stays silent, and RAW
+never has it. Scenes keep it; the dice leave it alone and a clean slate turns it off.
 
 <a id="freeze"></a>**Freeze (L2 + L1 / R1 on PLAY, or VOICES → Freeze):** the voice keeps what it heard and stops listening to its station: change station, scan or hop the other voice while this
 one holds. LOOP and WAVE voices stop grabbing new slices. The dice leave

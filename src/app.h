@@ -35,6 +35,7 @@
 #include "ringleds.h"
 #include "stations.h"
 #include "stream.h"
+#include "dial.h"
 #include "decode.h"
 #include "sync.h"
 #include "midi.h"
@@ -219,6 +220,7 @@ extern Synth *syn;
 extern Stream *st[2];
 extern Stream *st_next[2];
 extern volatile int xf_state[2];
+extern volatile float dial_off[2], dial_beat[2]; /* how far off its station each voice is, and the whistle (dial.h) */
 extern volatile float xf_pos[2], xf_step[2];
 extern volatile int raw_on;
 extern Uint32 leds_pressed[2];

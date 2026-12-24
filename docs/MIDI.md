@@ -92,6 +92,7 @@ setting has, and R2 learns it as on a setting.
 | 80 | Strings | 0 to 1 |
 | 81 | Voice A Pads | 0-7 ALL IN TURN, 8-23 PAD 1, 24-39 PAD 2, 40-55 PAD 3, 56-71 PAD 4, 72-87 PAD 5, 88-103 PAD 6, 104-119 PAD 7, 120-127 PAD 8 |
 | 82 | Voice B Pads | 0-7 ALL IN TURN, 8-23 PAD 1, 24-39 PAD 2, 40-55 PAD 3, 56-71 PAD 4, 72-87 PAD 5, 88-103 PAD 6, 104-119 PAD 7, 120-127 PAD 8 |
+| 83 | Dial Static | 0 to 1 |
 | 102 | Voice B Engine | 0-15 LIVE, 16-47 LOOP, 48-79 WAVE, 80-111 GRAIN, 112-127 PADS |
 | 103 | Voice B Pitch | -24 to 24 (st) |
 | 104 | Voice B Size | 1 to 2700 (ms), in even steps of octaves |

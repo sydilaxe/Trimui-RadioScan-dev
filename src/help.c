@@ -93,6 +93,7 @@ static const char *help_field(int id)
     case P_MORPH: return "Blends the two voices' spectra from A toward B (the Brick Pro's right stick plays it by hand).";
     case P_CONVERSE: return "Whichever voice is talking holds the floor and the other ducks, so two broadcasts take turns.";
     case P_SCAN_POOL: return "What radio scan, the left stick and the hops move among: every station, or the favourites (SELECT on RADIO).";
+    case P_DIAL: return "Static and whistles while a voice moves between stations or waits for one, over its radio and into its engine.";
     case P_ROOT: return "The pitch root the voices' pitches are counted from (and the MIDI keys).";
     case P_TONE: return "One filter knob: dark (low-pass) through open to thin (high-pass). R2 + up / down on PLAY.";
     case P_RESO: return "The filter's resonance.";

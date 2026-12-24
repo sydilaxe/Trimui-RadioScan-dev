@@ -336,6 +336,9 @@ static void lost_hop(Uint32 now)
     }
 }
 
+static int scan_to[2];     /* the station each voice is on its way to, or on */
+static float hand_pos[2];  /* where the left stick is, in stations from the voice's own; 0 let go */
+
 /* Radio scan: a voice's LFO set to RADIO SCAN picks stations from a window of the list around the voice's own
  * station (depth: from a station or two either side up to the whole list), and the voice crossfades into each one
  * once it is playing. With scan off it glides back home. One switch at a time; a station that fails is skipped.
@@ -343,7 +346,6 @@ static void lost_hop(Uint32 now)
 static void radio_scan(Uint32 now, float secs)
 {
     static int target_of[2], hand_off[2], by_hand[2], was_pushed[2];
-    static float hand_pos[2];
     static Uint32 started[2], next_try[2], hand_moved[2];
     int n = stations.count;
     for (int o = 0; o < 2; o++) {
@@ -403,6 +405,7 @@ static void radio_scan(Uint32 now, float secs)
             target = pool_station(((bp + (int)lroundf(v * span)) % m + m) % m);
         }
         if (target < 0) target = base;
+        scan_to[o] = target;
         switch (xf_state[o]) {
         case 0:
             if (hop >= 0 && target == ui.tuned[o]) { /* the hop's station is already the one playing */
@@ -469,6 +472,29 @@ static void radio_scan(Uint32 now, float secs)
     }
 }
 
+volatile float dial_off[2], dial_beat[2];
+
+/* The dial (Dial Static): how far off its station each voice is, for the static over it. Off while the stick sweeps
+ * past others or a scan connects to the next (easing away from the old one, and in tune as the new one fades in), and
+ * while a station asked for has nothing to hear yet. A hop in time plays its old station to the line, so it stays in
+ * tune; a station that failed is silence, as ever. */
+static void dial_update(Uint32 now, float secs)
+{
+    for (int o = 0; o < 2; o++) {
+        float off = 0, beat = 0.35f + 0.2f * sinf(now * 0.0011f + o * 2.0f); /* searching: the whistle wanders */
+        int x = xf_state[o], away = 0;
+        if (stream_waiting(st[o])) away = 1;
+        else if (hop_to[o] >= 0 || x == 4) off = 0;
+        else if (x >= 2) off = 1.0f - xf_pos[o], beat *= off;
+        else if (hand_pos[o] != 0) { /* the whistle falls and rises as each station goes by */
+            beat = 2.0f * fabsf(hand_pos[o] - roundf(hand_pos[o]));
+            off = scan_to[o] != ui.tuned[o] ? 1.0f : beat;
+        } else away = x == 1;
+        if (away) off = fminf(1.0f, dial_off[o] + secs / 0.4f);
+        dial_off[o] = off, dial_beat[o] = beat;
+    }
+}
+
 void logic_update(Uint32 now)
 {
     log_watch(now);
@@ -482,6 +508,7 @@ void logic_update(Uint32 now)
     if (secs > 0.1f) secs = 0.1f;
     last = now;
     radio_scan(now, secs); /* in RAW only the left stick's sweep */
+    dial_update(now, secs);
     lost_hop(now);
     undo_watch(now);
     check_tick(now);

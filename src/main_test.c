@@ -4,7 +4,10 @@
 #include "shown.h"
 #include "hls.h"
 #include "pads.h"
+#include <arpa/inet.h>
 #include <signal.h>
+#include <sys/socket.h>
+#include <unistd.h>
 #include <sys/resource.h>
 
 /* ================================================================== offline render (testing) */
@@ -1921,6 +1924,44 @@ static int pads_test(void)
     return ok;
 }
 
+/* the dial's static alone: out of the way in tune, a whistle where it should be, and nothing left behind it */
+static int dial_test(void)
+{
+    enum { N = 48000 };
+    float *a = malloc(sizeof(float) * N * 2), *b = malloc(sizeof(float) * N * 2);
+    Dial d = {.rng = 1};
+    for (int i = 0; i < N * 2; i++) a[i] = b[i] = 0.3f * sinf(2 * (float)M_PI * 440 * (float)(i / 2) / 48000);
+#define DIAL(amount, off, beat, quick) \
+    do { \
+        memcpy(a, b, sizeof(float) * N * 2); \
+        for (int i = 0; i < N; i += 240) dial_process(&d, a + i * 2, 240, 48000, amount, off, beat, quick); \
+    } while (0)
+    DIAL(1, 0, 0.5f, 0);
+    int clean = !memcmp(a, b, sizeof(float) * N * 2);
+    DIAL(0, 1, 0.5f, 0);
+    clean &= !memcmp(a, b, sizeof(float) * N * 2);
+    int ok = ft_check("Dial Static: in tune, or at 0, the radio is untouched", clean);
+    DIAL(1, 1, 0.5f, 0);
+    const float *x = a + N; /* its second half */
+    float rms = ft_rms(x, N / 2), whistle = 0, beside = 0, station = ft_tone(x, N / 2, 440), peak = 0;
+    for (int hz = 1270; hz <= 1330; hz += 2) whistle = fmaxf(whistle, ft_tone(x, N / 2, hz));
+    for (int hz = 1570; hz <= 1630; hz += 2) beside = fmaxf(beside, ft_tone(x, N / 2, hz));
+    for (int i = 0; i < N * 2; i++) peak = fmaxf(peak, fabsf(a[i]));
+    printf("  static %.3f, peak %.2f, whistle %.4f beside %.4f, the station %.4f\n", rms, peak, whistle, beside, station);
+    ok &= ft_check("off the station: static and a whistle, no louder than radio, the station gone",
+                   rms > 0.04f && rms < 0.2f && peak < 1.0f && whistle > 4 * beside && station < 0.02f);
+    DIAL(0.5f, 1, 0.5f, 0);
+    ok &= ft_check("at 50% half the station is heard through it", fabsf(ft_tone(x, N / 2, 440) - 0.15f) < 0.02f);
+    DIAL(1, 0, 0, 0);
+    ok &= ft_check("back in tune: the radio sample for sample after 25 ms", !memcmp(a + 1440 * 2, b + 1440 * 2, sizeof(float) * (N - 1440) * 2));
+    DIAL(1, 1, 0.5f, 0);
+    DIAL(1, 0, 0, 1);
+    ok &= ft_check("and in RAW after 5 ms", !memcmp(a + 480 * 2, b + 480 * 2, sizeof(float) * (N - 480) * 2));
+#undef DIAL
+    free(a), free(b);
+    return ok;
+}
+
 int feature_test(void)
 {
     pn_init(&ui.nav);
@@ -2110,6 +2151,8 @@ int feature_test(void)
         undo_sync();
     }
 
+    ok &= dial_test();
+
     /* the favourites: radio scan keeps to them, stations.txt keeps them */
     stations.count = 0;
     for (int i = 0; i < 4; i++) {
@@ -2181,6 +2224,57 @@ int feature_test(void)
     ok &= ft_check("left stick: L2 + click leaves a station picked another way", walked2 && station_param(0) == 3);
     stick_stay[0] = 0;
     synth_set_param(syn, P_A_STATION, 0);
+    { /* the dial: off the station as the stick leaves it, in tune once it's back; off while a station connects */
+        scan_cancel(0), stream_stop(st[0]);
+        ui.tuned[0] = 0;
+        logic_update(lt + 800);
+        int tuned = dial_off[0] == 0;
+        float low = 1, high = 0;
+        sweep[0] = 0.6f;
+        for (int i = 1; i <= 40; i++) {
+            logic_update(lt + 800 + i * 16);
+            if (i > 20) low = fminf(low, dial_beat[0]), high = fmaxf(high, dial_beat[0]);
+        }
+        int swept = dial_off[0] == 1;
+        sweep[0] = 0;
+        logic_update(lt + 1500);
+        int home = dial_off[0] == 0;
+        int s = socket(AF_INET, SOCK_STREAM, 0); /* a station that takes the call and says nothing */
+        struct sockaddr_in at = {.sin_family = AF_INET, .sin_addr.s_addr = htonl(INADDR_LOOPBACK)};
+        socklen_t len = sizeof at;
+        char url[48];
+        int up = s >= 0 && !bind(s, (struct sockaddr *)&at, sizeof at) && !listen(s, 4) && !getsockname(s, (struct sockaddr *)&at, &len);
+        snprintf(url, sizeof url, "http://127.0.0.1:%d/quiet", ntohs(at.sin_port));
+        stream_play(st[0], url);
+        float none[2];
+        stream_read(st[0], none, 0);
+        for (int i = 0; i < 10; i++) logic_update(lt + 1600 + i * 50);
+        int waits = dial_off[0] == 1;
+        stream_stop(st[0]);
+        logic_update(lt + 2200);
+        int off = dial_off[0] == 0;
+        if (s >= 0) close(s);
+        if (!(tuned && swept && home)) printf("  tuned %d swept %d home %d\n", tuned, swept, home);
+        printf("  whistle %.2f to %.2f\n", low, high);
+        ok &= ft_check("the dial: static and a whistle that rises and falls as the stick passes stations, none once home",
+                       tuned && swept && home && low < 0.3f && high > 0.7f);
+        ok &= ft_check("static while a station connects, none with the voice off", up && waits && off);
+        /* and through the voices: only with Dial Static up */
+        static float mix[4096 * 2];
+        float loud[2];
+        int back = rec_back;
+        rec_back = 0, rec_back_setup(); /* (it would keep this for the recording below) */
+        dial_off[0] = dial_off[1] = 1;
+        for (int k = 0; k < 2; k++) {
+            synth_set_param(syn, P_DIAL, (float)k);
+            make_sound(NULL, mix, NULL, 4096, NULL);
+            loud[k] = ft_rms(bufA + 2048, 1024);
+        }
+        dial_off[0] = dial_off[1] = 0;
+        synth_set_param(syn, P_DIAL, 0);
+        rec_back = back, rec_back_setup();
+        ok &= ft_check("Dial Static is what brings it into the voice", loud[0] == 0 && loud[1] > 0.02f);
+    }
     { /* a voice's own station that fails is marked won't-play, as a station radio scan tried is */
         stations.items[2].wont_until = 0;
         synth_set_param(syn, P_A_STATION, 2);

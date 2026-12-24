@@ -824,6 +824,7 @@ void stream_read(Stream *s, float *out, int frames)
 }
 
 StreamState stream_state(Stream *s) { return s->state; }
+int stream_waiting(Stream *s) { return (s->state == ST_CONNECTING || s->state == ST_BUFFERING) && !s->playing_gate; }
 
 void stream_status(Stream *s, char *buf, int n)
 {

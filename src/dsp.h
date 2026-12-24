@@ -36,6 +36,7 @@ enum {
     P_MIDI_START_OUT, P_MIDI_IN_DIV, P_MIDI_OUT_DIV, /* START / STOP sent with it; a clock in and out at a ratio */
     P_VOCODE, P_VOCODE_AMT, P_BANDS, P_FM, P_FM_DIR, P_RING, P_MORPH, P_CONVERSE,
     P_SCAN_POOL,           /* the stations radio scan, the left stick and a hop move among: all, or the favourites */
+    P_DIAL,                /* static and whistles between stations (dial.h) */
     P_ROOT,
     P_TONE, P_RESO, P_LOW, P_HIGH, P_DRIVE, P_FOLD, P_CRUSH,
     P_STRINGS, P_STR_CHORD, P_STR_RING, /* six tuned strings the mix sets ringing, before the filter */

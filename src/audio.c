@@ -224,6 +224,13 @@ static void read_voice(int o, float *buf, int n)
     if (g >= 1) xf_state[o] = 3;
 }
 
+/* the dial's static over a voice's radio while it's off its station; never in RAW */
+static void dial_over(int o, float *buf, int n)
+{
+    static Dial dial[2] = {{.rng = 2463534242u}, {.rng = 362436069u}};
+    dial_process(&dial[o], buf, n, (float)audio_rate, synth_get_param(syn, P_DIAL), raw_on ? 0 : dial_off[o], dial_beat[o], raw_on);
+}
+
 float raw_w; /* audio thread: 0 the engine .. 1 RAW */
 
 /* RAW: bufO becomes A * (1 - x) + B * x, the fader x eased over ~5 ms so a jump doesn't click. It lands exactly, so
@@ -328,6 +335,8 @@ void make_sound(const float *in, float *outf, int16_t *outs, int frames, const M
         link_prepare(n);
         read_voice(0, bufA, n);
         read_voice(1, bufB, n);
+        dial_over(0, bufA, n);
+        dial_over(1, bufB, n);
         synth_set_stems(syn, stem[0], stem[1], stem[2]);
         synth_process(syn, bufA, bufB, bufO, n);
         int pure = (raw_on || raw_w > 0) && raw_mix(n, stem);
