@@ -439,10 +439,11 @@ static void resolve_paths(void)
 
 void init_common(void)
 {
+    update_setup(&rs_release);
     pn_init(&ui.nav);
     char ca[PATH_MAX + 16];
     snprintf(ca, sizeof ca, "%s/cacert.pem", app_dir);
-    net_init(ca);
+    https_init("RadioScan/" RS_VERSION " (TrimUI Brick)", ca);
     stream_set_file_root(app_dir);
     int fresh = stations_load(&stations, stations_path) < 0;
     if (fresh) {
@@ -547,7 +548,7 @@ int main(int argc, char **argv)
     if (argc >= 3 && !strcmp(argv[1], "--scan")) { /* --scan <0 tag|1 name|2 random> [query]: test the directory */
         char ca[PATH_MAX + 16], err[200];
         snprintf(ca, sizeof ca, "%s/cacert.pem", app_dir);
-        net_init(ca);
+        https_init("RadioScan/" RS_VERSION " (TrimUI Brick)", ca);
         int rc = directory_search(atoi(argv[2]), argc > 3 ? argv[3] : "", &scan_tmp, err, sizeof err);
         if (rc < 0) { fprintf(stderr, "%s\n", err); return 1; }
         for (int i = 0; i < scan_tmp.count; i++)
@@ -558,7 +559,8 @@ int main(int argc, char **argv)
     if (argc >= 2 && !strcmp(argv[1], "--update")) { /* --update: check GitHub (or RS_UPDATE_API) and install into the app folder */
         char ca[PATH_MAX + 16];
         snprintf(ca, sizeof ca, "%s/cacert.pem", app_dir);
-        net_init(ca);
+        https_init("RadioScan/" RS_VERSION " (TrimUI Brick)", ca);
+        update_setup(&rs_release);
         const UpdateStatus *u = update_status();
         if (update_check()) { fprintf(stderr, "%s\n", u->err); return 1; }
         printf("this is v" RS_VERSION ", the latest release is v%s\n", u->latest);
