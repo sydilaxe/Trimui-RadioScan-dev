@@ -42,7 +42,7 @@ A key changes the pitch of whatever the voice plays (the station live, its loop,
 
 The important voice, engine and mix settings, on any channel. A CC's 0-127 spans the setting's whole range; a size
 steps evenly in octaves, and a choice or an on / off takes the nearest. CC 14-25 are voice A, 102-113 the same
-settings for voice B; 3 and 9 turn their rhythms on and off; 75-79 are the five macros; 26-31, 85-90 and 114-119 are the engine and mix. The
+settings for voice B; 3 and 9 turn their rhythms on and off; 75-79 are the five macros; 80 is the strings, 81 and 82 the pads voice A and B play; 26-31, 85-90 and 114-119 are the engine and mix. The
 numbers are ones MIDI leaves free. While another unit leads by Wi-Fi sync, it sets the tempo and CC 117 is ignored.
 
 The table is RadioScan's own map. **MIDI learn** changes it: on a setting of VOICES, RHYTHM, ENGINE, MOD or MIX,
@@ -50,7 +50,7 @@ press R2 and move a knob, and that CC is the setting's (its only one; a CC anoth
 again cancels; X while learning leaves the setting with no CC. The map is kept in `midimap.txt` in the app folder, a
 line `cc <number> <setting>` for each CC (the settings' names as in `settings.cfg`), and `nocc <setting>` for one of
 the table's settings given no CC; it is the whole map, so a CC not in it does nothing, except that a setting of the
-table the file never names (one a newer version added, like the macros' 75-79) gets its CC where that CC is free. **AUDIO → MIDI Map** (A), or deleting the file, puts the table below back. The **scene morph**
+table the file never names (one a newer version added, like the macros' 75-79 or the strings' 80) gets its CC where that CC is free. **AUDIO → MIDI Map** (A), or deleting the file, puts the table below back. The **scene morph**
 is in the map too (`scene_morph`, the mod wheel by default): on the SCENES page's MORPH CC, X / B step it to a CC no
 setting has, and R2 learns it as on a setting.
 
@@ -60,7 +60,7 @@ setting has, and R2 learns it as on a setting.
 | 1 | Scene morph (SCENES) | 0 to 1, from MORPH FROM to MORPH TO |
 | 3 | Voice A Rhythm | 0-63 OFF, 64-127 ON |
 | 9 | Voice B Rhythm | 0-63 OFF, 64-127 ON |
-| 14 | Voice A Engine | 0-21 LIVE, 22-63 LOOP, 64-105 WAVE, 106-127 GRAIN |
+| 14 | Voice A Engine | 0-15 LIVE, 16-47 LOOP, 48-79 WAVE, 80-111 GRAIN, 112-127 PADS |
 | 15 | Voice A Pitch | -24 to 24 (st) |
 | 16 | Voice A Size | 1 to 2700 (ms), in even steps of octaves |
 | 17 | Voice A Texture | 0 to 1 |
@@ -89,7 +89,10 @@ setting has, and R2 learns it as on a setting.
 | 79 | Blend | 0 to 1 |
 | 89 | Crush | 0 to 1 |
 | 90 | Echo | 0 to 1 |
-| 102 | Voice B Engine | 0-21 LIVE, 22-63 LOOP, 64-105 WAVE, 106-127 GRAIN |
+| 80 | Strings | 0 to 1 |
+| 81 | Voice A Pads | 0-7 ALL IN TURN, 8-23 PAD 1, 24-39 PAD 2, 40-55 PAD 3, 56-71 PAD 4, 72-87 PAD 5, 88-103 PAD 6, 104-119 PAD 7, 120-127 PAD 8 |
+| 82 | Voice B Pads | 0-7 ALL IN TURN, 8-23 PAD 1, 24-39 PAD 2, 40-55 PAD 3, 56-71 PAD 4, 72-87 PAD 5, 88-103 PAD 6, 104-119 PAD 7, 120-127 PAD 8 |
+| 102 | Voice B Engine | 0-15 LIVE, 16-47 LOOP, 48-79 WAVE, 80-111 GRAIN, 112-127 PADS |
 | 103 | Voice B Pitch | -24 to 24 (st) |
 | 104 | Voice B Size | 1 to 2700 (ms), in even steps of octaves |
 | 105 | Voice B Texture | 0 to 1 |

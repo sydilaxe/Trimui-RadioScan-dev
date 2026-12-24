@@ -283,7 +283,7 @@ jobs:
         run: |
           ./build/desktop/radioscan --uitest | tee ui.txt
           grep -q "uitest: all good" ui.txt
-      - name: Undo, scenes on the bar, the sequence, freeze, hops, favourites, recording, PLAY's pop-ups, help, quit
+      - name: Undo, scenes on the bar, the sequence, freeze, the pads, the strings, hops, favourites, recording, PLAY's pop-ups, help, quit
         run: |
           ./build/desktop/radioscan --featuretest | tee feature.txt
           grep -q "featuretest: all good" feature.txt

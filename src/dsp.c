@@ -1,4 +1,5 @@
 #include "dsp.h"
+#include "hold.h"
 #include "interp.h"
 
 #include <math.h>
@@ -12,7 +13,10 @@
 
 /* ================================================================== parameter tables */
 
-static const char *const osc_modes[] = {"LIVE", "LOOP", "WAVE", "GRAIN", NULL};
+static const char *const osc_modes[] = {"LIVE", "LOOP", "WAVE", "GRAIN", "PADS", NULL};
+static const char *const pad_sel[] = {"ALL IN TURN", "PAD 1", "PAD 2", "PAD 3", "PAD 4", "PAD 5", "PAD 6", "PAD 7", "PAD 8", NULL};
+static const char *const freeze_as[] = {"THE LAST BAR", "THIS MOMENT", NULL};
+static const char *const str_chords[] = {"OCTAVES", "FIFTHS", "MAJOR", "MINOR", "SUS 4", "MAJOR 7", "MINOR 9", "PENTATONIC", "WHOLE TONE", NULL};
 static const char *const focuses[] = {"ALL SOUND", "VOICES ONLY", "MUSIC ONLY", NULL};
 static const char *const directions[] = {"FORWARD", "REVERSE", "BOTH", NULL};
 static const char *const lfo_waves[] = {"SINE", "TRIANGLE", "SAW UP", "SAW DOWN", "SQUARE", "RANDOM", "DRIFT", NULL};
@@ -100,15 +104,17 @@ int euclid_hit(int steps, int pulses, int rotate, int step)
 
 #define VOICE_PARAMS(X, x, mode, size, tex, lvl, pan, steps, pulses, length)                                \
     [P_##X##_STATION] = {x "_station", "Station", PAGE_VOICES, -1, 511, -1, 1, 0, "station", NULL},              \
-    [P_##X##_MODE] = {x "_engine", "Engine", PAGE_VOICES, 0, 3, mode, 1, 0, "", osc_modes},                      \
+    [P_##X##_MODE] = {x "_engine", "Engine", PAGE_VOICES, 0, OSC_MODES - 1, mode, 1, 0, "", osc_modes},          \
     [P_##X##_TUNE] = {x "_tune", "Pitch", PAGE_VOICES, -24, 24, 0, 1, 0, "st", NULL},                            \
     [P_##X##_SIZE] = {x "_size", "Size", PAGE_VOICES, 1, 2700, size, 1.08f, 1, "ms", NULL},                      \
     [P_##X##_TEXTURE] = {x "_texture", "Texture", PAGE_VOICES, 0, 1, tex, 0.02f, 0, "", NULL},                   \
     [P_##X##_DIR] = {x "_dir", "Direction", PAGE_VOICES, 0, 2, 0, 1, 0, "", directions},                        \
+    [P_##X##_PAD] = {x "_pad", "Pads", PAGE_VOICES, 0, PADS, 0, 1, 0, "", pad_sel},                              \
     [P_##X##_FOCUS] = {x "_focus", "Focus", PAGE_VOICES, 0, 2, 0, 1, 0, "", focuses},                            \
     [P_##X##_LEVEL] = {x "_level", "Level", PAGE_MIX, 0, 2, lvl, 0.02f, 0, "lvl", NULL},                       \
     [P_##X##_MUTE] = {x "_mute", "Mute", PAGE_MIX, 0, 1, 0, 1, 0, "", offon},                                \
     [P_##X##_FREEZE] = {x "_freeze", "Freeze", PAGE_VOICES, 0, 1, 0, 1, 0, "", offon},                          \
+    [P_##X##_FREEZE_AS] = {x "_freeze_as", "Freeze As", PAGE_VOICES, 0, 1, 0, 1, 0, "", freeze_as},              \
     [P_##X##_PAN] = {x "_pan", "Pan", PAGE_VOICES, -1, 1, pan, 0.05f, 0, "pan", NULL},                           \
     [P_##X##_DRIVE] = {x "_drive", "Drive", PAGE_MIX, 0, 1, 0, 0.02f, 0, "", NULL},                              \
     [P_##X##_OSC] = {x "_osc", "Oscillator", PAGE_VOICES, 0, 4, 0, 1, 0, "", osc_waves},                         \
@@ -151,6 +157,9 @@ const ParamInfo param_info[P_COUNT] = {
     [P_DRIVE]  = {"drive", "Drive", PAGE_ENGINE, 0, 1, 0, 0.04f, 0, "", NULL},
     [P_FOLD]   = {"fold", "Fold", PAGE_ENGINE, 0, 1, 0, 0.04f, 0, "", NULL},
     [P_CRUSH]  = {"crush", "Crush", PAGE_ENGINE, 0, 1, 0, 0.04f, 0, "", NULL},
+    [P_STRINGS]   = {"strings", "Strings", PAGE_ENGINE, 0, 1, 0, 0.04f, 0, "", NULL},
+    [P_STR_CHORD] = {"strings_chord", "Tuning", PAGE_ENGINE, 0, 8, 0, 1, 0, "", str_chords},
+    [P_STR_RING]  = {"strings_ring", "Ring", PAGE_ENGINE, 100, 12000, 1500, 1.15f, 1, "ms", NULL},
     [P_ECHO]   = {"echo", "Echo", PAGE_ENGINE, 0, 1, 0.15f, 0.05f, 0, "", NULL},
     [P_SPACE]  = {"space", "Space", PAGE_ENGINE, 0, 1, 0.25f, 0.05f, 0, "", NULL},
     [P_WIDTH]  = {"width", "Stereo Width", PAGE_ENGINE, 0, 2, 1, 0.05f, 0, "", NULL},
@@ -194,6 +203,7 @@ const char *param_section(int id)
     if (id <= P_CONVERSE) return "CROSS";
     if (id <= P_ROOT) return "KEY";
     if (id <= P_CRUSH) return "SHAPE";
+    if (id <= P_STR_RING) return "STRINGS";
     if (id <= P_WIDTH) return "SPACE";
     if (id == P_VOLUME) return "OUTPUT";
     return "MIX";
@@ -212,11 +222,12 @@ const char *param_label(int id, const float *p)
     if (osc_field(id) == P_A_PAN && mono) return "Pan (mono: centre)";
     int mode = (int)p[P_A_MODE + o * OSC_STRIDE];
     int f = osc_field(id);
-    static const char *const size_l[] = {"Size (unused)", "Loop Length", "Cycle Size", "Grain Size"};
-    static const char *const tex_l[] = {"Crush", "Auto Grab", "Scan Rate", "Density"};
+    static const char *const size_l[] = {"Size (unused)", "Loop Length", "Cycle Size", "Grain Size", "Longest"};
+    static const char *const tex_l[] = {"Crush", "Auto Grab", "Scan Rate", "Density", "Wander"};
     if (f == P_A_SIZE) return size_l[mode];
     if (f == P_A_TEXTURE) return tex_l[mode];
     if (f == P_A_DIR) return mode == OSC_LIVE ? "Direction (unused)" : mode == OSC_GRAIN ? "Grain Direction" : "Direction";
+    if (f == P_A_PAD && mode != OSC_PADS) return "Pads (unused)";
     return param_info[id].label;
 }
 
@@ -266,6 +277,7 @@ void param_format_ctx(int id, const float *params, char *buf, int n)
         if (mode == OSC_LIVE) { snprintf(buf, n, v < 0.01f ? "off" : "1/%d", 1 + (int)(v * v * 31)); return; }
         if (mode == OSC_LOOP) { float s = loop_regrab_seconds(v); if (s == 0) snprintf(buf, n, "hold"); else snprintf(buf, n, "every %.2f s", s); return; }
         if (mode == OSC_WAVE) { float h = wave_scan_hz(v); if (h == 0) snprintf(buf, n, "hold"); else snprintf(buf, n, "%.2f Hz", h); return; }
+        if (mode == OSC_PADS) { snprintf(buf, n, "%.0f%%", v * 100); return; }
         snprintf(buf, n, "%.1f grains", grain_density(v));
         return;
     }
@@ -331,6 +343,17 @@ void param_format_ctx(int id, const float *params, char *buf, int n)
 typedef struct { float ic1, ic2; } Svf;
 typedef struct { float a1, a2, a3; } SvfCoef;
 
+/* a pad being played: by a voice on PADS, or by hand. A pad that starts, ends early or is swapped for another leaves
+ * a step in the sound; `step` is that step, faded away over a few ms, so none of them clicks */
+typedef struct {
+    int pad, rev, jump;   /* pad -1: none; jump: work the step out at the next sample */
+    double pos;
+    float step[2], last[2];
+} PadPlay;
+
+#define STRINGS 6
+#define STR_N 2048
+
 typedef struct {
     double pos, rate;
     int len, age;
@@ -395,6 +418,10 @@ typedef struct {
     unsigned frz_w;
     long frz_pos;
     float frz_x;
+    Hold *moment;         /* FREEZE AS THIS MOMENT: the capture takes the held sound in place of the stream */
+    float moment_x;         /* how far it has taken over, 0 .. 1 */
+    PadPlay pp;
+    int pad_at;           /* the pad it played last: the next one comes after it */
     Vad vad;
     double osc_ph;        /* secondary oscillator */
     float talk_hp, talk_lp, talk_env, talk_peak; /* converse: how much this voice is talking right now */
@@ -430,6 +457,12 @@ struct Synth {
     int nbands;
     /* shaping state: bass / treble split, crush hold */
     float lo_lp[2], hi_lp[2], crush_hold[2], crush_ph;
+    float *str;                /* the strings: STRINGS delay lines of STR_N */
+    unsigned str_w;
+    float str_len[STRINGS], str_lp[STRINGS], str_hp, str_x; /* str_x: the wet amount, glided; 0: they rest */
+    Pad pad[PADS];
+    PadPlay pad_hand;
+    float pad_fall;            /* PadPlay.step's decay per sample */
     float *dly;
     unsigned dly_w;
     float dly_time_s, dly_lp[2];
@@ -525,7 +558,8 @@ Synth *synth_create(int sample_rate)
     if (!s) return NULL;
     s->fs = (float)sample_rate;
     s->dly = calloc(DLY_N * 2, sizeof(float));
-    int ok = s->dly != NULL;
+    s->str = calloc(STRINGS * STR_N, sizeof(float));
+    int ok = s->dly && s->str;
     for (int i = 0; i < REV_LINES; i++) ok = ok && (s->rev[i] = calloc(REV_N, sizeof(float)));
     for (int i = 0; i < 4; i++) ok = ok && (s->ap[i] = calloc(AP_N, sizeof(float)));
     ok = ok && (s->lim_dly = calloc(LIM_N * 2, sizeof(float)));
@@ -534,12 +568,14 @@ Synth *synth_create(int sample_rate)
         os->cap = calloc(CAP_N * 2, sizeof(float));
         os->snap[0] = calloc(SNAP_N * 2, sizeof(float));
         os->snap[1] = calloc(SNAP_N * 2, sizeof(float));
+        os->moment = hold_create();
+        os->pp.pad = -1;
         os->last_mode = -1;
         os->focus_gain = 1;
         os->duck = 1;
         os->vad.flen = sample_rate / 50; /* 20 ms frames */
         os->vad.speech = 0.5f;
-        ok = ok && os->cap && os->snap[0] && os->snap[1];
+        ok = ok && os->cap && os->snap[0] && os->snap[1] && os->moment;
     }
     for (int v = 0; v < 3; v++) {
         Rhythm *r = &s->rh[v];
@@ -570,6 +606,8 @@ Synth *synth_create(int sample_rate)
     s->lim_pre = 1;
     s->flash_fall = expf(-BLOCK / (0.15f * s->fs));
     s->gate_k = 1.0f - expf(-1.0f / (0.002f * s->fs));
+    s->pad_hand.pad = -1;
+    s->pad_fall = expf(-1.0f / (0.0015f * s->fs));
     s->clean_gain = 1;
     s->dly_time_s = 0.3f * s->fs;
     bank_setup(s, 13);
@@ -583,7 +621,10 @@ void synth_destroy(Synth *s)
         free(s->osc[o].cap);
         free(s->osc[o].snap[0]);
         free(s->osc[o].snap[1]);
+        hold_free(s->osc[o].moment);
     }
+    for (int i = 0; i < PADS; i++) free(s->pad[i].x);
+    free(s->str);
     for (int i = 0; i < REV_LINES; i++) free(s->rev[i]);
     for (int i = 0; i < 4; i++) free(s->ap[i]);
     free(s->dly);
@@ -693,7 +734,7 @@ void synth_clean(Synth *s) { s->clean_req = 1; }
 static void clean_now(Synth *s)
 {
     static const int zero[] = {P_VOCODE, P_FM, P_RING, P_MORPH, P_CONVERSE, P_TONE, P_LOW, P_HIGH, P_DRIVE, P_FOLD,
-                               P_CRUSH, P_ECHO, P_SPACE, P_LIMIT, P_X_GATE_ON, P_X_STUT_ON,
+                               P_CRUSH, P_STRINGS, P_ECHO, P_SPACE, P_LIMIT, P_X_GATE_ON, P_X_STUT_ON,
                                P_M_CHOP, P_M_DRIFT, P_M_DIRT, P_M_AIR, P_M_BLEND, P_F1_DEST, P_F2_DEST};
     static const int voice_zero[] = {P_A_MODE, P_A_TUNE, P_A_TEXTURE, P_A_DIR, P_A_FOCUS, P_A_OSC, P_A_OSC_MIX,
                                      P_A_DRIVE, P_A_MUTE, P_A_FREEZE, P_A_GATE_ON, P_A_STUT_ON}; /* LIVE, FORWARD, ALL SOUND: all 0 */
@@ -710,6 +751,8 @@ static void clean_now(Synth *s)
     memset(s->dly, 0, DLY_N * 2 * sizeof(float));
     for (int i = 0; i < REV_LINES; i++) memset(s->rev[i], 0, REV_N * sizeof(float));
     for (int i = 0; i < 4; i++) memset(s->ap[i], 0, AP_N * sizeof(float));
+    s->str_x = 0; /* (they start from silence) */
+    s->pad_hand.pad = -1;
     memset(s->rev_lp, 0, sizeof s->rev_lp);
     memset(s->dly_lp, 0, sizeof s->dly_lp);
     memset(s->filt, 0, sizeof s->filt);
@@ -771,6 +814,7 @@ static void dice_range(int id, float *lo, float *hi)
     int f = base_field(id);
     switch (f) {
     case P_A_TUNE: *lo = -12; *hi = 12; break;
+    case P_A_MODE: *hi = OSC_GRAIN; break; /* (PADS is chosen by hand: the pads may be empty) */
     case P_A_SIZE: *lo = 2; *hi = 600; break;
     case P_A_LEVEL: *lo = 0.6f; *hi = 1; break;
     case P_A_PAN: *lo = -0.7f; *hi = 0.7f; break;
@@ -787,6 +831,8 @@ static void dice_range(int id, float *lo, float *hi)
     case P_FOLD: *lo = 0; *hi = 0.6f; break;
     case P_DRIVE: *lo = 0; *hi = 0.5f; break;
     case P_CRUSH: *lo = 0; *hi = 0.4f; break;
+    case P_STRINGS: *lo = 0; *hi = 0.6f; break;
+    case P_STR_RING: *lo = 300; *hi = 6000; break;
     case P_LOW: case P_HIGH: *lo = -6; *hi = 6; break;
     case P_WIDTH: *lo = 0.6f; *hi = 1.6f; break;
     case P_ECHO: *lo = 0; *hi = 0.5f; break;
@@ -803,7 +849,7 @@ static int dice_excluded(int id)
 {
     int o = osc_of(id);
     int f = o >= 0 ? osc_field(id) : id;
-    return f == P_A_STATION || f == P_A_FOCUS || f == P_A_DRIVE || f == P_A_MUTE || f == P_A_FREEZE || id == P_VOLUME || id == P_BPM || id == P_SYNC || id == P_FADE || id == P_HOP || id == P_SCAN_POOL || id == P_ROOT ||
+    return f == P_A_STATION || f == P_A_FOCUS || f == P_A_DRIVE || f == P_A_MUTE || f == P_A_FREEZE || f == P_A_FREEZE_AS || f == P_A_PAD || id == P_VOLUME || id == P_BPM || id == P_SYNC || id == P_FADE || id == P_HOP || id == P_SCAN_POOL || id == P_ROOT ||
            (id >= P_OUTPUT && id <= P_MIDI_OUT_DIV) ||
            (id >= P_CROSS_LEVEL && id <= P_AUTO_LEVEL) || /* the effect returns stay where the player set them */
            id >= P_M_CHOP; /* and so do the macros and the followers */
@@ -883,6 +929,7 @@ void synth_dice(Synth *s, int which)
     if (which == DICE_SOUND) {
         if (rnd01(s) < 0.6f) s->u[P_DRIVE] = 0;
         if (rnd01(s) < 0.7f) s->u[P_CRUSH] = 0;
+        if (rnd01(s) < 0.7f) s->u[P_STRINGS] = 0;
     }
     memcpy(s->p, s->u, sizeof s->p);
 }
@@ -974,8 +1021,11 @@ static void osc_control(Synth *s, int idx, int n)
     const float *p = s->p + idx * OSC_STRIDE;
     int mode = (int)p[P_A_MODE];
     float tex = p[P_A_TEXTURE];
-    int fz = (int)p[P_A_FREEZE];
-    if (fz && !o->frozen) { /* the last bar at the tempo, from a quarter of a second to 5 s */
+    int fz = (int)p[P_A_FREEZE] ? 1 + (int)p[P_A_FREEZE_AS] : 0; /* 1: the last bar, 2: this moment */
+    if (fz == 2 && o->frozen != 2) {
+        hold_take(o->moment, o->cap, o->cap_w, CAP_N - 1);
+        o->frozen = 2;
+    } else if (fz == 1 && o->frozen != 1) { /* the last bar at the tempo, from a quarter of a second to 5 s */
         float bar = 240.0f / (s->p[P_BPM] > 1 ? s->p[P_BPM] : 1) * s->fs;
         o->frz_len = (int)(bar < 0.25f * s->fs ? 0.25f * s->fs : bar > 5.0f * s->fs ? 5.0f * s->fs : bar);
         o->frz_w = o->cap_w, o->frz_pos = 0, o->frozen = 1;
@@ -985,7 +1035,7 @@ static void osc_control(Synth *s, int idx, int n)
     if (mode != o->last_mode) { o->want_grab = 1; o->last_mode = mode; }
     if (mode == OSC_LOOP || mode == OSC_WAVE) {
         float interval = mode == OSC_LOOP ? loop_regrab_seconds(tex) : (wave_scan_hz(tex) > 0 ? 1.0f / wave_scan_hz(tex) : 0);
-        if ((interval > 0 || o->snap_silent) && !o->frozen) {
+        if ((interval > 0 || o->snap_silent) && o->frozen != 1) {
             o->timer -= n / s->fs;
             if (o->timer <= 0) o->want_grab = 1;
         }
@@ -1003,6 +1053,103 @@ static void osc_control(Synth *s, int idx, int n)
     }
 }
 
+/* ------------------------------------------------------------------ the pads */
+
+static void pad_start(PadPlay *pp, int pad, int rev) { pp->pad = pad, pp->rev = rev, pp->pos = 0, pp->jump = 1; }
+
+/* the next sample of a pad (at most `most` frames of it), and whether there is more */
+static int pad_next(const Synth *s, PadPlay *pp, float ratio, int most, float *out)
+{
+    float v[2] = {0, 0};
+    if (pp->pad >= 0) {
+        const Pad *p = &s->pad[pp->pad];
+        int len = p->len < most ? p->len : most, cut = len < p->len; /* cut short: it fades out over its last 5 ms */
+        if (pp->pos >= len) pp->pad = -1, pp->jump = 1;
+        else {
+            double at = pp->rev ? len - 1 - pp->pos : pp->pos;
+            if (at < 0) at = 0;
+            int i = (int)at;
+            float f = (float)(at - i), left = (float)(len - pp->pos), g = 1;
+            if (cut && left < 0.005f * s->fs) g = left / (0.005f * s->fs);
+            const float *x = p->x;
+            int a = i > 0 ? i - 1 : 0, b = i + 1 < p->len ? i + 1 : i, c = i + 2 < p->len ? i + 2 : b;
+            for (int k = 0; k < 2; k++) v[k] = g * hermite(x[a * 2 + k], x[i * 2 + k], x[b * 2 + k], x[c * 2 + k], f);
+            pp->pos += ratio;
+        }
+    }
+    for (int k = 0; k < 2; k++) {
+        pp->step[k] = pp->jump ? pp->last[k] - v[k] : pp->step[k] * s->pad_fall;
+        if (fabsf(pp->step[k]) < 1e-6f) pp->step[k] = 0;
+        out[k] = pp->last[k] = v[k] + pp->step[k];
+    }
+    pp->jump = 0;
+    return pp->pad >= 0;
+}
+
+/* a voice on PADS goes to its next pad: the one it is set to, or the next with something in it (Wander: now and then
+ * any of them) */
+static void pad_advance(Synth *s, int idx)
+{
+    const float *p = s->p + idx * OSC_STRIDE;
+    PadPlay *pp = &s->osc[idx].pp;
+    int sel = (int)p[P_A_PAD], next = -1, dir = (int)p[P_A_DIR];
+    if (sel > 0) next = s->pad[sel - 1].len ? sel - 1 : -1;
+    else {
+        int from = s->osc[idx].pad_at, full[PADS], n = 0;
+        for (int k = 1; k <= PADS; k++) { /* those with something in them, the next one first */
+            int i = (from + k) % PADS;
+            if (s->pad[i].len) full[n++] = i;
+        }
+        if (n) next = full[n > 1 && rnd01(s) < p[P_A_TEXTURE] ? (int)(rnd01(s) * n) % n : 0];
+    }
+    s->osc[idx].bounce = !s->osc[idx].bounce; /* BOTH: every other one backwards */
+    if (next >= 0) {
+        s->osc[idx].pad_at = next;
+        pad_start(pp, next, dir == DIR_REVERSE || (dir == DIR_BOTH && s->osc[idx].bounce));
+    }
+}
+
+void synth_pad_swap(Synth *s, int i, Pad *p)
+{
+    Pad was = s->pad[i];
+    s->pad[i] = *p, *p = was;
+    PadPlay *pp[3] = {&s->osc[0].pp, &s->osc[1].pp, &s->pad_hand};
+    for (int k = 0; k < 3; k++)
+        if (pp[k]->pad == i) pp[k]->jump = 1; /* (past the new one's end: pad_next lets it go) */
+}
+const Pad *synth_pad(const Synth *s, int i) { return &s->pad[i]; }
+void synth_pad_play(Synth *s, int i) { if (s->pad[i].len) pad_start(&s->pad_hand, i, 0); }
+int synth_pad_playing(const Synth *s, int who, float *place)
+{
+    const PadPlay *pp = who == 2 ? &s->pad_hand : &s->osc[who].pp;
+    int i = pp->pad;
+    if (i < 0 || (who < 2 && (int)s->u[P_A_MODE + who * OSC_STRIDE] != OSC_PADS)) return -1;
+    if (place) {
+        float at = s->pad[i].len ? (float)(pp->pos / s->pad[i].len) : 0;
+        *place = at > 1 ? 1 : pp->rev ? 1 - at : at;
+    }
+    return i;
+}
+
+/* 0.7 s less than the capture holds: what the audio thread can write over while this is being read */
+int synth_heard_max(const Synth *s) { return CAP_N - (int)(0.7f * s->fs); }
+void synth_heard(const Synth *s, int osc, float *dst, int n)
+{
+    const Osc *o = &s->osc[osc];
+    if (n > synth_heard_max(s)) n = synth_heard_max(s);
+    unsigned from = (o->cap_w - (unsigned)n) & (CAP_N - 1);
+    int first = CAP_N - (int)from < n ? CAP_N - (int)from : n;
+    memcpy(dst, o->cap + from * 2, (size_t)first * 2 * sizeof(float));
+    memcpy(dst + first * 2, o->cap, (size_t)(n - first) * 2 * sizeof(float));
+}
+int synth_slice(const Synth *s, int osc, float *dst, int max)
+{
+    const Osc *o = &s->osc[osc];
+    int k = o->morph > 0 ? !o->cur : o->cur, n = o->snap_len[k] < max ? o->snap_len[k] : max;
+    if (n > 0) memcpy(dst, o->snap[k], (size_t)n * 2 * sizeof(float));
+    return n;
+}
+
 /* polyBLEP correction for the oscillator's saw and square */
 static inline float blep(double t, double dt)
 {
@@ -1018,7 +1165,7 @@ static void osc_tick(Synth *s, int idx, float ratio, float freq)
     switch ((int)p[P_A_MODE]) {
     case OSC_LIVE: {
         float l = cap_get(o, 0, 0) * o->focus_gain, r = cap_get(o, 0, 1) * o->focus_gain;
-        float fx_to = o->frozen ? 1.0f : 0.0f;
+        float fx_to = o->frozen == 1 ? 1.0f : 0.0f;
         if (o->frz_x != fx_to) { /* into or out of the frozen bar, over 10 ms */
             float d = 100.0f / s->fs;
             o->frz_x = o->frz_x < fx_to ? fminf(o->frz_x + d, fx_to) : fmaxf(o->frz_x - d, fx_to);
@@ -1117,6 +1264,10 @@ static void osc_tick(Synth *s, int idx, float ratio, float freq)
         o->out[1] = r * norm;
         break;
     }
+    case OSC_PADS: /* on the rhythm's pulses (rhythm_eval), or with it off, one after another */
+        if (o->pp.pad < 0 && !(int)p[P_A_GATE_ON]) pad_advance(s, idx);
+        pad_next(s, &o->pp, ratio, (int)(p[P_A_SIZE] * 0.001f * s->fs), o->out);
+        break;
     }
 
     /* secondary oscillator at the voice's pitch: a clean tone or a carrier for ring / vocode / FM */
@@ -1357,6 +1508,7 @@ static float rhythm_eval(Synth *s, int idx, double beat)
         int mode = (int)s->p[P_A_MODE + idx * OSC_STRIDE];
         if (mode == OSC_LOOP) { o->phase = 0; o->bounce = 0; }
         if (mode == OSC_GRAIN) o->grain_timer = 0;
+        if (mode == OSC_PADS) pad_advance(s, idx);
     }
     return s->rh[idx].st.n ? 1.0f : g;
 }
@@ -1409,6 +1561,53 @@ static void reverb_tick(Synth *s, float inL, float inR, float *outL, float *outR
     s->rev_w++;
     *outL = 0.6f * (d[0] - d[1] + d[2] + 0.5f * d[4]);
     *outR = 0.6f * (d[3] - d[2] + d[1] - 0.5f * d[4]);
+}
+
+/* ------------------------------------------------------------------ strings
+ * Six strings tuned to a chord on the pitch being played (L1 / R1, Pitch Root), set ringing by whatever is broadcast:
+ * each a delay line one cycle long, fed back so it takes Ring to die away, its highs a little sooner. The odd ones
+ * lean left, the even ones right. */
+
+static const signed char str_notes[][STRINGS] = {
+    {0, 12, 12, 24, 0, 24}, {0, 7, 12, 19, 24, 31}, {0, 7, 12, 16, 19, 24}, {0, 7, 12, 15, 19, 24}, {0, 5, 7, 12, 17, 19},
+    {0, 7, 11, 14, 16, 23}, {0, 7, 10, 14, 15, 22}, {0, 4, 7, 9, 14, 19}, {0, 2, 6, 8, 12, 16}};
+#define STR_LP 0.72f
+
+typedef struct { float len[STRINGS], fb[STRINGS], in[STRINGS]; } StrSet;
+
+static void strings_set(const Synth *s, StrSet *t)
+{
+    const signed char *notes = str_notes[(int)s->p[P_STR_CHORD]];
+    float base = s->pitch - 24, ring = s->p[P_STR_RING] * 0.001f;
+    while (base < 29) base += 12; /* the lowest string stays between 44 Hz and 87 Hz: the capture of a small speaker */
+    while (base > 41) base -= 12;
+    for (int k = 0; k < STRINGS; k++) {
+        float hz = 440.0f * exp2f((base + notes[k] + (k & 1 ? 0.03f : -0.03f) - 69) / 12); /* a hair apart: they shimmer */
+        t->len[k] = s->fs / hz - (1 - STR_LP) / STR_LP; /* (the low-pass is part of the cycle) */
+        t->fb[k] = powf(10.0f, -3.0f / (hz * ring));
+        t->in[k] = sqrtf(1 - t->fb[k] * t->fb[k]); /* as loud whatever the ring */
+    }
+}
+
+static inline void strings_tick(Synth *s, const StrSet *t, float amount, float glide, float *x)
+{
+    float in = 0.5f * (x[0] + x[1]), wet[2] = {0, 0};
+    s->str_hp += (in - s->str_hp) * 0.004f; /* nothing under 30 Hz: a string would keep it */
+    in -= s->str_hp;
+    for (int k = 0; k < STRINGS; k++) {
+        float *line = s->str + k * STR_N;
+        s->str_len[k] += (t->len[k] - s->str_len[k]) * glide;
+        float d = s->str_len[k];
+        int i = (int)d;
+        float f = d - i, a = line[(s->str_w - (unsigned)i) & (STR_N - 1)], b = line[(s->str_w - (unsigned)i - 1) & (STR_N - 1)];
+        s->str_lp[k] += (a + f * (b - a) - s->str_lp[k]) * STR_LP;
+        float v = s->str_lp[k];
+        line[s->str_w & (STR_N - 1)] = in * t->in[k] + v * t->fb[k];
+        wet[k & 1] += v, wet[!(k & 1)] += 0.4f * v;
+    }
+    s->str_w++;
+    s->str_x += (amount - s->str_x) * glide;
+    for (int c = 0; c < 2; c++) x[c] += s->str_x * (fast_tanh(wet[c] * 0.6f) * 1.1f - 0.8f * x[c]);
 }
 
 /* ------------------------------------------------------------------ main process */
@@ -1794,6 +1993,23 @@ void synth_process(Synth *s, const float *inA, const float *inB, float *out, int
             duck_target[o] = converse > 0.01f && o != s->floor_holder ? 1.0f - 0.95f * converse : 1.0f;
         float fstep = 1.0f / (0.15f * fs);
 
+        /* the strings rest until they're wanted, then start from silence; at 0 they fade away and rest again */
+        const float str_amt = s->p[P_STRINGS];
+        const int str_on = str_amt > 0.001f || s->str_x > 0.001f;
+        StrSet str;
+        if (str_on) {
+            strings_set(s, &str);
+            if (s->str_x <= 0) {
+                memset(s->str, 0, STRINGS * STR_N * sizeof(float));
+                memset(s->str_lp, 0, sizeof s->str_lp);
+                memcpy(s->str_len, str.len, sizeof s->str_len);
+            }
+        } else
+            s->str_x = 0;
+        /* a held moment plays at the voice's pitch where the engine wouldn't change it (LIVE) */
+        float hold_ratio[2];
+        for (int o = 0; o < 2; o++) hold_ratio[o] = (int)s->p[P_A_MODE + o * OSC_STRIDE] == OSC_LIVE ? ratio[o] : 1.0f;
+
         for (int i = b0; i < b0 + n; i++) {
             double beat = beat0 + beat_inc * (i - b0);
             unsigned tw = s->tap_w & (TAP_LEN - 1);
@@ -1803,9 +2019,16 @@ void synth_process(Synth *s, const float *inA, const float *inB, float *out, int
                 vad_tick(&os->vad, 0.5f * (l + r));
                 int match = focus[o] == FOCUS_ALL || (focus[o] == FOCUS_VOICE && os->vad.state == VS_VOICE) ||
                             (focus[o] == FOCUS_MUSIC && os->vad.state == VS_MUSIC);
+                if (os->frozen == 2 || os->moment_x > 0) { /* a held moment in place of the stream, 40 ms in and out */
+                    float hl, hr, d = 25.0f / fs;
+                    hold_next(os->moment, hold_ratio[o], &hl, &hr);
+                    os->moment_x = os->frozen == 2 ? fminf(1, os->moment_x + d) : fmaxf(0, os->moment_x - d);
+                    l += os->moment_x * (hl - l), r += os->moment_x * (hr - r);
+                    match = 1; /* (it isn't the station: nothing to focus on) */
+                }
                 os->focus_gain += match ? fstep : -fstep;
                 os->focus_gain = os->focus_gain > 1 ? 1 : os->focus_gain < 0 ? 0 : os->focus_gain;
-                if ((match || os->focus_gain > 0) && !os->frozen) {
+                if ((match || os->focus_gain > 0) && os->frozen != 1) {
                     os->cap[os->cap_w * 2] = l;
                     os->cap[os->cap_w * 2 + 1] = r;
                     os->cap_w = (os->cap_w + 1) & (CAP_N - 1);
@@ -1858,6 +2081,11 @@ void synth_process(Synth *s, const float *inA, const float *inB, float *out, int
                 x[1] += vr * s->s_lvl[o] * (1.0f + (pan < 0 ? pan : 0));
                 if (stems) sv[o][0] = x[0] - x0, sv[o][1] = x[1] - x1; /* the voice's stem: what it adds to the mix */
             }
+            if (s->pad_hand.pad >= 0 || s->pad_hand.step[0] != 0 || s->pad_hand.step[1] != 0) { /* a pad played by hand */
+                float h[2];
+                pad_next(s, &s->pad_hand, 1, PAD_MAX, h);
+                x[0] += h[0], x[1] += h[1];
+            }
             s->tap[TAP_VOICES][tw] = 0.5f * (x[0] + x[1]);
 
             /* cross-modulation between the two voices */
@@ -1898,6 +2126,7 @@ void synth_process(Synth *s, const float *inA, const float *inB, float *out, int
             stutter_tick(s, &xr->st, x); /* the cross stutter ratchets the mix from here on */
             s->tap[TAP_CROSS][tw] = 0.5f * (x[0] + x[1]);
 
+            if (str_on) strings_tick(s, &str, str_amt, gate_k, x);
             float tf = 0, tfo = 0, pre[2];
             for (int c = 0; c < 2; c++) {
                 float v = x[c];

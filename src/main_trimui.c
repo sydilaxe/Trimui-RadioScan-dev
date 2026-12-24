@@ -420,6 +420,7 @@ static void render(void)
     else if (ui.overlay == OV_UPDATE) draw_update();
     else if (ui.overlay == OV_HELP) draw_help();
     else if (ui.overlay == OV_QUIT) draw_quit();
+    else if (ui.overlay == OV_PADS) draw_pads();
     if (uar_page_is_open(&rpage)) rpage_draw();
     if (uap_is_open()) pop_draw();
     draw_toast();
@@ -476,6 +477,7 @@ void init_common(void)
     }
     midimap_load();
     scenes_load(app_dir);
+    pads_load();
     if (settings_were_reset) toast("new version: sound settings reset, stations kept");
     /* the live feeds, as stations: the USB interface's input, and a leading Brick's sound over the link. Once, at the
      * end of the list; taken out (X on RADIO), they stay out */
@@ -734,6 +736,7 @@ int main(int argc, char **argv)
         if (!strcmp(shot_view, "helpaudio")) { ui.tab = TAB_AUDIO; ui.sel[TAB_AUDIO] = AR_CHECK; help_open(); }
         if (!strcmp(shot_view, "helpradio")) { ui.tab = TAB_RADIO; ui.radio_sel = 3; help_open(); }
         if (!strcmp(shot_view, "quit")) { ui.screen = SCR_PLAY; quit_ask(); }
+        if (!strcmp(shot_view, "moment")) { ui.screen = SCR_PLAY; synth_set_param(syn, P_B_FREEZE_AS, 1), synth_set_param(syn, P_B_FREEZE, 1); }
         if (!strcmp(shot_view, "frozen")) { ui.screen = SCR_PLAY; synth_set_param(syn, P_B_FREEZE, 1); }
         if (!strcmp(shot_view, "kb")) open_keyboard(KB_ADD_URL, "http://ice1.somafm.com/");
         if (!strcmp(shot_view, "scan")) ui.overlay = OV_SCANMENU;
@@ -752,13 +755,24 @@ int main(int argc, char **argv)
             ui.overlay = OV_UPDATE;
         }
         /* let the engine run a moment so the rings and waves have something to show */
-        static float fa[2048], fb[2048], fo[2048];
+        static float fa[2048], fb[2048], fo[2048], fn[2048];
         for (int i = 0; i < 2048; i++) { /* A: noisy, bursty; B: a plain tone */
             fa[i] = 0.25f * sinf(i * 0.05f) * sinf(i * 0.002f) + 0.15f * ((float)rand() / (float)RAND_MAX - 0.5f) * (i % 700 < 200);
             fb[i] = 0.2f * sinf(i * 0.011f);
         }
         for (int k = 0; k < 40; k++) synth_process(syn, fa, fb, fo, 1024);
         synth_grab(syn, -1);
+        if (!strncmp(shot_view, "pads", 4)) { /* the pads, cut from voice A, which plays them */
+            for (int k = 0; k < 190; k++) {
+                float g = expf(-(float)(k % 23) * 0.35f) * (0.5f + 0.5f * ((k / 23) % 3));
+                for (int i = 0; i < 2048; i++) fn[i] = fa[i] * g * 2;
+                synth_process(syn, fn, fb, fo, 1024);
+            }
+            set_engine(0, OSC_PADS);
+            pads_locked = 1u << 2;
+            if (strcmp(shot_view, "padsplay")) pads_open(), pads_button(B_RIGHT);
+            else ui.screen = SCR_PLAY;
+        }
         for (int k = 0; k < 30; k++) {
             synth_process(syn, fa, fb, fo, 1024);
             update_blooms();
@@ -809,6 +823,7 @@ int main(int argc, char **argv)
             else ev("audio pop-up opened");
         }
         logic_update(now);
+        pads_flush(now);
         sync_poll(now_us());
         double f0 = mono_ms();
         render();
@@ -824,6 +839,7 @@ int main(int argc, char **argv)
     midi_io_stop(); /* the clock, the readers, the link's sound, and the bottom port given back */
     sync_close();
     save_settings();
+    pads_flush(0);
     if (use_bio) ua_stop(); /* brickio's SUMMARY into the log, the system put back, the driver's safety net cleared */
     ev_flush();
     ringleds_close();

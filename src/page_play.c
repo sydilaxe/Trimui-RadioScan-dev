@@ -435,12 +435,19 @@ static void draw_voice(int o, int cx, int cy, int R)
     float open = gate > 0.02f ? 0.35f + 0.65f * gate : 0.0f; /* the swing opens and closes with the rhythm */
     draw_polar_wave(cx, cy, R * 0.58f, R * 0.26f * open, o ? TAP_B : TAP_A, col, 2, &env_out[o]);
     draw_seq_ring(o, cx, cy, R - 7);
-    static const char *const mn[] = {"live", "loop", "wave", "grain"};
+    static const char *const mn[] = {"live", "loop", "wave", "grain", "pads"};
     char t[16];
     seq_label(o, t, sizeof t);
     int mode = (int)p[P_A_MODE + o * OSC_STRIDE], dir = (int)p[P_A_DIR + o * OSC_STRIDE];
     char mt[16];
     snprintf(mt, sizeof mt, "%s%s", mn[mode], mode == OSC_LIVE || dir == DIR_FORWARD ? "" : dir == DIR_REVERSE ? " rev" : " <>");
+    if (mode == OSC_PADS) { /* the pad it plays, or played last */
+        static int last[2] = {-1, -1};
+        int at = synth_pad_playing(syn, o, NULL);
+        if (at >= 0) last[o] = at;
+        if (!pads_filled()) snprintf(mt, sizeof mt, "pads empty");
+        else if (last[o] >= 0) snprintf(mt, sizeof mt, "pad %d", last[o] + 1);
+    }
     text_halo(cx, cy - 20, mt, C_TEXT);
     if (voice_muted(o)) text_halo(cx, cy - 44, "muted", C_RUST);
     disc(cx, cy + 4, 4, state_col(o));
@@ -464,7 +471,7 @@ static float stage_amount(int i)
         float tone = synth_played_param(syn, P_TONE); /* with the LFOs and the right stick */
         float f = fabsf(tone) > 0.02f ? fabsf(tone) + p[P_RESO] * 0.2f : 0;
         float eq = (fabsf(p[P_LOW]) + fabsf(p[P_HIGH])) / 24.0f;
-        return fminf(1.0f, f > eq ? f : eq);
+        return fminf(1.0f, fmaxf(fmaxf(f, eq), p[P_STRINGS]));
     }
     case 2: return fmaxf(p[P_FOLD], fmaxf(p[P_DRIVE], p[P_CRUSH])); /* drive, fold, crush */
     case 3: return p[P_ECHO];
@@ -615,8 +622,9 @@ void draw_play(void)
                                        "dpad ring  X more  B fewer  A on/off  Y new  L2+Y turn";
     text_center(320, 344, hint, C_DIM, 0);
     for (int o = 0; o < 2; o++) /* a frozen voice says so */
-        if ((int)synth_get_param(syn, P_A_FREEZE + o * OSC_STRIDE)) text_halo(o ? VOICE_BX : VOICE_AX, VOICE_Y - 64, "FROZEN", C_WATER);
-    text(16, 455, "L1/R1 pitch  START+A settings  MENU+Y help  SELECT tap", C_DIM, 0);
+        if ((int)synth_get_param(syn, P_A_FREEZE + o * OSC_STRIDE)) text_halo(o ? VOICE_BX : VOICE_AX, VOICE_Y - 64,
+                      (int)synth_get_param(syn, P_A_FREEZE_AS + o * OSC_STRIDE) == FREEZE_MOMENT ? "HELD" : "FROZEN", C_WATER);
+    text(16, 455, "L1/R1 pitch  START+A settings  START+X pads  MENU+Y help", C_DIM, 0);
     if (play_popup_open()) draw_play_popup();
 }
 

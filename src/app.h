@@ -64,7 +64,7 @@ enum { B_UP, B_DOWN, B_LEFT, B_RIGHT, B_A, B_B, B_X, B_Y, B_L1, B_R1, B_L2, B_R2
 
 enum { SCR_PLAY, SCR_EDIT, SCR_RAW };
 
-enum { OV_NONE, OV_KEYBOARD, OV_SCANMENU, OV_SCANRESULTS, OV_UPDATE, OV_HELP, OV_QUIT };
+enum { OV_NONE, OV_KEYBOARD, OV_SCANMENU, OV_SCANRESULTS, OV_UPDATE, OV_HELP, OV_QUIT, OV_PADS };
 
 enum { KB_ADD_URL, KB_ADD_NAME, KB_SEARCH, KB_SCENE_NAME, KB_FIND };
 
@@ -249,6 +249,7 @@ void update_watch(Uint32 now);
 void draw_update(void);
 void set_pitch(void);
 void adjust_param(int id, int dir);
+void set_engine(int o, int mode);        /* a voice's engine, with a size that suits it */
 void raw_update(Uint32 now);
 void cell_button(int b);
 void dice_section(float amount); /* Y: the dice (1) on the selected section; L2 + Y: a mutation (0.12) */
@@ -557,6 +558,18 @@ void play_popup_toggle(void);
 void play_popup_close(void);
 void play_popup_button(int b);
 void draw_play_popup(void);
+
+/* ------------------------------------------------------------------ src/page_pads.c: the eight pads, their files and pop-up */
+
+extern unsigned pads_locked;
+int pads_filled(void);
+int pads_cut_from(int o);               /* voice o's last 4 s, at its words and hits, into the unlocked pads: how many */
+void pads_flush(Uint32 now);            /* each frame: a save that's due (0: now, on quitting) */
+void pads_load(void);
+void pads_open(void);
+void pads_button(int b);
+void pads_help(char *name, int nn, char *what, int nw);
+void draw_pads(void);
 
 /* ------------------------------------------------------------------ src/help.c: the controls overlay, quitting */
 
