@@ -131,7 +131,7 @@ void build_grid(int tab, Grid *g)
         grid_section(g, 0, "FOLLOWER 1", P_F1_DEST, P_F1_SPEED, PAGE_MOD);
         grid_section(g, 1, "FOLLOWER 2", P_F2_DEST, P_F2_SPEED, PAGE_MOD);
         grid_level(g);
-        if (param_shown(P_SCAN_POOL)) grid_section(g, 0, "RADIO SCAN", P_SCAN_POOL, P_SCAN_POOL, PAGE_MOD);
+        grid_section(g, 0, "RADIO SCAN", P_SCAN_POOL, P_DIAL, PAGE_MOD);
         grid_level(g);
         break;
     }

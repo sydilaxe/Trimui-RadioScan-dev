@@ -24,7 +24,7 @@ BIO_SRC  := $(BIO)/aclock.c $(BIO)/perflog.c $(BIO)/link.c $(BIO)/linkpos.c $(BI
             $(BIO)/blinkio.c $(BIO)/blink.c $(BIO)/tune.c $(BIO)/kdrv.c $(BIO)/uapanel.c $(BIO)/padnav.c $(BIO)/uaroute.c \
             $(BIO)/https.c $(BIO)/appupdate.c
 BIO_AUDIO := $(BIO)/usbaudio.c $(BIO)/duplex.c $(BIO)/aring.c $(BIO)/tune.c $(BIO)/kdrv.c
-APP_SRC  := src/main_trimui.c src/main_test.c src/ui.c src/page_play.c src/page_edit.c src/page_radio.c src/page_scenes.c src/page_popup.c src/page_pads.c src/pads.c src/hold.c src/help.c src/scenes.c src/rec.c src/gfx.c src/audio.c src/settings.c src/logic.c src/midimap.c src/midi.c src/ringleds.c src/dsp.c src/route.c src/check.c src/stream.c src/hls.c src/decode.c src/stations.c src/update.c
+APP_SRC  := src/main_trimui.c src/main_test.c src/ui.c src/page_play.c src/page_edit.c src/page_radio.c src/page_scenes.c src/page_popup.c src/page_pads.c src/pads.c src/hold.c src/dial.c src/help.c src/scenes.c src/rec.c src/gfx.c src/audio.c src/settings.c src/logic.c src/midimap.c src/midi.c src/ringleds.c src/dsp.c src/route.c src/check.c src/stream.c src/hls.c src/decode.c src/stations.c src/update.c
 SRC      := $(APP_SRC) $(BIO_SRC)
 HDR      := $(wildcard src/*.h) $(wildcard $(BIO)/*.h)
 BIO_VER  := $(shell cat $(BIO)/BRICKIO_VERSION)

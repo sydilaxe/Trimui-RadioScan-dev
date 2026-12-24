@@ -68,7 +68,7 @@ for the app run only, never the test modes) also starts brickio's audio mode (`t
 driver (`kdrv`, `snd-usb-audio-bk.ko` from `lib/brickio/kmod`, shipped in the package beside the binary). RadioScan
 needs Wi-Fi the whole time: it sets `RS_WIFI=1` before `ua_pin` and never calls `ua_wifi(0)`. `ua_stop` must run
 however `main` ends (it is also registered with `atexit`): the driver's safety net counts a run that never gets
-there as a crash and turns the driver off (`driver-off.txt`). Everything else (the synth in `src/dsp.c` with `src/hold.c` (a moment held as a spectrum, for Freeze As) and `src/pads.c` (finding the words and hits, pad files), streams, stations, Wi-Fi sync, the updater) is shared with
+there as a crash and turns the driver off (`driver-off.txt`). Everything else (the synth in `src/dsp.c` with `src/hold.c` (a moment held as a spectrum, for Freeze As) and `src/pads.c` (finding the words and hits, pad files), `src/dial.c` (the static between stations: `dial_update` in `logic.c` says how far off its station a voice is), streams, stations, Wi-Fi sync, the updater) is shared with
 the Miyoo version: keep it the same so changes can be carried across in either direction. HLS (`src/hls.c`: playlists, the TS demuxer; `stream.c` fetches the
 segments over kept connections (one for the playlists, one for the segments and keys), brickio's `http_open_keep` (`https.c`; a station's connection is `lenient`, the updater's never), AES-128 through Mbed TLS) and reconnecting are in the shared stream code too. The stream decoders (`src/decode.c`: minimp3,
 faad2 for AAC, stb_vorbis and libopus for Ogg, with its own ADTS and Ogg page readers) came after the split from the

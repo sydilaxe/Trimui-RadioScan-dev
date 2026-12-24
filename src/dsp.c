@@ -149,6 +149,7 @@ const ParamInfo param_info[P_COUNT] = {
     [P_MORPH]      = {"morph", "Morph A>B", PAGE_ENGINE, 0, 1, 0, 0.04f, 0, "morph", NULL},
     [P_CONVERSE]   = {"converse", "Converse", PAGE_ENGINE, 0, 1, 0, 0.05f, 0, "", NULL},
     [P_SCAN_POOL]  = {"scan_pool", "Scan Among", PAGE_MOD, 0, 1, 0, 1, 0, "", pools},
+    [P_DIAL]       = {"dial_static", "Dial Static", PAGE_MOD, 0, 1, 0, 0.05f, 0, "", NULL},
     [P_ROOT]   = {"root", "Pitch Root", PAGE_ENGINE, 0, 11, 0, 1, 0, "", roots},
     [P_TONE]   = {"tone", "Filter", PAGE_ENGINE, -1, 1, 0, 0.04f, 0, "tone", NULL},
     [P_RESO]   = {"reso", "Resonance", PAGE_ENGINE, 0, 1, 0.2f, 0.05f, 0, "", NULL},
@@ -196,7 +197,7 @@ const char *param_section(int id)
     }
     if (id >= P_X_STUT_ON) return "STUTTER CROSS";
     if (id >= P_X_GATE_ON) return "RHYTHM CROSS";
-    if (id == P_SCAN_POOL) return "RADIO SCAN";
+    if (id == P_SCAN_POOL || id == P_DIAL) return "RADIO SCAN";
     if (id <= P_HOP) return "CLOCK";
     if (id <= P_CLK_PULSE) return "CLOCK OUT";
     if (id <= P_MIDI_OUT_DIV) return "MIDI CLOCK";
@@ -735,7 +736,7 @@ static void clean_now(Synth *s)
 {
     static const int zero[] = {P_VOCODE, P_FM, P_RING, P_MORPH, P_CONVERSE, P_TONE, P_LOW, P_HIGH, P_DRIVE, P_FOLD,
                                P_CRUSH, P_STRINGS, P_ECHO, P_SPACE, P_LIMIT, P_X_GATE_ON, P_X_STUT_ON,
-                               P_M_CHOP, P_M_DRIFT, P_M_DIRT, P_M_AIR, P_M_BLEND, P_F1_DEST, P_F2_DEST};
+                               P_M_CHOP, P_M_DRIFT, P_M_DIRT, P_M_AIR, P_M_BLEND, P_F1_DEST, P_F2_DEST, P_DIAL};
     static const int voice_zero[] = {P_A_MODE, P_A_TUNE, P_A_TEXTURE, P_A_DIR, P_A_FOCUS, P_A_OSC, P_A_OSC_MIX,
                                      P_A_DRIVE, P_A_MUTE, P_A_FREEZE, P_A_GATE_ON, P_A_STUT_ON}; /* LIVE, FORWARD, ALL SOUND: all 0 */
     static const int unity[] = {P_CROSS_LEVEL, P_SHAPE_LEVEL, P_ECHO_LEVEL, P_SPACE_LEVEL, P_WIDTH};
@@ -849,7 +850,7 @@ static int dice_excluded(int id)
 {
     int o = osc_of(id);
     int f = o >= 0 ? osc_field(id) : id;
-    return f == P_A_STATION || f == P_A_FOCUS || f == P_A_DRIVE || f == P_A_MUTE || f == P_A_FREEZE || f == P_A_FREEZE_AS || f == P_A_PAD || id == P_VOLUME || id == P_BPM || id == P_SYNC || id == P_FADE || id == P_HOP || id == P_SCAN_POOL || id == P_ROOT ||
+    return f == P_A_STATION || f == P_A_FOCUS || f == P_A_DRIVE || f == P_A_MUTE || f == P_A_FREEZE || f == P_A_FREEZE_AS || f == P_A_PAD || id == P_VOLUME || id == P_BPM || id == P_SYNC || id == P_FADE || id == P_HOP || id == P_SCAN_POOL || id == P_DIAL || id == P_ROOT ||
            (id >= P_OUTPUT && id <= P_MIDI_OUT_DIV) ||
            (id >= P_CROSS_LEVEL && id <= P_AUTO_LEVEL) || /* the effect returns stay where the player set them */
            id >= P_M_CHOP; /* and so do the macros and the followers */

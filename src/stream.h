@@ -23,6 +23,7 @@ int stream_src_rate(Stream *s);
 int stream_bitrate(Stream *s);
 const char *stream_codec(Stream *s); /* "MP3", "AAC", "HE-AAC", "VORBIS", "OPUS" while a stream plays, else "" */
 float stream_buffer_seconds(Stream *s);
+int stream_waiting(Stream *s); /* a station asked for and nothing of it (or left of it) to hear yet */
 /* a station that played and dropped is reconnected by itself (after 1, 2, 4, 8, then every 15 s, its status saying
  * "Reconnecting"): how many tries since it last played, 0 while it plays */
 int stream_drops(Stream *s);
