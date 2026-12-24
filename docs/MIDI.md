@@ -17,7 +17,7 @@ Jaffedrone and Conduit.
 | Aftertouch | none | no | |
 | Pitch bend | none | yes | Channels 1 and 2: two semitones either way on the voice's pitch. |
 | Control change | none | yes | The settings in the CC table below, or as MIDI learn has changed them. CC 120 and 123 let every key go. |
-| Program change | none | no | |
+| Program change | none | yes | 1-8 recall the scenes 1-8, on any channel, as A on the SCENES page does: when CHANGE says (at once, or on the next beat or bar), with its GLIDE. An empty scene changes nothing; 9-128 are ignored. `RS_MIDI_PROGRAM=0` in `launch.sh` ignores them all. |
 | System exclusive | yes | yes | Only the Brick link's position (`F0 7D 'T' 'L' ... F7`, 14 bytes, about 50 a second, to linked Bricks only); others pass by. |
 | Song position | none | yes | Places the rhythms, in 16ths (not with MIDI Start/Stop set to IGNORE). |
 | Song select | none | no | |
