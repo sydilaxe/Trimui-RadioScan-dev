@@ -15,6 +15,14 @@ RadioScan checks for new releases when it starts and offers to update itself.
 
 **The manual:** `RadioScan-manual.pdf`, attached here, is this version's manual (made from the README).
 
+**New in 1.1.1**
+- **A full SD card no longer costs your scenes, MIDI map, stations or settings.** Each keeps its last good copy, and a
+  save that fails says so instead of "saved".
+- **Easier to read:** the tabs' names no longer run into each other, and hints and notes stand out more.
+- **Lighter:** a picture that hasn't changed isn't sent to the screen again.
+- **Steadier clock:** the MIDI clock and linked Bricks no longer jump when the audio buffer changes.
+- **IPAD USB:** closing RadioScan with it on no longer leaves the bottom port taken (brickio 0.7.7).
+
 **New in 1.1: big controls, simpler pages, one button pattern**
 - **Macros**: CHOP (shorter, harder gates, then stutters), DRIFT (tape wobble), DIRT (drive, fold, then crush), AIR
   (echo, space, width) and BLEND (the voices into each other). Each moves many settings at once and plays over the

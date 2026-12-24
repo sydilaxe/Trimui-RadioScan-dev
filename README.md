@@ -16,7 +16,7 @@ Pro's sticks walk the stations and move morph and the filter, springing back or 
 [brickio](https://github.com/sydilaxe/Brickio-dev), shared with Columbia Street, Jaffedrone and Conduit. Settings and
 station lists from the Miyoo load as they are.
 
-**Latest release:** [v1.1.0](../../releases/tag/v1.1.0) · [all releases](../../releases) · each release has this
+**Latest release:** [v1.1.1](../../releases/tag/v1.1.1) · [all releases](../../releases) · each release has this
 README as a PDF manual beside the package (`RadioScan-manual.pdf`)
 
 ## How it works
@@ -363,14 +363,36 @@ it, B or MENU closes it; START still starts and stops. **OUTPUT**, **INPUT**, **
 and **LATENCY** are the AUDIO page's; on BUFFER, A keeps the buffer running now (AUTO's, after it grew for an
 interface that needed more) as that interface's own. **AUDIO MODE** (the processor at full speed, interrupts off
 the audio cores): OFF at once, ON from the next start. **DRIVER**: brickio's newer USB audio driver (NEW) or the
-kernel's own (BUILT-IN), from the next start. **CLOCK** (only for an interface with more than one clock source,
-such as the MCHStreamer: its own, or its ADAT input's) chooses it, kept for that interface; "CLOCK ... NOT LOCKED"
-shows as a note when the chosen one isn't locked. Then **ROUTING** (the routing preset: Left / Right step it, A
+kernel's own (BUILT-IN), from the next start. **CLOCK**, **USB MIDI** and **IPAD USB** show when they
+apply (below). Then **ROUTING** (the routing preset: Left / Right step it, A
 closes the pop-up and opens the routing page) and the **LIVE INPUT** rows: gain, channels used, hum filter, low cut
 and gate. To keep the pop-up short, only IN GAIN shows at first: A on it shows the input's stage (channels used,
 hum filter, low cut, gate), and A again hides it. The
 other choices are kept in `audio.txt` for the next time; `RS_TUNE`, `RS_DRIVER` and `RS_BUFFER` in
 `launch.sh` still win. A tap of MENU is still the first half of quitting, now when it's let go.
+
+<!-- brickio popup-rows: this text is brickio's (docs/popup-rows.md), the same in every app; change it there -->
+**CLOCK, USB MIDI and IPAD USB** are rows of the audio pop-up that show only when they apply:
+
+- **CLOCK**, for an interface with more than one clock source, such as the MCHStreamer: INTERNAL (its own) or ADAT
+  (the clock on its ADAT input). **CLOCK ... NOT LOCKED** comes up when the chosen one has no signal: with ADAT, the
+  device at the other end of the optical cable must be on and sending.
+- **USB MIDI**, when the output is an interface with MIDI of its own: OFF leaves that interface's MIDI alone, notes and
+  clock both ways. It is for one whose MIDI makes the sound stall, such as the bluebox. Other MIDI devices keep working.
+- **IPAD USB** joins an iPad to the Brick's **bottom** USB-C port, with nothing to install on the iPad:
+  - **RECORD**: the iPad records the app. Choose the Brick as the input in AUM, GarageBand or another audio app. The
+    app plays on through its own output too.
+  - **SAMPLE**: what the iPad plays is the app's input, in place of the interface's. Choose the Brick as the iPad's
+    output.
+  - MIDI goes both ways in either. Sound goes one way at a time, which is the port's limit.
+  - The row says **plug in the iPad** until the iPad is there, then **iPad connected**. It is OFF each time the app
+    starts. The clock link between Bricks uses the same port, so an app that has one stops following over it until
+    this is OFF again.
+  - Tried on a Brick Pro; not yet on a Brick or Brick Hammer.
+
+CLOCK and USB MIDI are kept for each interface, in `audio.txt`: `clock@<vendor:product>=internal` or `=adat`, and
+`midi@<vendor:product>=off`.
+<!-- end brickio popup-rows -->
 
 **RADIO page:** the list can be shown four ways, changed with **L2 + left / right** and kept in `settings.cfg`:
 **AS LISTED** (the order in `stations.txt`; left / right move a page), **BY KIND** (VOICE, MUSIC, SOUND, OTHER),
