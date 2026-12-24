@@ -24,7 +24,8 @@
  * LINK, a live feed: RS_LINK_AUDIO=0 doesn't offer it).
  *
  * In launch.sh: RS_MIDI=0 turns it off, RS_MIDI_CLOCK=0 never sends clock, RS_MIDI_FOLLOW=0 never follows it,
- * RS_MIDI_RELAY=0 doesn't pass a followed clock on, RS_LINK=0 leaves the bottom port alone. */
+ * RS_MIDI_RELAY=0 doesn't pass a followed clock on, RS_LINK=0 leaves the bottom port alone,
+ * RS_MIDI_PROGRAM=0 ignores program changes. */
 #pragma once
 #include <stdint.h>
 
@@ -62,8 +63,8 @@ int midi_following(void);  /* an outside clock leads */
 void midi_notice(const char *fmt, const char *arg);
 /* messages for the screen ("MIDI: <device>"), main thread */
 int midi_take_notice(char *buf, int n);
-/* the next note, CC or bend for the main thread: kind 0x90 note on, 0x80 note off, 0xb0 CC, 0xe0 pitch bend (a: the
- * low 7 bits, b: the high); 0 when there's none */
+/* the next note, CC or bend for the main thread: kind 0x90 note on, 0x80 note off, 0xb0 CC, 0xc0 program change
+ * (a: 0-127), 0xe0 pitch bend (a: the low 7 bits, b: the high); 0 when there's none */
 int midi_take(int *kind, int *ch, int *a, int *b);
 
 /* the parser and the clock without the threads or devices, for the tests: bytes in, as if from a port */

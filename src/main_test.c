@@ -762,7 +762,13 @@ static int clock_test(void)
     return modes_ok && out_ok && only_ok && div_ok && tick_ok && link_ok && usb_ok;
 }
 
-/* --miditest: notes play each voice's pitch and give it back, CCs set the settings */
+static void program_play(void) /* a scene comes in with the sound: a few blocks of it */
+{
+    static float z[512 * 2], o[512 * 2];
+    for (int i = 0; i < 100; i++) synth_process(syn, z, z, o, 512), scenes_update();
+}
+
+/* --miditest: notes play each voice's pitch and give it back, CCs set the settings, programs recall the scenes */
 int midi_test(void)
 {
     syn = synth_create(48000);
@@ -812,7 +818,7 @@ int midi_test(void)
 
     /* MIDI LEARN: CC 70 (not one of RadioScan's) becomes the morph's, its only one (26 lets it be), kept in midimap.txt and read back */
     char dir[] = "/tmp/rs-learn-XXXXXX";
-    int learn_ok = 0;
+    int learn_ok = 0, program_ok = 0;
     if (mkdtemp(dir)) {
         snprintf(app_dir, sizeof app_dir, "%s", dir);
         midimap_load();
@@ -836,12 +842,28 @@ int midi_test(void)
         learn_ok = learnt && old_gone && moves && kept && forgot && reset;
         printf("miditest learn: CC 70 learnt %d, the old CC let go %d, it moves the morph %d, kept in midimap.txt %d, "
                "forgotten %d, the default back %d: %d\n", learnt, old_gone, moves, kept, forgot, reset, learn_ok);
+        /* program change: 1-8 the scenes, as A on SCENES; an empty one and the rest change nothing */
+        memset(scenes, 0, sizeof scenes);
+        scn.change = scn.glide = 0;
+        synth_set_param(syn, P_TONE, -0.5f), scene_save(2);
+        synth_set_param(syn, P_TONE, 0.5f), scene_save(0);
+        uint8_t p3[] = {0xc5, 2}, none[] = {0xc0, 4, 8, 127}, p1[] = {0xc0, 0};
+        midi_feed(p3, sizeof p3), midi_drain(), program_play();
+        int third = scene_cur == 2 && fabsf(synth_get_param(syn, P_TONE) + 0.5f) < 0.01f;
+        midi_feed(none, sizeof none), midi_drain(), program_play();
+        int still = scene_cur == 2 && scene_pending < 0 && fabsf(synth_get_param(syn, P_TONE) + 0.5f) < 0.01f;
+        midi_feed(p1, sizeof p1), midi_drain(), program_play();
+        int first = scene_cur == 0 && fabsf(synth_get_param(syn, P_TONE) - 0.5f) < 0.01f;
+        program_ok = third && still && first;
+        printf("miditest program: 3 recalls scene 3 %d, empty or past 8 nothing %d, 1 scene 1 %d: %d\n", third, still, first,
+               program_ok);
+        memset(scenes, 0, sizeof scenes);
         char rm[64];
         snprintf(rm, sizeof rm, "rm -rf %s", dir);
         if (system(rm) != 0) { /* left in /tmp */ }
         midimap_default();
     }
-    ok = notes_ok && cc_ok && bend_ok && learn_ok && clock_test();
+    ok = notes_ok && cc_ok && bend_ok && learn_ok && program_ok && clock_test();
     printf("miditest: %s\n", ok ? "all good" : "FAILED");
     return !ok;
 }

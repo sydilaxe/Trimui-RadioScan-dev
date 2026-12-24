@@ -705,6 +705,8 @@ works from any page:
   the setting with no CC. The panel shows each setting's CC. The map is kept in `midimap.txt` in the app folder;
   **AUDIO → MIDI Map** (A) or deleting the file puts RadioScan's own back. A CC a newer version adds (the macros'
   75-79) joins a kept map where that CC is still free.
+- **Program change:** 1-8 recall the scenes 1-8, on any channel, when CHANGE on SCENES says, so a sequencer or a foot
+  controller can switch them. (Some gear counts programs from 0: its 0 is 1 here.)
 
 - **Clock** (AUDIO, CLOCK OUT AND MIDI CLOCK): **MIDI Clock** picks which way it goes. **AUTO** (the default) sends clock (24 a
   quarter note), START and STOP to every MIDI port while the rhythms run, and follows a clock that comes in
@@ -1001,7 +1003,7 @@ governor back afterwards), as the other TrimUI ports do. It has a few optional s
 - `RS_ROTATE`: 90, 180 or 270 turns the picture, for a firmware whose screen is turned.
 - `RS_JOYMAP`: another firmware's button numbers, e.g. `RS_JOYMAP=A=0,B=1`.
 - `RS_MIDI=0`: no USB MIDI (and no clock link); `RS_MIDI_CLOCK=0` / `RS_MIDI_FOLLOW=0`: never send / follow MIDI
-  clock, whatever AUDIO's MIDI Clock says; `RS_MIDI_RELAY=0`: don't pass a followed clock on; `RS_LINK=0`: leave
+  clock, whatever AUDIO's MIDI Clock says; `RS_MIDI_RELAY=0`: don't pass a followed clock on; `RS_MIDI_PROGRAM=0`: ignore program changes; `RS_LINK=0`: leave
   the bottom USB port alone, `RS_LINK_AUDIO=0`: no BRICK LINK feed (see
   [Linking Bricks over USB](#linking-bricks-over-usb)).
 - `RS_MLOCK=0`: don't lock the program in memory (it is by default, so the sound never waits on a page being read

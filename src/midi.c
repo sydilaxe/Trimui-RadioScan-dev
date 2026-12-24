@@ -91,12 +91,18 @@ static int ndata, skip; /* skip: inside a SysEx, or a system common message's da
 
 static int data_len(uint8_t st) { return (st & 0xf0) == 0xc0 || (st & 0xf0) == 0xd0 ? 1 : 2; }
 
+static int program = 1; /* RS_MIDI_PROGRAM=0 */
+
 static void message(void)
 {
     switch (status & 0xf0) {
     case 0x90: put(data[1] ? 0x90 : 0x80, status & 15, data[0], data[1]); break; /* velocity 0: a note off */
     case 0x80: put(0x80, status & 15, data[0], 0); break;
     case 0xb0: put(0xb0, status & 15, data[0], data[1]); break;
+    case 0xc0:
+        if (program)
+            put(0xc0, status & 15, data[0], 0);
+        break;
     case 0xe0: put(0xe0, status & 15, data[0], data[1]); break;
     }
 }
@@ -253,6 +259,7 @@ void midi_io_start(void)
     clock_out = env_on("RS_MIDI_CLOCK");
     follow = env_on("RS_MIDI_FOLLOW");
     relay = env_on("RS_MIDI_RELAY");
+    program = env_on("RS_MIDI_PROGRAM");
     init_clock(1); /* the reader's clock and SysEx hooks, the links */
     midi_reset();
     apply();

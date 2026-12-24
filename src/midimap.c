@@ -234,6 +234,9 @@ void midi_drain(void)
             for (int o = 0; o < 2; o++)
                 if (midi_keys[o].n) midi_keys[o].n = 0, midi_pitch(o);
         } else if (kind == 0xb0) midi_cc(ch, a, b);
+        else if (kind == 0xc0) { /* program 1-8: the scenes, as A on SCENES; the rest are for something else */
+            if (a < SCENES) scene_recall(a);
+        }
         else if (kind == 0xe0 && ch < 2) { /* pitch bend: two semitones either way, on the voice's pitch */
             float was = midi_bend[ch];
             int v = ((b << 7) | a) - 8192;

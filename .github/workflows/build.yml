@@ -265,6 +265,7 @@ jobs:
           grep -q "^miditest clock divide: .*: 1$" midi.txt
           grep -q "^miditest bend: .*: 1$" midi.txt
           grep -q "^miditest learn: .*: 1$" midi.txt
+          grep -q "^miditest program: .*: 1$" midi.txt
           grep -q "^miditest clock in at 250 BPM: .*: 1$" midi.txt
           grep -q "^miditest link sync: .*: 1$" midi.txt
           grep -q "^miditest link usb: .*: 1$" midi.txt
