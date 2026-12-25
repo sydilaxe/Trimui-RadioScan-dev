@@ -42,7 +42,8 @@ A key changes the pitch of whatever the voice plays (the station live, its loop,
 
 The important voice, engine and mix settings, on any channel. A CC's 0-127 spans the setting's whole range; a size
 steps evenly in octaves, and a choice or an on / off takes the nearest. CC 14-25 are voice A, 102-113 the same
-settings for voice B; 3 and 9 turn their rhythms on and off; 75-79 are the five macros; 80 is the strings, 81 and 82 the pads voice A and B play; 26-31, 85-90 and 114-119 are the engine and mix. The
+settings for voice B; 3 and 9 turn their rhythms on and off; 75-79 are the five macros; 80 is the strings, 81 and 82 the pads voice A and B play,
+83 is Dial Static; 26-31, 85-90 and 114-119 are the engine and mix. The
 numbers are ones MIDI leaves free. While another unit leads by Wi-Fi sync, it sets the tempo and CC 117 is ignored.
 
 The table is RadioScan's own map. **MIDI learn** changes it: on a setting of VOICES, RHYTHM, ENGINE, MOD or MIX,

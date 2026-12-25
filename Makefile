@@ -180,10 +180,18 @@ version:
 # the manual: README.md's sections for players (and docs/MIDI.md) as a PDF, attached to each release
 # (tools/mkmanual.py; needs pip install markdown, and Chrome or Chromium)
 manual: build/RadioScan-manual.pdf
+
+# the README's and the manual's pictures, from the app itself with docs/shots.cfg's settings (needs Pillow). Take them
+# again when a page changes, and commit them
+SHOTS := play playmod engine rhythm radio mix mod raw scenes pads
+shots: desktop
+	@for v in $(SHOTS); do rm -rf build/shots && cp -r Apps/RadioScan build/shots && cp docs/shots.cfg build/shots/settings.cfg && \
+	  (cd build/shots && SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy RS_UPDATE=0 ../desktop/$(APP) --shot $$v.bmp $$v 2>/dev/null) && \
+	  python3 -c "from PIL import Image; Image.open('build/shots/$$v.bmp').convert('RGB').save('docs/$$v.png', optimize=True)" || exit 1; done
 build/RadioScan-manual.pdf: README.md docs/MIDI.md tools/mkmanual.py $(wildcard docs/*.png)
 	python3 tools/mkmanual.py --version $(VERSION) --out $@
 
 clean:
 	rm -rf build
 
-.PHONY: all desktop package install version manual clean
+.PHONY: all desktop package install version manual shots clean
