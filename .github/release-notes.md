@@ -22,6 +22,7 @@ RadioScan checks for new releases when it starts and offers to update itself.
   ignores them).
 - **Fewer dropouts on some USB interfaces**: one that asks for more sound than it sends (a 1010music bluebox, for one) no longer
   runs the output dry (BrickIO 0.9.7).
+- The manual's pictures are this version's: MOD, MIX, RADIO, RAW and PLAY are new, and SCENES has one.
 
 **New in 1.2: play the radio as pads**
 - **PADS**, a fifth engine: it cuts what a voice just heard, at its words and hits, into eight pads, and the voice's rhythm plays

@@ -98,7 +98,7 @@ README as a PDF manual beside the package (`RadioScan-manual.pdf`)
   no engine, no effects, no leveller, limiter or dither. With the fader at one end, that station comes out
   sample for sample as it was decoded. In between it's a plain linear crossfade, which can't add up louder than the
   louder station, so nothing clips. See [RAW](#raw) below.
-- **Stations.** 35 are preloaded and you can add more three ways:
+- **Stations.** About 50 are preloaded and you can add more three ways:
   1. Edit `stations.txt` on the SD card (`Name|URL|voice|music|sound`).
   2. Type a URL on the on-screen keyboard (RADIO page, **Y**).
   3. **Scan** the free [radio-browser.info](https://www.radio-browser.info) directory by genre, by name or at
@@ -153,7 +153,7 @@ and the five stages, with the stage you're editing ringed.
 | ![engine](docs/engine.png) | ![rhythm](docs/rhythm.png) |
 | ![radio](docs/radio.png) | ![sound gestures](docs/playmod.png) |
 | ![mix](docs/mix.png) | ![mod](docs/mod.png) |
-| ![raw](docs/raw.png) | ![cross](docs/cross.png) |
+| ![raw](docs/raw.png) | ![scenes](docs/scenes.png) |
 | ![pads](docs/pads.png) | |
 
 ## Install
