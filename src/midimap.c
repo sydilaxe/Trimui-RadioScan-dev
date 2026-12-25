@@ -7,7 +7,7 @@
  * a semitone from it. While keys are held the voice follows the last one; with all let go it goes back to its PITCH.
  * The important voice, engine and mix settings each have a CC, on any channel and from any page. The numbers are
  * ones MIDI leaves free (and the mod wheel, CC 1, for the scene morph): 14-25 voice A, 102-113 voice B (the same order), 3 / 9 their rhythms on and off, 75-79 the macros,
- * 80 the strings, 81 / 82 the pads voice A / B plays, 83 the dial's static, and
+ * 92 ENERGY, 80 the strings, 81 / 82 the pads voice A / B plays, 83 the dial's static, and
  * 26-31, 85-90 and 114-119 the engine and mix. A CC's 0-127 spans the setting's range, along its own curve (a
  * size or rate steps evenly in octaves); a choice or an on / off takes the nearest. */
 #define V(o, F) (P_A_##F + (o) * OSC_STRIDE)
@@ -24,7 +24,7 @@ static const struct {
     {31, P_CONVERSE},    {85, P_VOCODE},      {86, P_VOCODE_AMT},  {87, P_DRIVE},        {88, P_FOLD},
     {75, P_M_CHOP},      {76, P_M_DRIFT},     {77, P_M_DIRT},      {78, P_M_AIR},        {79, P_M_BLEND},
     {89, P_CRUSH},       {90, P_ECHO},
-    {80, P_STRINGS},     {81, V(0, PAD)},     {82, V(1, PAD)},    {83, P_DIAL},
+    {92, P_ENERGY},      {80, P_STRINGS},     {81, V(0, PAD)},     {82, V(1, PAD)},    {83, P_DIAL},
     {102, V(1, MODE)},   {103, V(1, TUNE)},   {104, V(1, SIZE)},   {105, V(1, TEXTURE)}, {106, V(1, DIR)},
     {107, V(1, FOCUS)},  {108, V(1, LEVEL)},  {109, V(1, MUTE)},   {110, V(1, PAN)},     {111, V(1, DRIVE)},
     {112, V(1, OSC)},    {113, V(1, OSC_MIX)},

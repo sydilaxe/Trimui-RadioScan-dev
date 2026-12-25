@@ -137,36 +137,42 @@ void scene_rename(const char *name)
     naming = -1;
 }
 
+void scene_confirm_drop(void) { confirm = -1; }
+
+void scene_slot_button(int k, int b)
+{
+    int l2 = ui.held[B_L2];
+    if (l2) pn_use(&ui.nav, PN_L2);
+    Snap *s = &scenes[k];
+    if (b == B_A && l2) { confirm = -1; factory_try(); return; } /* L2 + A: the next starting point */
+    if (b == B_A) { confirm = -1; scene_recall(k); }
+    if (b == B_X) {
+        if (s->used && !(confirm == k && confirm_what == B_X)) {
+            confirm = k, confirm_what = B_X;
+            toast("X again saves over scene %d", k + 1);
+            return;
+        }
+        confirm = -1;
+        scene_save(k);
+    }
+    if (b == B_Y && s->used) {
+        if (!(confirm == k && confirm_what == B_Y)) {
+            confirm = k, confirm_what = B_Y;
+            toast("Y again clears scene %d", k + 1);
+            return;
+        }
+        confirm = -1;
+        scene_clear(k);
+    }
+    if (b == B_B && s->used) { naming = k; open_keyboard(KB_SCENE_NAME, s->name); }
+}
+
 void scenes_button(int b)
 {
     if (b == B_UP || b == B_DOWN || b == B_LEFT || b == B_RIGHT) { scenes_nav(b); return; }
     int l2 = ui.held[B_L2];
     if (l2) pn_use(&ui.nav, PN_L2);
-    if (zone == SZ_SCENES) {
-        Snap *s = &scenes[at];
-        if (b == B_A && l2) { confirm = -1; factory_try(); return; } /* L2 + A: the next starting point */
-        if (b == B_A) { confirm = -1; scene_recall(at); }
-        if (b == B_X) {
-            if (s->used && !(confirm == at && confirm_what == B_X)) {
-                confirm = at, confirm_what = B_X;
-                toast("X again saves over scene %d", at + 1);
-                return;
-            }
-            confirm = -1;
-            scene_save(at);
-        }
-        if (b == B_Y && s->used) {
-            if (!(confirm == at && confirm_what == B_Y)) {
-                confirm = at, confirm_what = B_Y;
-                toast("Y again clears scene %d", at + 1);
-                return;
-            }
-            confirm = -1;
-            scene_clear(at);
-        }
-        if (b == B_B && s->used) { naming = at; open_keyboard(KB_SCENE_NAME, s->name); }
-        return;
-    }
+    if (zone == SZ_SCENES) { scene_slot_button(at, b); return; }
     if (zone == SZ_STEPS) {
         if (b == B_X || b == B_B) step_change(at, b == B_X ? 1 : -1, l2);
         if (b == B_Y) step_clear(at);
@@ -187,13 +193,18 @@ void scenes_button(int b)
 }
 
 /* for the help (MENU + Y): what's selected and what it does */
+void scene_slot_help(int k, char *name, int nn, char *what, int nw)
+{
+    const Snap *s = &scenes[k];
+    snprintf(name, nn, "SCENE %d: %s", k + 1, s->used ? s->name : "empty");
+    snprintf(what, nw, "A scene keeps the whole sound (both voices, the rhythms, the cross, the effects, the mix and each "
+                       "voice's station) but not the tempo, the clock or the volume. A recalls it when CHANGE (the SCENES page) says.");
+}
+
 void scenes_help(char *name, int nn, char *what, int nw)
 {
     if (zone == SZ_SCENES) {
-        const Snap *s = &scenes[at];
-        snprintf(name, nn, "SCENE %d: %s", at + 1, s->used ? s->name : "empty");
-        snprintf(what, nw, "A scene keeps the whole sound (both voices, the rhythms, the cross, the effects, the mix and each "
-                           "voice's station) but not the tempo, the clock or the volume. A recalls it when CHANGE says.");
+        scene_slot_help(at, name, nn, what, nw);
     } else if (zone == SZ_STEPS) {
         if (seq[at].scene >= 0) snprintf(name, nn, "STEP %d: scene %d for %d bar%s", at + 1, seq[at].scene + 1,
                                          seq_bar_choices[seq[at].bars], seq_bar_choices[seq[at].bars] == 1 ? "" : "s");
@@ -215,23 +226,24 @@ void scenes_help(char *name, int nn, char *what, int nw)
     }
 }
 
-static void scene_box(int k, int x, int y)
+void scene_box(int k, int x, int y, int h, int sel)
 {
     const Snap *s = &scenes[k];
-    int sel = zone == SZ_SCENES && at == k, cur = scene_cur == k, pend = scene_pending == k;
+    int t1 = h < SC_H ? 3 : 5, t2 = h - 20, cur = scene_cur == k, pend = scene_pending == k;
     Uint32 edge = pend ? ((SDL_GetTicks() / 200) & 1 ? C_AMBER : C_PANEL2) : cur ? C_LEAF : C_PANEL2;
-    fill(x, y, SC_W, SC_H, sel ? C_SEL : C_PANEL);
-    fill(x, y, SC_W, 2, edge), fill(x, y + SC_H - 2, SC_W, 2, edge), fill(x, y, 2, SC_H, edge), fill(x + SC_W - 2, y, 2, SC_H, edge);
+    fill(x, y, SC_W, h, sel ? C_SEL : C_PANEL);
+    fill(x, y, SC_W, 2, edge), fill(x, y + h - 2, SC_W, 2, edge), fill(x, y, 2, h, edge), fill(x + SC_W - 2, y, 2, h, edge);
     char b[32];
     snprintf(b, sizeof b, "%d", k + 1);
-    text(x + 8, y + 5, b, cur ? C_LEAF : C_TEXT, 0);
-    if (!s->used) { text(x + 28, y + 5, "empty", C_OFF, 0); return; }
-    text(x + 28, y + 5, s->name, sel ? C_TEXT : C_DIM, 12);
+    text(x + 8, y + t1, b, cur ? C_LEAF : C_TEXT, 0);
+    if (!s->used) { text(x + 28, y + t1, "empty", C_OFF, 0); return; }
+    text(x + 28, y + t1, s->name, sel ? C_TEXT : C_DIM, 12);
     /* a sketch of the scene: its two engines and how much cross it has */
-    static const char *const mn[] = {"LIVE", "LOOP", "WAVE", "GRAIN"};
-    snprintf(b, sizeof b, "%s %s", mn[(int)s->p[P_A_MODE] & 3], mn[(int)s->p[P_B_MODE] & 3]);
-    text(x + 8, y + 24, b, C_DIM, 14);
-    if (confirm == k) text(x + 8, y + 24, confirm_what == B_X ? "X: save over" : "Y: clear", C_RUST, 14);
+    static const char *const mn[] = {"LIVE", "LOOP", "WAVE", "GRAIN", "PADS"};
+    if (confirm != k) {
+        snprintf(b, sizeof b, "%s %s", mn[(int)s->p[P_A_MODE]], mn[(int)s->p[P_B_MODE]]);
+        text(x + 8, y + t2, b, C_DIM, 14);
+    } else text(x + 8, y + t2, confirm_what == B_X ? "X: save over" : "Y: clear", C_RUST, 14);
 }
 
 static void step_box(int i, int x, int y)
@@ -260,7 +272,7 @@ void draw_scenes_page(void)
 {
     text(16, 38, "SCENES", C_LEAF, 0);
     fill(84, 47, 548, 1, C_PANEL2);
-    for (int k = 0; k < SCENES; k++) scene_box(k, SC_X + (k % 4) * (SC_W + 6), SC_Y + (k / 4) * (SC_H + 6));
+    for (int k = 0; k < SCENES; k++) scene_box(k, SC_X + (k % 4) * (SC_W + 6), SC_Y + (k / 4) * (SC_H + 6), SC_H, zone == SZ_SCENES && at == k);
     text(16, SEQ_LABEL_Y, "SEQUENCE", C_LEAF, 0);
     char b[96];
     int n = seq_length(), bars = 0;

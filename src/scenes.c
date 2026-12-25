@@ -209,20 +209,60 @@ static double next_line(int q)
     return q > 0 ? (floor(pos / q) + 1) * q : pos;
 }
 
-/* a scene into the synth from the 16th `at`, gliding as SCENES says; its stations come in as Station Hop says */
-static void scene_send(int k, double at)
+/* a snapshot into the synth from the 16th `at`, gliding over `glide` 16ths; its stations come in as Station Hop says */
+static void snap_send(const Snap *s, double at, int glide)
 {
-    Snap *s = &scenes[k];
     float to[P_COUNT];
     unsigned char mask[P_COUNT];
     for (int i = 0; i < P_COUNT; i++) to[i] = s->p[i], mask[i] = (unsigned char)snap_keeps(i);
     audio_lock();
-    synth_schedule(syn, at, to, mask, glide_steps[scn.glide]);
+    synth_schedule(syn, at, to, mask, glide);
     synth_schedule_steps(syn, s->steps);
     audio_unlock();
     snap_stations(s, 0, NULL);
     snap_pitch(s);
     ui.dirty_settings = 1;
+}
+static void scene_send(int k, double at) { snap_send(&scenes[k], at, glide_steps[scn.glide]); }
+
+/* ------------------------------------------------------------------ the anchor (Columbia Street's) */
+
+static Snap anc, away;
+static int anc_on, away_on, anc_due;
+int anchor_state(void)
+{
+    if (anc_due && !synth_scheduled(syn)) anc_due = 0;
+    return anc_on ? 1 + anc_due : 0;
+}
+void anchor_drop(void)
+{
+    snap_take(&anc);
+    anc_on = 1, away_on = anc_due = 0;
+    toast("anchor dropped: START + down comes back here");
+}
+/* the sound is the anchor's: every setting, the steps, the pitch and the stations */
+static int at_anchor(const Snap *now)
+{
+    for (int i = 0; i < P_COUNT; i++)
+        if (snap_keeps(i) && fabsf(now->p[i] - anc.p[i]) > 1e-5f * (1 + fabsf(anc.p[i]))) return 0;
+    return !memcmp(now->steps, anc.steps, sizeof anc.steps) && now->octave == anc.octave && !strcmp(now->url[0], anc.url[0]) &&
+           !strcmp(now->url[1], anc.url[1]);
+}
+void anchor_back(void)
+{
+    if (!anc_on) { toast("no anchor yet: START + up drops one"); return; }
+    if (anchor_state() == 2) { toast("already on its way"); return; }
+    Snap now;
+    snap_take(&now);
+    int out = away_on && at_anchor(&now);
+    if (!out) away = now;
+    undo_push("the anchor");
+    if (seq_on) seq_stop();
+    scene_pending = -1;
+    int run = synth_running(syn);
+    snap_send(out ? &away : &anc, run ? next_line(16) : synth_position(syn), 0);
+    away_on = !out, anc_due = run;
+    toast("%s%s", out ? "out to where you were" : "back to the anchor", run ? " on the bar" : "");
 }
 
 /* A on a scene: it comes in at the next CHANGE line (at once while stopped) */

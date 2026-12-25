@@ -63,11 +63,11 @@ static void popup_grid(Grid *g, char *title, int n)
     if (v == SEQ_X) {
         if (q == SEQ_X) {
             snprintf(title, n, "the cross ring");
-            grid_section(g, 0, "CROSS", P_VOCODE, P_CONVERSE, PAGE_ENGINE);
-            grid_section(g, 1, "CROSS RHYTHM", P_X_GATE_ON, P_X_STUT_ON - 1, PAGE_RHYTHM);
+            grid_section(g, 0, -1, "CROSS", P_VOCODE, P_CONVERSE, PAGE_ENGINE);
+            grid_section(g, 1, -1, "CROSS RHYTHM", P_X_GATE_ON, P_X_STUT_ON - 1, PAGE_RHYTHM);
         } else {
             snprintf(title, n, "the cross stutter");
-            grid_section(g, 0, "CROSS STUTTER", P_X_STUT_ON, P_X_STUT_CHANCE, PAGE_RHYTHM);
+            grid_section(g, 0, -1, "CROSS STUTTER", P_X_STUT_ON, P_X_STUT_CHANCE, PAGE_RHYTHM);
             grid_put(g, 1, ROW_HEADER, "ITS RATE");
             grid_put(g, 1, P_X_RATE, NULL);
         }
@@ -78,18 +78,32 @@ static void popup_grid(Grid *g, char *title, int n)
     char *hv = v ? "VOICE B" : "VOICE A";
     if (q >= SEQ_SA) {
         snprintf(title, n, "voice %c's stutter", 'A' + v);
-        grid_section(g, 0, v ? "STUTTER B" : "STUTTER A", P_A_STUT_ON + b, P_A_STUT_CHANCE + b, PAGE_RHYTHM);
+        grid_section(g, 0, -1, v ? "STUTTER B" : "STUTTER A", P_A_STUT_ON + b, P_A_STUT_CHANCE + b, PAGE_RHYTHM);
         grid_put(g, 1, ROW_HEADER, "ITS RATE");
         grid_put(g, 1, P_A_RATE + b, NULL);
         grid_level(g);
         return;
     }
     snprintf(title, n, "voice %c", 'A' + v);
-    grid_section(g, 0, hv, P_A_STATION + b, P_A_OSC_MIX + b, PAGE_VOICES);
-    grid_section(g, 0, v ? "MIX B" : "MIX A", P_A_LEVEL + b, P_A_DRIVE + b, PAGE_MIX);
-    grid_section(g, 1, v ? "RHYTHM B" : "RHYTHM A", P_A_GATE_ON + b, P_A_STUT_ON - 1 + b, PAGE_RHYTHM);
-    grid_section(g, 1, v ? "LFO B1" : "LFO A1", P_A_LFO1_WAVE + b, P_A_LFO1_DEST + b, PAGE_MOD);
-    grid_section(g, 1, v ? "LFO B2" : "LFO A2", P_A_LFO2_WAVE + b, P_A_LFO2_DEST + b, PAGE_MOD);
+    static const short first[2][3] = {{P_A_STATION, P_A_MODE, P_A_SIZE}, {P_A_LEVEL, P_A_TUNE, -1}}; /* what a voice is played with */
+    int open = grid_all || (ui.more >> MS_POPUP & 1);
+    for (int c = 0; c < 2; c++) {
+        grid_put(g, c, ROW_HEADER, c ? "" : hv);
+        for (int k = 0; k < 3 && first[c][k] >= 0; k++)
+            if (param_shown(first[c][k] + b)) grid_put(g, c, first[c][k] + b, NULL);
+    }
+    grid_more_row(g, 1, MS_POPUP, P_A_STATION + b);
+    grid_level(g);
+    if (!open) return;
+    grid_put(g, 0, ROW_HEADER, "ENGINE AND MIX");
+    for (int i = P_A_STATION; i < P_A_LFO1_WAVE; i++) {
+        int seen = 0;
+        for (int k = 0; k < 6; k++) seen |= first[k / 3][k % 3] == i;
+        if (!seen && i < P_A_GATE_ON && param_shown(i + b)) grid_put(g, 0, i + b, NULL);
+    }
+    grid_section(g, 1, MS_RHYTHM, v ? "RHYTHM B" : "RHYTHM A", P_A_GATE_ON + b, P_A_STUT_ON - 1 + b, PAGE_RHYTHM);
+    grid_section(g, 1, MS_LFO1, v ? "LFO B1" : "LFO A1", P_A_LFO1_WAVE + b, P_A_LFO1_DEST + b, PAGE_MOD);
+    grid_section(g, 1, MS_LFO2, v ? "LFO B2" : "LFO A2", P_A_LFO2_WAVE + b, P_A_LFO2_DEST + b, PAGE_MOD);
     grid_level(g);
 }
 
@@ -106,7 +120,7 @@ int play_popup_param(void)
     popup_grid(&g, t, sizeof t);
     if (!g.n) return -1;
     grid_fix_sel(&g, &sel, &col);
-    return g.id[sel][col];
+    return is_more(g.id[sel][col]) ? -1 : g.id[sel][col];
 }
 
 void play_popup_button(int b)
@@ -116,7 +130,12 @@ void play_popup_button(int b)
     popup_grid(&g, t, sizeof t);
     if (!g.n) { open_ = 0; return; }
     grid_fix_sel(&g, &sel, &col);
-    if (b == B_A) { open_ = 0; return; }
+    int id = g.id[sel][col];
+    if (b == B_A && !is_more(id)) { /* a station: the list for its voice; anywhere else it closes */
+        open_ = 0;
+        if (id == P_A_STATION || id == P_B_STATION) tune_open(id == P_B_STATION);
+        return;
+    }
     if (b == B_UP || b == B_DOWN) { /* the next setting in this column, round to the other end */
         int d = b == B_UP ? -1 : 1, r = sel;
         for (int k = 0; k < g.n; k++) {
@@ -130,8 +149,10 @@ void play_popup_button(int b)
         if (c != col) { col = c; grid_fix_sel(&g, &sel, &col); }
         return;
     }
-    int id = g.id[sel][col];
-    if (b == B_X || b == B_B) adjust_param(id, b == B_X ? 1 : -1);
+    if (is_more(id)) {
+        if (ui.repeating) return;
+        if (b != B_Y) more_toggle(id);
+    } else if (b == B_X || b == B_B) adjust_param(id, b == B_X ? 1 : -1);
     if (b == B_Y) { /* the dice on the selected section, hidden rows too */
         int ids[64];
         const char *name;
@@ -139,10 +160,10 @@ void play_popup_button(int b)
         grid_all = 1;
         popup_grid(&g, t, sizeof t);
         grid_all = all;
-        int n = grid_section_of(&g, id, ids, 64, &name); /* (sets name first) */
+        int n = grid_section_of(&g, more_first(id), ids, 64, &name); /* (sets name first) */
         dice_ids(ids, n, name, 1.0f);
     }
-    if (b == B_X || b == B_B || b == B_Y) { /* rows may have come or gone: the cursor stays on its setting */
+    if (b == B_X || b == B_B || b == B_Y || is_more(id)) { /* rows may have come or gone: the cursor stays on its setting */
         popup_grid(&g, t, sizeof t);
         grid_seek(&g, id, &sel, &col);
     }
@@ -158,13 +179,13 @@ void draw_play_popup(void)
     char title[48];
     popup_grid(&g, title, sizeof title);
     if (!g.n) return;
-    int h = 28 + POP_ROWS * 22 + 30;
+    int rows = g.n < POP_ROWS ? g.n : POP_ROWS, h = 28 + rows * 22 + 34; /* as tall as it needs to be */
     fill(POP_X, POP_Y, POP_W, h, C_BG);
     Uint32 edge = ui.stage >= 0 ? C_TEXT : SEQ_VOICE(ui.cell) == SEQ_X ? C_TEXT : osc_col(SEQ_VOICE(ui.cell));
     fill(POP_X, POP_Y, POP_W, 2, edge), fill(POP_X, POP_Y + h - 2, POP_W, 2, edge);
     fill(POP_X, POP_Y, 2, h, edge), fill(POP_X + POP_W - 2, POP_Y, 2, h, edge);
     text(POP_X + 14, POP_Y + 8, title, C_TEXT, 0);
     text_right(POP_X + POP_W - 14, POP_Y + 8, "X/B set  L2 fine  Y dice  A close", C_DIM, 0);
-    draw_grid(&g, &sel, &col, &scroll, POP_X + 4, POP_Y + 34, (POP_W - 8) / 2, POP_ROWS);
-    draw_param_full(g.id[sel][col], POP_X + 14, POP_Y + 34 + POP_ROWS * 22, 56);
+    draw_grid(&g, &sel, &col, &scroll, POP_X + 4, POP_Y + 34, (POP_W - 8) / 2, rows);
+    draw_param_full(g.id[sel][col], POP_X + 14, POP_Y + 34 + rows * 22, 56);
 }

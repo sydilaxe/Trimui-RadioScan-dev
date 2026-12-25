@@ -54,6 +54,9 @@ enum {
     /* two input followers: the level of an input (chosen on AUDIO) moving a setting or a macro, by DEPTH (negative
      * ducks it), as fast as SPEED */
     P_F1_DEST, P_F1_DEPTH, P_F1_SPEED, P_F2_DEST, P_F2_DEPTH, P_F2_SPEED,
+    /* ENERGY: one control over all the rhythms, -1 .. 1, 0 as they are (and nothing runs): below, the pulses thin to
+     * the beats and the stutters go; above, quiet pulses come in between and more steps ratchet */
+    P_ENERGY,
     P_COUNT
 };
 #define MACROS 5
