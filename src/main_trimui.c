@@ -697,6 +697,9 @@ int main(int argc, char **argv)
         }
         if (!strcmp(shot_view, "tune")) ui.screen = SCR_PLAY, ui.cell = SEQ_B, stations.items[3].fav = stations.items[8].fav = stations.items[14].fav = 1, tune_open(1);
         if (!strcmp(shot_view, "pop")) ui.screen = SCR_PLAY, play_popup_toggle(); /* a voice's settings, folded */
+        if (!strncmp(shot_view, "stickmacro", 10)) /* as on a Brick Pro; on BLEND, the cross muted */
+            have_sticks = 1, ui.screen = SCR_PLAY, front_go(FR_MACROS, atoi(shot_view + 10)), synth_set_param(syn, P_CROSS_MUTE, ui.macro == 4);
+        if (!strncmp(shot_view, "popmacro", 8)) ui.screen = SCR_PLAY, front_go(FR_MACROS, atoi(shot_view + 8)), play_popup_toggle();
         if (!strcmp(shot_view, "popmore")) ui.screen = SCR_PLAY, ui.more = 1u << MS_POPUP, play_popup_toggle();
         if (!strcmp(shot_view, "edit")) ui.tab = shot_tab;
         if (!strcmp(shot_view, "editall")) ui.tab = shot_tab, ui.more = (1u << MS_COUNT) - 1; /* every MORE open */

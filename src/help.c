@@ -72,6 +72,7 @@ static const char *help_field(int id)
     }
     switch (id) {
     case P_BPM: return "The tempo of the rhythms, the synced LFOs, the echo and the clock out. SELECT taps it.";
+    case P_CROSS_MUTE: return "The whole cross-modulation (vocoder, FM, ring mod, morph, converse) out of the sound, its settings kept. R2 + F2 on PLAY and RINGS (R2 + the right stick's click), or L2 + A on BLEND or the cross ring.";
     case P_ENERGY: return "One control over all the rhythms (R2 + L1 / R1 on PLAY). Below 0 the pulses thin to the beats, the stutters go and the filter closes a little; above, quiet pulses come in between, more steps ratchet and it drives harder. 0: as they are.";
     case P_SYNC: return "Wi-Fi sync with other Bricks: AUTO, LEAD or FOLLOW the tempo and the bar, or OFF.";
     case P_FADE: return "How long START takes to fade the sound in and out.";
@@ -194,7 +195,10 @@ static const char *const help_front[] = {
     "START + B|its ring, on the RINGS page",
     "macro: X / B|more / less (A all / none)",
     "macro: Y|the dice (L2 + Y: a nudge)",
+    "macro: START+A|what it moves (BLEND: morph, vocode ...)",
     "macro: stick|up/down it, across the next (Pro)",
+    "BLEND: stick|up/down it, across the morph (Pro)",
+    "BLEND: L2 + A|mute the cross",
     "scene: A|recall it (on CHANGE's line)",
     "scene: X / Y|save into it / clear it (twice)",
     "scene: B|name it",
@@ -212,6 +216,8 @@ static const char *const help_hands[] = {
     "R2 + Y / A|space less / more",
     "R2 + L1 / R1|ENERGY: thinner / busier (held: on)",
     "R2 + SELECT|hop both stations",
+    "R2 + F2|mute the cross (stick click, Pro)",
+    "right stick|morph (l/r), filter (up/down) (Pro)",
     "START + X|the pads",
     "START + Y|the step editor",
     NULL};

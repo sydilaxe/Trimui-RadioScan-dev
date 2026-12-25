@@ -49,10 +49,53 @@ static void stage_grid(Grid *g, int s)
     grid_level(g);
 }
 
+static void cross_grid(Grid *g)
+{
+    grid_section(g, 0, -1, "CROSS", P_VOCODE, P_CONVERSE, PAGE_ENGINE);
+    grid_section(g, 1, -1, "CROSS RHYTHM", P_X_GATE_ON, P_X_STUT_ON - 1, PAGE_RHYTHM);
+    grid_level(g);
+}
+
+/* a macro on the front page: the settings it plays over, so BLEND's is the way to the vocoder, the morph and the rest
+ * of the cross-modulation */
+static void macro_grid(Grid *g, char *title, int n)
+{
+    static const char *const t[MACROS] = {"what CHOP moves", "what DRIFT moves", "what DIRT moves", "what AIR moves", "what BLEND moves"};
+    snprintf(title, n, "%s", t[ui.macro]);
+    if (ui.macro == 4) { cross_grid(g); return; }
+    if (ui.macro == 2) { stage_grid(g, 2); return; }
+    if (ui.macro == 3) {
+        grid_put(g, 0, ROW_HEADER, "ECHO, SPACE, WIDTH");
+        grid_put(g, 0, P_ECHO, NULL), grid_put(g, 0, P_SPACE, NULL), grid_put(g, 0, P_WIDTH, NULL);
+        grid_put(g, 1, ROW_HEADER, "MIX");
+        grid_put(g, 1, P_ECHO_LEVEL, NULL), grid_put(g, 1, P_SPACE_LEVEL, NULL);
+        grid_level(g);
+        return;
+    }
+    for (int v = 0; v < 2; v++) {
+        int b = v * OSC_STRIDE;
+        if (ui.macro == 0) {
+            grid_section(g, v, -1, v ? "RHYTHM B" : "RHYTHM A", P_A_GATE_ON + b, P_A_STUT_ON - 1 + b, PAGE_RHYTHM);
+            continue;
+        }
+        static const short id[3] = {P_A_TUNE, P_A_SIZE, P_A_PAN};
+        grid_put(g, v, ROW_HEADER, v ? "VOICE B" : "VOICE A");
+        for (int k = 0; k < 3; k++)
+            if (param_shown(id[k] + b)) grid_put(g, v, id[k] + b, NULL);
+    }
+    grid_level(g);
+    if (ui.macro == 0)
+        for (int v = 0; v < 2; v++)
+            grid_section(g, v, -1, v ? "STUTTER B" : "STUTTER A", P_A_STUT_ON + v * OSC_STRIDE, P_A_STUT_CHANCE + v * OSC_STRIDE, PAGE_RHYTHM);
+    else grid_put(g, 0, ROW_HEADER, "FILTER"), grid_put(g, 0, P_TONE, NULL);
+    grid_level(g);
+}
+
 /* what the pop-up shows for PLAY's selection */
 static void popup_grid(Grid *g, char *title, int n)
 {
     memset(g, 0, sizeof *g);
+    if (on_front() && ui.macro >= 0) { macro_grid(g, title, n); return; }
     if (ui.stage >= 0) {
         static const char *const t[5] = {"the cross stage", "the filter and the strings", "drive, fold, crush", "the echo", "the space"};
         snprintf(title, n, "%s", t[ui.stage]);
@@ -63,8 +106,8 @@ static void popup_grid(Grid *g, char *title, int n)
     if (v == SEQ_X) {
         if (q == SEQ_X) {
             snprintf(title, n, "the cross ring");
-            grid_section(g, 0, -1, "CROSS", P_VOCODE, P_CONVERSE, PAGE_ENGINE);
-            grid_section(g, 1, -1, "CROSS RHYTHM", P_X_GATE_ON, P_X_STUT_ON - 1, PAGE_RHYTHM);
+            cross_grid(g);
+            return;
         } else {
             snprintf(title, n, "the cross stutter");
             grid_section(g, 0, -1, "CROSS STUTTER", P_X_STUT_ON, P_X_STUT_CHANCE, PAGE_RHYTHM);

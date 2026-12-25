@@ -43,7 +43,7 @@ A key changes the pitch of whatever the voice plays (the station live, its loop,
 The important voice, engine and mix settings, on any channel. A CC's 0-127 spans the setting's whole range; a size
 steps evenly in octaves, and a choice or an on / off takes the nearest. CC 14-25 are voice A, 102-113 the same
 settings for voice B; 3 and 9 turn their rhythms on and off; 75-79 are the five macros; 80 is the strings, 81 and 82 the pads voice A and B play,
-83 is Dial Static; 92 is ENERGY (64: the rhythms as they are); 26-31, 85-90 and 114-119 are the engine and mix. The
+83 is Dial Static; 92 is ENERGY (64: the rhythms as they are); 93 mutes the cross-modulation; 26-31, 85-90 and 114-119 are the engine and mix. The
 numbers are ones MIDI leaves free. While another unit leads by Wi-Fi sync, it sets the tempo and CC 117 is ignored.
 
 The table is RadioScan's own map. **MIDI learn** changes it: on a setting of VOICES, RHYTHM, ENGINE, MOD or MIX,
@@ -91,6 +91,7 @@ setting has, and R2 learns it as on a setting.
 | 89 | Crush | 0 to 1 |
 | 90 | Echo | 0 to 1 |
 | 92 | Energy | -1 to 1 |
+| 93 | Cross Mute | 0-63 OFF, 64-127 ON |
 | 80 | Strings | 0 to 1 |
 | 81 | Voice A Pads | 0-7 ALL IN TURN, 8-23 PAD 1, 24-39 PAD 2, 40-55 PAD 3, 56-71 PAD 4, 72-87 PAD 5, 88-103 PAD 6, 104-119 PAD 7, 120-127 PAD 8 |
 | 82 | Voice B Pads | 0-7 ALL IN TURN, 8-23 PAD 1, 24-39 PAD 2, 40-55 PAD 3, 56-71 PAD 4, 72-87 PAD 5, 88-103 PAD 6, 104-119 PAD 7, 120-127 PAD 8 |

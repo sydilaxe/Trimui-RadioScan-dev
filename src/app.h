@@ -264,6 +264,7 @@ void set_engine(int o, int mode);        /* a voice's engine, with a size that s
 void raw_update(Uint32 now);
 void macro_button(int b);                /* the front page's selected macro */
 void toggle_mute(int o);
+void toggle_cross(void); /* the cross-modulation out of the sound, or back */
 void cell_button(int b);
 void cell_fix(int q); /* a rhythm's pulses and rotation kept inside its steps */
 void dice_section(float amount); /* Y: the dice (1) on the selected section; L2 + Y: a mutation (0.12) */

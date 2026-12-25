@@ -439,6 +439,7 @@ void macro_button(int b)
     case B_X: case B_B: adjust_param(id, b == B_X ? 1 : -1); break;
     case B_A:
         if (ui.repeating) return;
+        if (ui.held[B_L2] && m == MACROS - 1) { pn_use(&ui.nav, PN_L2); toggle_cross(); return; } /* BLEND: the cross itself */
         undo_push("a macro");
         synth_set_param(syn, id, synth_get_param(syn, id) > 0 ? 0 : 1);
         ui.dirty_settings = 1;
@@ -538,6 +539,14 @@ void toggle_mute(int o)
 {
     synth_set_param(syn, P_A_MUTE + o * OSC_STRIDE, !voice_muted(o));
     toast(voice_muted(o) ? "voice %c muted" : "voice %c back", 'A' + o);
+    ui.dirty_settings = 1;
+}
+
+void toggle_cross(void)
+{
+    int off = !(int)synth_get_param(syn, P_CROSS_MUTE);
+    synth_set_param(syn, P_CROSS_MUTE, off);
+    toast(off ? "the cross muted" : "the cross back");
     ui.dirty_settings = 1;
 }
 
@@ -703,7 +712,7 @@ void cell_button(int b)
                 synth_set_param(syn, on, 1);
                 cell_say(q);
                 ui.dirty_settings = 1;
-            } else if (q == SEQ_X) toast("select voice A or B to mute it");
+            } else if (q == SEQ_X) toggle_cross();
             else toggle_mute(q);
             return;
         }
@@ -977,6 +986,10 @@ void on_press(int b)
     if ((b == B_F1 || b == B_F2) && ui.held[B_L2]) { /* L2 + a stick's click: not a tap of L2 */
         pn_use(&ui.nav, PN_L2);
         stick_reset(b == B_F2);
+        return;
+    }
+    if (b == B_F2 && ui.held[B_R2] && !raw_on && ui.screen == SCR_PLAY) { /* R2 + the right stick's click: the cross in or out */
+        if (!ui.repeating) toggle_cross();
         return;
     }
     if (b == B_F1) {

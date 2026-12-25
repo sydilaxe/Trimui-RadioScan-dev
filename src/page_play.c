@@ -508,10 +508,12 @@ void draw_macros(int x0, int y, int spacing)
         disc(cx, y, 16, C_PANEL);
         knob(cx, y, 16, v, 0, v > 0.01f ? mix_col(C_DIM, C_AMBER, v) : C_PANEL2);
         if (sel) circle(cx, y, 20, C_TEXT);
-        if (have_sticks && i == (ui.macro + 1) % MACROS) { /* the right stick across plays this one */
+        if (have_sticks && ui.macro >= 0 && i == ui.macro + 1) { /* the right stick across plays this one */
             text(cx - 30, y - 4, "<", C_DIM, 0);
             text(cx + 24, y - 4, ">", C_DIM, 0);
         }
+        if (have_sticks && sel && i == MACROS - 1) text_center(cx, y + 52, "< morph >", C_DIM, 0); /* across, on BLEND */
+        if (i == MACROS - 1 && (int)synth_get_param(syn, P_CROSS_MUTE)) { text_center(cx, y + 34, "muted", C_RUST, 0); continue; }
         text_center(cx, y + 34, macro_names[i], sel ? C_TEXT : v > 0.01f ? C_DIM : C_OFF, 0);
     }
 }
@@ -536,13 +538,14 @@ static void draw_centre(int cx, int cy)
 {
     const float *p = synth_params(syn);
     int on = (int)p[P_X_GATE_ON];
-    float open = synth_cross_gate(syn) * fminf(p[P_CROSS_LEVEL], 1.0f); /* the cross rhythm and the MIX return */
+    int muted = (int)p[P_CROSS_MUTE];
+    float open = muted ? 0 : synth_cross_gate(syn) * fminf(p[P_CROSS_LEVEL], 1.0f); /* the cross rhythm and the MIX return */
     float amount = synth_cross_amount(syn);
     disc(cx, cy, CENTRE_R, C_PANEL);
     circle(cx, cy, CENTRE_R, mix_col(C_PANEL2, C_TEXT, amount * open));
     draw_bloom(cx, cy, 12, CENTRE_R - 16, CENTRE_R + 20, TAP_OUT, C_TEXT, 0);
     draw_seq_ring(SEQ_X, cx, cy, CENTRE_R - 7);
-    text_center(cx, cy - 20, "cross", amount > 0.01f ? C_TEXT : C_DIM, 0);
+    text_center(cx, cy - 20, muted ? "muted" : "cross", muted ? C_RUST : amount > 0.01f ? C_TEXT : C_DIM, 0);
     char t[16];
     seq_label(SEQ_X, t, sizeof t);
     text_halo(cx, cy + 12, t, on ? C_DIM : C_OFF);

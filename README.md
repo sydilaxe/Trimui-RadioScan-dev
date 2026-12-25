@@ -250,12 +250,13 @@ The lists (RADIO, SCENES, MIX) have buttons of their own, shown on their pages a
 | B | quieter | less | name it (a saved one) |
 | Y | the dice: another station | the dice | clear it (press twice) |
 | hold L2 + X / B | fine steps | fine steps | |
-| hold L2 + A | mute / unmute | | try the next [starting point](#starting-points) |
+| hold L2 + A | mute / unmute | on BLEND: mute / unmute the cross-modulation | try the next [starting point](#starting-points) |
 | hold L2 + Y | | a nudge | |
-| START + A | its settings in a pop-up (see below) | | |
+| START + A | its settings in a pop-up (see below) | the settings it moves: **BLEND** has the morph, vocoder, FM, ring mod and the cross rhythm | |
 | START + B | its ring, on RINGS | the RINGS page | the RINGS page |
 
-On the Brick Pro the right stick's up / down plays the selected macro and across the one to its right (marked < >).
+On the Brick Pro the right stick's up / down plays the selected macro and across the one to its right (marked < >); on BLEND,
+across is the **morph**. On the stations and the scenes the stick is the morph (across) and the filter (up / down).
 
 <a id="station-list"></a>**The station list (A on a station)** picks what one voice plays without leaving the page, while everything plays on. It
 opens on your **FAVOURITES** (on ALL if you have none yet); left / right change to **RECENT** and **ALL**. Up / down go
@@ -280,7 +281,7 @@ shows its pattern briefly, like `A  E(5,8) >2  1/8`.
 | hold L2 + up / down | steps |
 | hold L2 + left / right | rate: jump between 1/4, 1/8, 1/16 and 1/32 (right = faster; every rate is on the RHYTHM page) |
 | hold L2 + X / B | gate length longer / shorter (a stutter: more / fewer ratchets) |
-| hold L2 + A | mute / unmute the selected voice (on a stutter ring: its mode) |
+| hold L2 + A | mute / unmute the selected voice, or the cross-modulation on the cross ring (on a stutter ring: its mode) |
 | D-pad down from a stutter ring | the five stages (cross, filter, fold, echo, space): left / right between them, X / B its main amount, Y dice, up back to the rings |
 | hold L2 + Y on a stage | mutate it: a small random nudge to each of its settings; held, it keeps going, so the sound wanders (one undo for the whole hold) |
 | START + A | the selected ring's or stage's settings in a pop-up (see below) |
@@ -297,6 +298,7 @@ shows its pattern briefly, like `A  E(5,8) >2  1/8`.
 | hold R2 + Y / A | space less / more |
 | R2 + L1 / R1 | [ENERGY](#energy) down / up (held: on and on) |
 | R2 + SELECT | hop both stations |
+| R2 + F2 | mute / unmute the cross-modulation (vocoder, FM, ring mod, morph, converse); on the Brick Pro, R2 + the right stick's click |
 | F1 | new Euclidean patterns on all six rings, new steps on one with [its own](#steps) (each stays on or off as it was) |
 | F2 | dice on every voice and engine setting |
 | L2 + F1 / F2 | Brick Pro: put back what the left / right stick moved (L2 + the stick's click; see [the sticks](#brick-pro-the-sticks)) |
@@ -331,7 +333,7 @@ It lasts until you quit or drop another; to keep the sound, save it in a scene.
 **The pop-up (START + A):** settings over the page, while it plays on. For a voice, on PLAY or its ring, they are
 **Station** (A opens the station list), **Engine**, its size, **Level** and **Pitch**, and a **more ...** row: A on it
 opens the rest, the voice's other settings, its rhythm and its LFOs. A stutter ring has the stutter and its rate, the
-cross ring the cross effects and the cross rhythm, a stage its own settings and its return level. The d-pad moves round them, X / B change
+cross ring the cross effects and the cross rhythm, a stage its own settings and its return level. A macro on PLAY has the settings it plays over. The d-pad moves round them, X / B change
 the selected one (hold L2 for fine steps), Y rolls the dice on its section (MENU + L1 takes it back), and A (or
 START + A again, or a tap of MENU) closes it.
 
@@ -744,7 +746,8 @@ you let go on becomes the voice's own. It takes over from a voice's RADIO SCAN L
 screen, RAW included.
 
 The right stick: **left / right moves morph toward voice A / voice B, up / down opens / closes the filter**; on PLAY's
-macro row it plays two macros instead (up / down the selected one, across the one to its right). Pushed
+macro row it plays two macros instead (up / down the selected one, across the one to its right; on BLEND, across stays the
+morph). **R2 + its click** mutes the whole cross-modulation and brings it back. Pushed
 all the way it goes from one end of the range to the other in two seconds. On SPRING BACK it plays them by hand
 over the top of the settings and any LFO, and glides back when you let go: your settings don't change and nothing
 is saved. On STAY it changes the settings themselves: they stay where you leave them, are saved, and MENU + L1

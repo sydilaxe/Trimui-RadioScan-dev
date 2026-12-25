@@ -105,6 +105,7 @@ void grid_section(Grid *g, int c, int ms, const char *hdr, int from, int to, int
     grid_put(g, c, ROW_HEADER, hdr);
     for (int i = from; i <= to; i++)
         if (param_info[i].page == page && param_shown(i) && (more_open(ms) || !param_fine(i))) grid_put(g, c, i, NULL);
+    if (from == P_VOCODE) grid_put(g, c, P_CROSS_MUTE, NULL); /* the cross's own on / off */
     if (fine && ms >= 0) grid_more_row(g, c, ms, from);
 }
 /* voice A's from..to on the left, voice B's on the right, the same setting on the same row: a row is there if either

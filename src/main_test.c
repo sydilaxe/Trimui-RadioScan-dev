@@ -431,6 +431,12 @@ int joy_test(void)
         jt_axis(3, -32767), rstick_step(0.5f), jt_axis(3, 0), rstick_step(0.1f);
         JT_CHECK("right stick on the macro row: across the next macro (DIRT), up / down the selected one (DRIFT)",
                  across > 0.6f && fabsf(still - 0.5f) < 1e-3f && fabsf(synth_get_param(syn, P_M_DRIFT) - 0.5f) > 0.1f);
+        front_go(FR_MACROS, 4), synth_set_param(syn, P_MORPH, 0.2f), synth_set_param(syn, P_M_BLEND, 0.2f);
+        jt_axis(2, 32767), rstick_step(0.5f), jt_axis(2, 0), rstick_step(0.1f);
+        float mo = synth_get_param(syn, P_MORPH);
+        jt_axis(3, -32767), rstick_step(0.5f), jt_axis(3, 0), rstick_step(0.1f);
+        JT_CHECK("right stick on BLEND: across the morph, up / down BLEND", mo > 0.3f && synth_get_param(syn, P_M_BLEND) > 0.3f);
+        synth_set_param(syn, P_MORPH, 0), synth_set_param(syn, P_M_BLEND, 0);
         stick_stay[1] = 0, ui.macro = -1, ui.screen = scr;
         synth_set_param(syn, P_M_DRIFT, 0), synth_set_param(syn, P_M_DIRT, 0);
     }
@@ -2293,6 +2299,39 @@ int feature_test(void)
         on_press(B_UP);
         ok &= ft_check("the front page's macros: X more, A all or nothing, up to the stations",
                        row && more > 0 && none == 0 && full == 1 && ui.front_row == FR_VOICES && ui.macro < 0);
+        front_go(FR_MACROS, 4); /* START + A on BLEND: the cross-modulation and its rhythm */
+        play_popup_toggle();
+        int vocode = play_popup_param() == P_VOCODE, morph = 0;
+        for (int k = 0; k < 8; k++) play_popup_button(B_DOWN), morph |= play_popup_param() == P_MORPH;
+        play_popup_close();
+        ok &= ft_check("START + A on BLEND: the vocoder, the morph and the rest of the cross-modulation", vocode && morph);
+        { /* the cross muted: the voices alone, its settings kept; R2 + F2 (the right stick's click) and L2 + A on BLEND */
+            static float si[256 * 2], sb[256 * 2], so[3][256 * 2];
+            Synth *keep = syn;
+            float far = 0, dry = 0;
+            for (int k = 0; k < 3; k++) { /* 0 the morph, 1 the morph muted, 2 none */
+                syn = synth_create(audio_rate);
+                synth_set_param(syn, P_MORPH, k < 2 ? 0.8f : 0), synth_set_param(syn, P_AUTO_LEVEL, 0);
+                synth_set_param(syn, P_A_GATE_ON, 0), synth_set_param(syn, P_B_GATE_ON, 0);
+                if (k == 1) ui.held[B_R2] = 1, on_press(B_F2), ui.held[B_R2] = 0;
+                if (k == 1) ok &= (int)synth_get_param(syn, P_CROSS_MUTE) && synth_get_param(syn, P_MORPH) > 0.7f;
+                for (int n = 0; n < 400; n++) {
+                    for (int i = 0; i < 256; i++) {
+                        double t = (n * 256 + i) / (double)audio_rate;
+                        si[i * 2] = si[i * 2 + 1] = 0.3f * (float)sin(t * 1382), sb[i * 2] = sb[i * 2 + 1] = 0.3f * (float)sin(t * 4900);
+                    }
+                    synth_process(syn, si, sb, so[k], 256);
+                }
+                synth_destroy(syn);
+            }
+            for (int i = 0; i < 512; i++) far = fmaxf(far, fabsf(so[0][i] - so[2][i])), dry = fmaxf(dry, fabsf(so[1][i] - so[2][i]));
+            syn = keep;
+            ui.held[B_L2] = 1, on_press(B_A), ui.held[B_L2] = 0;
+            int off = (int)synth_get_param(syn, P_CROSS_MUTE);
+            ui.held[B_R2] = 1, on_press(B_F2), ui.held[B_R2] = 0;
+            ok &= ft_check("the cross muted by R2 + F2 (the right stick's click): the voices alone, its settings kept", far > 0.05f && dry < 1e-3f);
+            ok &= ft_check("L2 + A on BLEND mutes the cross too, R2 + F2 brings it back", off && !(int)synth_get_param(syn, P_CROSS_MUTE));
+        }
         play_view(1), ui.stage = 2;
         synth_set_param(syn, P_M_DIRT, 0);
         { /* ENERGY: the pulses of 16 16ths over four bars, thinner below 0 and more above; and the anchor */

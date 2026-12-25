@@ -156,7 +156,7 @@ static int rs_target(int axis)
     if (raw_on) return axis == 0 ? RS_XFADE : RS_NONE;
     if (axis == 0 && ui.screen == SCR_EDIT && ui.tab == TAB_SCENES && morph_ready()) return RS_SCENE;
     if (ui.screen == SCR_PLAY && ui.macro >= 0 && ui.macro < MACROS) /* the macro row: up / down the selected one, */
-        return RS_MACRO + (axis == 1 ? ui.macro : (ui.macro + 1) % MACROS); /* across the one to its right */
+        return axis == 1 ? RS_MACRO + ui.macro : ui.macro == MACROS - 1 ? RS_MORPH : RS_MACRO + ui.macro + 1; /* across the one to its right (BLEND: the morph) */
     return axis == 0 ? RS_MORPH : RS_FILTER;
 }
 

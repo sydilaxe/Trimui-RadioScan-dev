@@ -180,6 +180,7 @@ const ParamInfo param_info[P_COUNT] = {
     [P_M_AIR]   = {"macro_air", "Air", PAGE_ENGINE, 0, 1, 0, 0.04f, 0, "", NULL},
     [P_M_BLEND] = {"macro_blend", "Blend", PAGE_ENGINE, 0, 1, 0, 0.04f, 0, "", NULL},
     [P_ENERGY]  = {"energy", "Energy", PAGE_RHYTHM, -1, 1, 0, 0.1f, 0, "", NULL},
+    [P_CROSS_MUTE] = {"cross_mute", "Cross Mute", PAGE_ENGINE, 0, 1, 0, 1, 0, "", offon},
     FOLLOW_PARAMS(F1, "follow1"), FOLLOW_PARAMS(F2, "follow2"),
 };
 
@@ -197,6 +198,7 @@ const char *param_section(int id)
         return o ? "VOICE B" : "VOICE A";
     }
     if (id == P_ENERGY) return "RHYTHMS";
+    if (id == P_CROSS_MUTE) return "CROSS";
     if (id >= P_F2_DEST) return "FOLLOWER 2";
     if (id >= P_F1_DEST) return "FOLLOWER 1";
     if (id >= P_M_CHOP) return "MACRO";
@@ -774,7 +776,7 @@ static void clean_now(Synth *s)
 {
     static const int zero[] = {P_VOCODE, P_FM, P_RING, P_MORPH, P_CONVERSE, P_TONE, P_LOW, P_HIGH, P_DRIVE, P_FOLD,
                                P_CRUSH, P_STRINGS, P_ECHO, P_SPACE, P_LIMIT, P_X_GATE_ON, P_X_STUT_ON,
-                               P_M_CHOP, P_M_DRIFT, P_M_DIRT, P_M_AIR, P_M_BLEND, P_F1_DEST, P_F2_DEST, P_DIAL, P_ENERGY};
+                               P_M_CHOP, P_M_DRIFT, P_M_DIRT, P_M_AIR, P_M_BLEND, P_F1_DEST, P_F2_DEST, P_DIAL, P_ENERGY, P_CROSS_MUTE};
     static const int voice_zero[] = {P_A_MODE, P_A_TUNE, P_A_TEXTURE, P_A_DIR, P_A_FOCUS, P_A_OSC, P_A_OSC_MIX,
                                      P_A_DRIVE, P_A_MUTE, P_A_FREEZE, P_A_GATE_ON, P_A_STUT_ON}; /* LIVE, FORWARD, ALL SOUND: all 0 */
     static const int unity[] = {P_CROSS_LEVEL, P_SHAPE_LEVEL, P_ECHO_LEVEL, P_SPACE_LEVEL, P_WIDTH};
@@ -1882,6 +1884,7 @@ static void macro_apply(Synth *s, int n)
         mod_push(s, P_RING, 0.25f * blend);
         mod_push(s, P_FM, 0.15f * blend);
     }
+    if ((int)s->u[P_CROSS_MUTE]) mod_set(s, P_CROSS_LEVEL, 0), mod_set(s, P_CONVERSE, 0); /* (the return glides: no click) */
 }
 
 void synth_set_follow(Synth *s, int k, float level)
