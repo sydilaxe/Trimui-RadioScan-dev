@@ -1877,12 +1877,434 @@ static inline void limiter_tick(Synth *s, float *x, float ceiling, float rel)
     x[1] = s->lim_dly[r * 2 + 1] * s->lim_g;
 }
 
+/* a block's settings, worked out once every BLOCK samples; everything that makes a sample reads them from here */
+typedef struct {
+    int stems;                              /* somebody records them */
+    float gate_k, fall;                     /* a level's glide (~2 ms), a meter's fall */
+    /* the voices: their speed and pitch, where the level goes (0 muted), their own drive, and how loud each talks */
+    float ratio[2], freq[2], lvl_target[2], vdrive[2], vd_gain[2], vd_comp[2], duck_target[2], hold_ratio[2];
+    int focus[2];
+    float fstep;
+    /* the cross-modulation */
+    float fm, ring, morph, vamt, cross_lvl, g_voc[BANDS], g_ma[BANDS], g_mb[BANDS];
+    int fm_dir, vocode, bank_on, nb;
+    float str_amt;
+    int str_on;
+    StrSet str;
+    /* the filter, the EQ, and what bends the sound */
+    SvfCoef lp_c, hp_c;
+    float hp_k, filt_wet, g_low, g_high, k_lo, k_hi, drive, dgain, dcomp, fold, crush, cq, chold, shape_lvl;
+    int eq_on;
+    /* echo, space and the output */
+    float echo, echo_lvl, dtarget, dfb, space, space_lvl, rsize, rgains[REV_LINES], width;
+    float lev_apply, vol_t, pre_t, ceil_lin, lim_rel, dc_r, run_step;
+    int clk_out, clk_left, clk_ppqn;
+    double clk_spp, clk_w;
+} Block;
+
+/* the voices, n samples on */
+static void block_voices(Synth *s, Block *bk, int n)
+{
+    const float fs = s->fs;
+    s->pitch += ((float)s->last_note - s->pitch) * (1.0f - expf(-n / (0.02f * fs))); /* short glide */
+    for (int o = 0; o < 2; o++) {
+        float semi = s->pitch + s->p[P_A_TUNE + o * OSC_STRIDE];
+        bk->ratio[o] = exp2f((semi - 60.0f) / 12.0f); /* C4 plays a slice at its own speed */
+        bk->freq[o] = 440.0f * exp2f((semi - 69.0f) / 12.0f);
+        /* followed sample by sample over ~2 ms */
+        bk->lvl_target[o] = (int)s->p[P_A_MUTE + o * OSC_STRIDE] ? 0 : s->p[P_A_LEVEL + o * OSC_STRIDE];
+        /* its own drive: warm saturation, roughly level-matched */
+        bk->vdrive[o] = s->p[P_A_DRIVE + o * OSC_STRIDE];
+        bk->vd_gain[o] = 1.0f + bk->vdrive[o] * 9.0f;
+        bk->vd_comp[o] = 1.0f / (1.0f + bk->vdrive[o] * 2.5f);
+        bk->focus[o] = (int)s->p[P_A_FOCUS + o * OSC_STRIDE];
+        /* a held moment plays at the voice's pitch where the engine wouldn't change it (LIVE) */
+        bk->hold_ratio[o] = (int)s->p[P_A_MODE + o * OSC_STRIDE] == OSC_LIVE ? bk->ratio[o] : 1.0f;
+    }
+    /* converse: whoever is talking holds the floor; when they pause and the other is talking, it passes */
+    float converse = s->p[P_CONVERSE];
+    if (converse > 0.01f) {
+        int h = s->floor_holder, o2 = !h;
+        int talk_h = s->osc[h].talk_env > 0.35f * s->osc[h].talk_peak && s->osc[h].talk_env > 0.003f;
+        int talk_o = s->osc[o2].talk_env > 0.35f * s->osc[o2].talk_peak && s->osc[o2].talk_env > 0.003f;
+        s->floor_quiet = talk_h ? 0 : s->floor_quiet + n / fs;
+        if (talk_o && s->floor_quiet > 0.25f) { s->floor_holder = o2; s->floor_quiet = 0; }
+    }
+    for (int o = 0; o < 2; o++)
+        bk->duck_target[o] = converse > 0.01f && o != s->floor_holder ? 1.0f - 0.95f * converse : 1.0f;
+    bk->fstep = 1.0f / (0.15f * fs);
+}
+
+/* how the voices bend each other: the bank's gains steer each band toward the other voice */
+static void block_cross(Synth *s, Block *bk)
+{
+    bk->fm = s->p[P_FM], bk->ring = s->p[P_RING], bk->morph = s->p[P_MORPH];
+    bk->fm_dir = (int)s->p[P_FM_DIR], bk->vocode = (int)s->p[P_VOCODE];
+    bk->vamt = s->p[P_VOCODE_AMT];
+    bk->bank_on = bk->vocode != VOC_OFF || bk->morph > 0.01f;
+    bk->nb = band_counts[(int)s->p[P_BANDS]];
+    if (bk->nb != s->nbands) bank_setup(s, bk->nb);
+    if (!bk->bank_on)
+        return;
+    for (int b = 0; b < bk->nb; b++) {
+        float ea = s->env_a[b] + 1e-3f, eb = s->env_b[b] + 1e-3f;
+        bk->g_voc[b] = bk->vocode == VOC_A_TO_B ? s->env_a[b] / eb : s->env_b[b] / ea;
+        if (bk->morph > 0.01f) { /* both voices steered toward an envelope between theirs */
+            float target = expf((1 - bk->morph) * logf(ea) + bk->morph * logf(eb));
+            bk->g_ma[b] = (1 - bk->morph) * target / ea;
+            bk->g_mb[b] = bk->morph * target / eb;
+        }
+    }
+}
+
+/* the strings rest until they're wanted, then start from silence; at 0 they fade away and rest again */
+static void block_strings(Synth *s, Block *bk)
+{
+    bk->str_amt = s->p[P_STRINGS];
+    bk->str_on = bk->str_amt > 0.001f || s->str_x > 0.001f;
+    if (bk->str_on) {
+        strings_set(s, &bk->str);
+        if (s->str_x <= 0) {
+            memset(s->str, 0, STRINGS * STR_N * sizeof(float));
+            memset(s->str_lp, 0, sizeof s->str_lp);
+            memcpy(s->str_len, bk->str.len, sizeof s->str_len);
+        }
+    } else
+        s->str_x = 0;
+}
+
+/* the filter, the EQ, and the drive, fold and crush */
+static void block_shape(const Synth *s, Block *bk)
+{
+    const float fs = s->fs;
+    /* filter: one knob from dark through open to thin, as a high-pass into a low-pass that both always run, so
+     * the sound stays continuous wherever the knob (or an LFO) moves it; dry exactly at open, fading in */
+    float tone = s->p[P_TONE];
+    float reso_k = 2.0f - 1.9f * s->p[P_RESO], flat_k = 1.414f;
+    float gl = tanf((float)M_PI * fminf(tone < 0 ? tone_cutoff(tone) : 20000.0f, fs * 0.45f) / fs);
+    float gh = tanf((float)M_PI * (tone > 0 ? tone_cutoff(tone) : 20.0f) / fs);
+    float kl = tone < 0 ? reso_k : flat_k, kh = tone > 0 ? reso_k : flat_k;
+    bk->lp_c.a1 = 1.0f / (1.0f + gl * (gl + kl)); bk->lp_c.a2 = gl * bk->lp_c.a1; bk->lp_c.a3 = gl * bk->lp_c.a2;
+    bk->hp_c.a1 = 1.0f / (1.0f + gh * (gh + kh)); bk->hp_c.a2 = gh * bk->hp_c.a1; bk->hp_c.a3 = gh * bk->hp_c.a2;
+    bk->hp_k = tone > 0 ? reso_k : flat_k;
+    bk->filt_wet = fminf(1.0f, fabsf(tone) / 0.05f);
+    bk->fold = s->p[P_FOLD];
+    bk->g_low = db2lin(s->p[P_LOW]) - 1.0f, bk->g_high = db2lin(s->p[P_HIGH]) - 1.0f;
+    bk->eq_on = fabsf(s->p[P_LOW]) > 0.1f || fabsf(s->p[P_HIGH]) > 0.1f;
+    bk->drive = s->p[P_DRIVE], bk->dgain = 1.0f + bk->drive * 9.0f, bk->dcomp = 1.0f / (1.0f + bk->drive * 2.0f);
+    bk->crush = s->p[P_CRUSH], bk->cq = exp2f(15.0f - bk->crush * 12.0f), bk->chold = 1.0f + bk->crush * bk->crush * 24.0f;
+    bk->k_lo = 1.0f - expf(-2.0f * (float)M_PI * 250.0f / fs), bk->k_hi = 1.0f - expf(-2.0f * (float)M_PI * 3000.0f / fs);
+}
+
+/* echo, space and the output */
+static void block_output(const Synth *s, Block *bk)
+{
+    const float fs = s->fs;
+    bk->echo = s->p[P_ECHO], bk->space = s->p[P_SPACE];
+    bk->dtarget = 0.75f * 60.0f / s->p[P_BPM] * fs; /* dotted eighth */
+    if (bk->dtarget > DLY_N - 4) bk->dtarget = DLY_N - 4;
+    bk->dfb = 0.25f + 0.45f * bk->echo;
+    bk->rsize = 0.6f + 0.4f * bk->space;
+    if (bk->space > 0.01f) reverb_gains(bk->rsize, 3.0f + 15.0f * bk->space, bk->rgains);
+    bk->width = s->p[P_WIDTH];
+    /* output: auto level amount, volume and the limiter's push, ceiling and release */
+    const float auto_amt = s->p[P_AUTO_LEVEL];
+    bk->lev_apply = auto_amt > 0.001f ? powf(s->lev_gain, auto_amt) : 1.0f;
+    bk->vol_t = db2lin(s->p[P_VOLUME]), bk->pre_t = db2lin(LIMIT_RANGE_DB * s->p[P_LIMIT]);
+    bk->ceil_lin = db2lin(s->p[P_LIM_CEILING]);
+    bk->lim_rel = 1.0f - expf(-1.0f / (s->p[P_LIM_RELEASE] * 0.001f * fs));
+    bk->dc_r = 1.0f - 2.0f * (float)M_PI * 5.0f / fs; /* DC blocker at 5 Hz */
+    /* MONO + CLOCK: the sound from the centre on one side, clock pulses on the other; the pulses go out
+     * lim_la samples late, with the sound the limiter holds back, so each lands on its beat */
+    bk->clk_out = (int)s->p[P_OUTPUT] == OUT_MONO_CLOCK, bk->clk_left = (int)s->p[P_CLK_SIDE];
+    bk->clk_ppqn = clk_ppqn_value((int)s->p[P_CLK_PPQN]);
+    bk->clk_spp = fs * 60.0 / (s->p[P_BPM] * bk->clk_ppqn * s->clock_rate); /* samples per pulse */
+    bk->clk_w = fmin(s->p[P_CLK_PULSE] * 0.001 * fs, bk->clk_spp * 0.5);
+    int fi = (int)s->p[P_FADE];
+    bk->run_step = 1.0f / (fade_s[fi < 0 ? 0 : fi > 6 ? 6 : fi] * fs);
+}
+
+/* the settings as they stand, for the next n samples */
+static void block_setup(Synth *s, Block *bk, int n)
+{
+    bk->stems = s->stem[0] || s->stem[1] || s->stem[2];
+    bk->gate_k = s->gate_k;
+    bk->fall = s->meter_fall;
+    for (int f = 0; f < 4; f++) s->s_fx[f] += (s->p[P_CROSS_LEVEL + f] - s->s_fx[f]) * 0.15f;
+    bk->cross_lvl = s->s_fx[0], bk->shape_lvl = s->s_fx[1], bk->echo_lvl = s->s_fx[2], bk->space_lvl = s->s_fx[3];
+    const float flash_fall = n == BLOCK ? s->flash_fall : expf(-n / (0.15f * s->fs));
+    for (int v = 0; v < 3; v++) {
+        s->rh[v].flash *= flash_fall;
+        s->rh[v].st.flash *= flash_fall;
+    }
+    block_voices(s, bk, n);
+    block_cross(s, bk);
+    block_strings(s, bk);
+    block_shape(s, bk);
+    block_output(s, bk);
+}
+
+/* a sample of voice o's stream: is it a voice or music, is it wanted (FOCUS), and into what it plays from */
+static inline void capture_tick(Synth *s, const Block *bk, int o, const float *in, unsigned tw)
+{
+    Osc *os = &s->osc[o];
+    float l = in[0], r = in[1];
+    vad_tick(&os->vad, 0.5f * (l + r));
+    int match = bk->focus[o] == FOCUS_ALL || (bk->focus[o] == FOCUS_VOICE && os->vad.state == VS_VOICE) ||
+                (bk->focus[o] == FOCUS_MUSIC && os->vad.state == VS_MUSIC);
+    if (os->frozen == 2 || os->moment_x > 0) { /* a held moment in place of the stream, 40 ms in and out */
+        float hl, hr, d = 25.0f / s->fs;
+        hold_next(os->moment, bk->hold_ratio[o], &hl, &hr);
+        os->moment_x = os->frozen == 2 ? fminf(1, os->moment_x + d) : fmaxf(0, os->moment_x - d);
+        l += os->moment_x * (hl - l), r += os->moment_x * (hr - r);
+        match = 1; /* (it isn't the station: nothing to focus on) */
+    }
+    os->focus_gain += match ? bk->fstep : -bk->fstep;
+    os->focus_gain = os->focus_gain > 1 ? 1 : os->focus_gain < 0 ? 0 : os->focus_gain;
+    if ((match || os->focus_gain > 0) && os->frozen != 1) {
+        os->cap[os->cap_w * 2] = l;
+        os->cap[os->cap_w * 2 + 1] = r;
+        os->cap_w = (os->cap_w + 1) & (CAP_N - 1);
+    }
+    s->tap[o ? TAP_RAW_B : TAP_RAW_A][tw] = 0.5f * (l + r);
+}
+
+/* a sample of voice o into the mix x, bent by fmr (FM): its engine, rhythm, duck, drive and level. m: its sound alone,
+ * for the other voice; stem: what it adds to the mix */
+static inline void voice_tick(Synth *s, const Block *bk, int o, double beat, float fmr, unsigned tw, float *x, float *m, float *stem)
+{
+    Osc *os = &s->osc[o];
+    osc_tick(s, o, bk->ratio[o] * fmr, bk->freq[o] * fmr);
+    float gg = rhythm_eval(s, o, beat);
+    Rhythm *rh = &s->rh[o];
+    stutter_tick(s, &rh->st, os->out);
+    rh->gate += (gg - rh->gate) * bk->gate_k;
+    float vl = os->out[0] * rh->gate, vr = os->out[1] * rh->gate;
+    /* speech-band activity of this voice (before ducking), for converse */
+    float mono = 0.5f * (vl + vr);
+    os->talk_hp += (mono - os->talk_hp) * 0.03f;           /* removes rumble below ~250 Hz */
+    os->talk_lp += ((mono - os->talk_hp) - os->talk_lp) * 0.35f; /* and hiss above ~3.5 kHz */
+    float ta = fabsf(os->talk_lp);
+    os->talk_env += (ta - os->talk_env) * (ta > os->talk_env ? 0.01f : 0.0003f);
+    os->talk_peak = os->talk_env > os->talk_peak ? os->talk_env : os->talk_peak * 0.99999f;
+    os->duck += (bk->duck_target[o] - os->duck) * 0.0005f; /* ~40 ms */
+    vl *= os->duck;
+    vr *= os->duck;
+    if (bk->vdrive[o] > 0.01f) {
+        vl = fast_tanh(vl * bk->vd_gain[o]) * bk->vd_comp[o];
+        vr = fast_tanh(vr * bk->vd_gain[o]) * bk->vd_comp[o];
+    }
+    s->s_lvl[o] += (bk->lvl_target[o] - s->s_lvl[o]) * bk->gate_k;
+    *m = 0.5f * (vl + vr) * s->s_lvl[o];
+    s->tap[o ? TAP_B : TAP_A][tw] = 0.5f * (vl + vr);
+    os->level += (fabsf(vl) + fabsf(vr) - os->level) * 0.001f;
+    meter_peak(&s->meter[o ? MIX_B : MIX_A], vl * s->s_lvl[o], vr * s->s_lvl[o], bk->fall);
+    float pan = bk->clk_out ? 0.0f : s->p[P_A_PAN + o * OSC_STRIDE];
+    const float x0 = x[0], x1 = x[1];
+    x[0] += vl * s->s_lvl[o] * (1.0f - (pan > 0 ? pan : 0));
+    x[1] += vr * s->s_lvl[o] * (1.0f + (pan < 0 ? pan : 0));
+    if (bk->stems) stem[0] = x[0] - x0, stem[1] = x[1] - x1; /* the voice's stem: what it adds to the mix */
+}
+
+/* the voices against each other, vm their sounds alone: ring, vocoder and morph; gate: how open the cross rhythm is */
+static inline void cross_tick(Synth *s, const Block *bk, const float *vm, float gate, float *x, float *stem)
+{
+    float am = vm[0], bm = vm[1];
+    const float dry[2] = {x[0], x[1]};
+    if (bk->ring > 0.001f) {
+        float rm = am * bm * 6.0f * bk->ring;
+        x[0] += rm;
+        x[1] += rm;
+    }
+    if (bk->bank_on) {
+        float voc = 0, mor = 0;
+        for (int b = 0; b < bk->nb; b++) {
+            float ba = band_bp(&s->bank_a[b], am, &s->bank_c[b]);
+            float bb = band_bp(&s->bank_b[b], bm, &s->bank_c[b]);
+            float ea = fabsf(ba), eb = fabsf(bb);
+            s->env_a[b] += (ea - s->env_a[b]) * (ea > s->env_a[b] ? 0.01f : 0.0015f);
+            s->env_b[b] += (eb - s->env_b[b]) * (eb > s->env_b[b] ? 0.01f : 0.0015f);
+            if (bk->vocode == VOC_A_TO_B) voc += bb * bk->g_voc[b]; /* B's sound with A's spectrum */
+            else if (bk->vocode == VOC_B_TO_A) voc += ba * bk->g_voc[b];
+            if (bk->morph > 0.01f) mor += ba * bk->g_ma[b] + bb * bk->g_mb[b];
+        }
+        if (bk->vocode != VOC_OFF) {
+            float h = fast_tanh(voc * 1.5f) * 0.7f;
+            x[0] += bk->vamt * (h - x[0]);
+            x[1] += bk->vamt * (h - x[1]);
+        }
+        if (bk->morph > 0.01f) {
+            float mm = bk->morph * 5 > 1 ? 1 : bk->morph * 5;
+            float h = mor * 1.2f;
+            x[0] += mm * (h - x[0]);
+            x[1] += mm * (h - x[1]);
+        }
+    }
+    for (int c = 0; c < 2; c++) x[c] = dry[c] + bk->cross_lvl * gate * (x[c] - dry[c]); /* cross return level, opened by the cross rhythm */
+    meter_peak(&s->meter[MIX_CROSS], x[0] - dry[0], x[1] - dry[1], bk->fall);
+    if (bk->stems) stem[0] = x[0] - dry[0], stem[1] = x[1] - dry[1]; /* the cross-modulation's own return */
+}
+
+/* the filter, the EQ, and the drive, fold and crush */
+static inline void shape_tick(Synth *s, const Block *bk, unsigned tw, float *x)
+{
+    float tf = 0, tfo = 0, pre[2];
+    for (int c = 0; c < 2; c++) {
+        float v = x[c];
+        {
+            Svf *h = &s->filt_hp[c], *l = &s->filt[c];
+            float v3 = v - h->ic2; /* high-pass */
+            float v1 = bk->hp_c.a1 * h->ic1 + bk->hp_c.a2 * v3;
+            float v2 = h->ic2 + bk->hp_c.a2 * h->ic1 + bk->hp_c.a3 * v3;
+            h->ic1 = 2 * v1 - h->ic1;
+            h->ic2 = 2 * v2 - h->ic2;
+            float hp = v - bk->hp_k * v1 - v2;
+            v3 = hp - l->ic2; /* then low-pass */
+            v1 = bk->lp_c.a1 * l->ic1 + bk->lp_c.a2 * v3;
+            v2 = l->ic2 + bk->lp_c.a2 * l->ic1 + bk->lp_c.a3 * v3;
+            l->ic1 = 2 * v1 - l->ic1;
+            l->ic2 = 2 * v2 - l->ic2;
+            v += bk->filt_wet * (v2 - v);
+        }
+        if (bk->eq_on) { /* bass and treble shelves around 250 Hz and 3 kHz */
+            s->lo_lp[c] += (v - s->lo_lp[c]) * bk->k_lo;
+            s->hi_lp[c] += (v - s->hi_lp[c]) * bk->k_hi;
+            v += s->lo_lp[c] * bk->g_low + (v - s->hi_lp[c]) * bk->g_high;
+        }
+        tf += v;
+        pre[c] = v;
+        if (bk->drive > 0.01f) v = fast_tanh(v * bk->dgain) * bk->dcomp; /* warm saturation */
+        v = synth_fold_preview(v, bk->fold);
+        tfo += v;
+        x[c] = v;
+    }
+    s->tap[TAP_FILTER][tw] = 0.5f * tf;
+    if (bk->crush > 0.01f) { /* fewer bits and a lower sample rate */
+        s->crush_ph += 1.0f;
+        if (s->crush_ph >= bk->chold) {
+            s->crush_ph -= bk->chold;
+            for (int c = 0; c < 2; c++) s->crush_hold[c] = floorf(x[c] * bk->cq + 0.5f) / bk->cq;
+        }
+        x[0] = s->crush_hold[0];
+        x[1] = s->crush_hold[1];
+        tfo = x[0] + x[1];
+    }
+    if (fabsf(bk->shape_lvl - 1.0f) > 0.001f) { /* shape return level: blend the dry signal back in */
+        for (int c = 0; c < 2; c++) x[c] = pre[c] + bk->shape_lvl * (x[c] - pre[c]);
+        tfo = x[0] + x[1];
+    }
+    meter_peak(&s->meter[MIX_SHAPE], x[0] - pre[0], x[1] - pre[1], bk->fall);
+    s->tap[TAP_FOLD][tw] = 0.5f * tfo;
+}
+
+/* the echo: ping-pong at a dotted eighth */
+static inline void echo_tick(Synth *s, const Block *bk, unsigned tw, float *x)
+{
+    s->dly_time_s += (bk->dtarget - s->dly_time_s) * 0.0005f;
+    float rp = (float)s->dly_w - s->dly_time_s;
+    while (rp < 0) rp += DLY_N;
+    unsigned r0 = (unsigned)rp;
+    float fr = rp - r0;
+    unsigned r1 = (r0 + 1) & (DLY_N - 1);
+    r0 &= DLY_N - 1;
+    float d[2];
+    for (int c = 0; c < 2; c++) d[c] = s->dly[r0 * 2 + c] + fr * (s->dly[r1 * 2 + c] - s->dly[r0 * 2 + c]);
+    for (int c = 0; c < 2; c++) {
+        s->dly_lp[c] += (d[1 - c] - s->dly_lp[c]) * 0.6f;
+        s->dly[s->dly_w * 2 + c] = fast_tanh(x[c] * (bk->echo > 0.01f ? 1.0f : 0.0f) + s->dly_lp[c] * bk->dfb);
+    }
+    s->dly_w = (s->dly_w + 1) & (DLY_N - 1);
+    float el = bk->echo * bk->echo_lvl;
+    x[0] += d[0] * el;
+    x[1] += d[1] * el;
+    meter_peak(&s->meter[MIX_ECHO], d[0] * el, d[1] * el, bk->fall);
+    s->tap[TAP_ECHO][tw] = 0.5f * (x[0] + x[1]);
+}
+
+/* the space, then the width */
+static inline void space_tick(Synth *s, const Block *bk, float *x)
+{
+    if (bk->space > 0.01f) {
+        float wl, wr;
+        reverb_tick(s, x[0], x[1], &wl, &wr, bk->rsize, bk->rgains);
+        float sl = bk->space * 1.2f * bk->space_lvl;
+        x[0] += wl * sl;
+        x[1] += wr * sl;
+        meter_peak(&s->meter[MIX_SPACE], wl * sl, wr * sl, bk->fall);
+    } else {
+        meter_hit(&s->meter[MIX_SPACE], 0, bk->fall);
+    }
+
+    if (fabsf(bk->width - 1.0f) > 0.01f) { /* stereo width: 0 mono .. 2 extra wide */
+        float mid = 0.5f * (x[0] + x[1]), side = 0.5f * (x[0] - x[1]) * bk->width;
+        x[0] = mid + side;
+        x[1] = mid - side;
+    }
+}
+
+/* the output: DC blocker, leveller, then auto level, volume and the limiter's push into the limiter */
+static inline void output_tick(Synth *s, const Block *bk, float *x, float *out)
+{
+    dc_block(s, x, bk->dc_r);
+    leveller_track(s, x);
+    s->s_vol += (bk->vol_t - s->s_vol) * bk->gate_k;
+    s->lim_pre += (bk->pre_t - s->lim_pre) * bk->gate_k;
+    float in_g = bk->lev_apply * s->s_vol * s->lim_pre;
+    x[0] *= in_g;
+    x[1] *= in_g;
+    limiter_tick(s, x, bk->ceil_lin, bk->lim_rel);
+    meter_hit(&s->meter[MIX_LIMIT], 1.0f - s->lim_g, bk->fall); /* gain reduction */
+
+    /* last safety: straight up to 0.95, then a soft knee into full scale, so only true overs are shaped */
+    out[0] = soft_clip(x[0]);
+    out[1] = soft_clip(x[1]);
+}
+
+/* the whole output's fades: a clean slate, start and stop */
+static inline void fades_tick(Synth *s, const Block *bk, float *out)
+{
+    if (s->clean_req || s->clean_gain < 1) { /* clean slate: 10 ms out, reset, 10 ms back in */
+        float step = 1.0f / (0.01f * s->fs);
+        if (s->clean_req && !s->clean_fading) s->clean_fading = 1;
+        if (s->clean_fading) {
+            s->clean_gain -= step;
+            if (s->clean_gain <= 0) {
+                s->clean_gain = 0;
+                clean_now(s);
+                s->clean_fading = 0;
+                s->clean_req = 0;
+            }
+        } else {
+            s->clean_gain = s->clean_gain + step > 1 ? 1 : s->clean_gain + step;
+        }
+        out[0] *= s->clean_gain;
+        out[1] *= s->clean_gain;
+    }
+    if (s->run_gain < 1 || !s->running) { /* start / stop: the whole output fades in / out */
+        if (s->running) s->run_gain = fminf(1.0f, s->run_gain + bk->run_step);
+        else if ((s->run_gain -= bk->run_step) <= 0) s->run_gain = 0, s->clock_on = 0; /* faded out: stop */
+        float g = s->run_gain * s->run_gain; /* eased: an even fade to the ear, no tail at the end */
+        out[0] *= g;
+        out[1] *= g;
+    }
+}
+
+/* MONO + CLOCK: the sound on one side, the pulse at this beat on the other */
+static inline void clock_out_tick(const Synth *s, const Block *bk, double beat, float *out)
+{
+    float mono = 0.5f * (out[0] + out[1]);
+    double ph = fmod(beat * bk->clk_ppqn - s->lim_la / bk->clk_spp, 1.0);
+    float c = s->clock_on && (ph < 0 ? ph + 1.0 : ph) * bk->clk_spp < bk->clk_w ? 0.95f : 0.0f;
+    out[0] = bk->clk_left ? c : mono;
+    out[1] = bk->clk_left ? mono : c;
+}
+
 void synth_process(Synth *s, const float *inA, const float *inB, float *out, int frames)
 {
     const float fs = s->fs;
     const float *in[2] = {inA, inB};
-    const int stems = s->stem[0] || s->stem[1] || s->stem[2];
     const double beat_inc = s->clock_on ? s->p[P_BPM] / 60.0 / fs * s->clock_rate : 0.0;
+    Block block, *bk = &block;
 
     for (int b0 = 0; b0 < frames; b0 += BLOCK) {
         int n = frames - b0 < BLOCK ? frames - b0 : BLOCK;
@@ -1892,195 +2314,27 @@ void synth_process(Synth *s, const float *inA, const float *inB, float *out, int
         s->beat_pos += beat_inc * n;
         osc_control(s, 0, n);
         osc_control(s, 1, n);
-
-        s->pitch += ((float)s->last_note - s->pitch) * (1.0f - expf(-n / (0.02f * fs))); /* short glide */
-        float ratio[2], freq[2], lvl_target[2]; /* level (0 when muted), followed sample by sample over ~2 ms */
-        for (int o = 0; o < 2; o++) {
-            float semi = s->pitch + s->p[P_A_TUNE + o * OSC_STRIDE];
-            ratio[o] = exp2f((semi - 60.0f) / 12.0f); /* C4 plays a slice at its own speed */
-            freq[o] = 440.0f * exp2f((semi - 69.0f) / 12.0f);
-            lvl_target[o] = (int)s->p[P_A_MUTE + o * OSC_STRIDE] ? 0 : s->p[P_A_LEVEL + o * OSC_STRIDE];
-        }
-        const float flash_fall = n == BLOCK ? s->flash_fall : expf(-n / (0.15f * fs));
-        const float gate_k = s->gate_k;
-        for (int v = 0; v < 3; v++) {
-            s->rh[v].flash *= flash_fall;
-            s->rh[v].st.flash *= flash_fall;
-        }
-        float vdrive[2], vd_gain[2], vd_comp[2]; /* each voice's own drive: warm saturation, roughly level-matched */
-        for (int o = 0; o < 2; o++) {
-            vdrive[o] = s->p[P_A_DRIVE + o * OSC_STRIDE];
-            vd_gain[o] = 1.0f + vdrive[o] * 9.0f;
-            vd_comp[o] = 1.0f / (1.0f + vdrive[o] * 2.5f);
-        }
-        for (int f = 0; f < 4; f++) s->s_fx[f] += (s->p[P_CROSS_LEVEL + f] - s->s_fx[f]) * 0.15f;
-        const float cross_lvl = s->s_fx[0], shape_lvl = s->s_fx[1], echo_lvl = s->s_fx[2], space_lvl = s->s_fx[3];
-        float *mt = s->meter;
-        const float fall = s->meter_fall;
-        /* output: auto level amount, volume and the limiter's push, ceiling and release */
-        const float auto_amt = s->p[P_AUTO_LEVEL];
-        const float lev_apply = auto_amt > 0.001f ? powf(s->lev_gain, auto_amt) : 1.0f;
-        const float vol_t = db2lin(s->p[P_VOLUME]), pre_t = db2lin(LIMIT_RANGE_DB * s->p[P_LIMIT]);
-        const float ceil_lin = db2lin(s->p[P_LIM_CEILING]);
-        const float lim_rel = 1.0f - expf(-1.0f / (s->p[P_LIM_RELEASE] * 0.001f * fs));
-        const float dc_r = 1.0f - 2.0f * (float)M_PI * 5.0f / fs; /* DC blocker at 5 Hz */
-
-        /* filter: one knob from dark (low-pass) through open to thin (high-pass) */
-        /* filter: one knob from dark through open to thin, as a high-pass into a low-pass that both always run, so
-         * the sound stays continuous wherever the knob (or an LFO) moves it; dry exactly at open, fading in */
-        float tone = s->p[P_TONE];
-        float reso_k = 2.0f - 1.9f * s->p[P_RESO], flat_k = 1.414f;
-        SvfCoef lp_c, hp_c;
-        {
-            float gl = tanf((float)M_PI * fminf(tone < 0 ? tone_cutoff(tone) : 20000.0f, fs * 0.45f) / fs);
-            float gh = tanf((float)M_PI * (tone > 0 ? tone_cutoff(tone) : 20.0f) / fs);
-            float kl = tone < 0 ? reso_k : flat_k, kh = tone > 0 ? reso_k : flat_k;
-            lp_c.a1 = 1.0f / (1.0f + gl * (gl + kl)); lp_c.a2 = gl * lp_c.a1; lp_c.a3 = gl * lp_c.a2;
-            hp_c.a1 = 1.0f / (1.0f + gh * (gh + kh)); hp_c.a2 = gh * hp_c.a1; hp_c.a3 = gh * hp_c.a2;
-        }
-        const float hp_k = tone > 0 ? reso_k : flat_k;
-        const float filt_wet = fminf(1.0f, fabsf(tone) / 0.05f);
-        float fold = s->p[P_FOLD];
-        float g_low = db2lin(s->p[P_LOW]) - 1.0f, g_high = db2lin(s->p[P_HIGH]) - 1.0f;
-        int eq_on = fabsf(s->p[P_LOW]) > 0.1f || fabsf(s->p[P_HIGH]) > 0.1f;
-        float drive = s->p[P_DRIVE], dgain = 1.0f + drive * 9.0f, dcomp = 1.0f / (1.0f + drive * 2.0f);
-        float crush = s->p[P_CRUSH], cq = exp2f(15.0f - crush * 12.0f), chold = 1.0f + crush * crush * 24.0f;
-        float width = s->p[P_WIDTH];
-        /* MONO + CLOCK: the sound from the centre on one side, clock pulses on the other; the pulses go out
-         * lim_la samples late, with the sound the limiter holds back, so each lands on its beat */
-        const int clk_out = (int)s->p[P_OUTPUT] == OUT_MONO_CLOCK, clk_left = (int)s->p[P_CLK_SIDE];
-        const int clk_ppqn = clk_ppqn_value((int)s->p[P_CLK_PPQN]);
-        const double clk_spp = fs * 60.0 / (s->p[P_BPM] * clk_ppqn * s->clock_rate); /* samples per pulse */
-        const double clk_w = fmin(s->p[P_CLK_PULSE] * 0.001 * fs, clk_spp * 0.5);
-        int fi = (int)s->p[P_FADE];
-        const float run_step = 1.0f / (fade_s[fi < 0 ? 0 : fi > 6 ? 6 : fi] * fs);
-        const float k_lo = 1.0f - expf(-2.0f * (float)M_PI * 250.0f / fs), k_hi = 1.0f - expf(-2.0f * (float)M_PI * 3000.0f / fs);
-        float echo = s->p[P_ECHO], space = s->p[P_SPACE];
-        float dtarget = 0.75f * 60.0f / s->p[P_BPM] * fs; /* dotted eighth */
-        if (dtarget > DLY_N - 4) dtarget = DLY_N - 4;
-        float dfb = 0.25f + 0.45f * echo;
-        float rsize = 0.6f + 0.4f * space, rgains[REV_LINES];
-        if (space > 0.01f) reverb_gains(rsize, 3.0f + 15.0f * space, rgains);
-        int focus[2] = {(int)s->p[P_A_FOCUS], (int)s->p[P_B_FOCUS]};
-        float fm = s->p[P_FM], ring = s->p[P_RING], morph = s->p[P_MORPH];
-        int fm_dir = (int)s->p[P_FM_DIR], vocode = (int)s->p[P_VOCODE];
-        float vamt = s->p[P_VOCODE_AMT];
-        int bank_on = vocode != VOC_OFF || morph > 0.01f;
-        int nb = band_counts[(int)s->p[P_BANDS]];
-        if (nb != s->nbands) bank_setup(s, nb);
-        float g_voc[BANDS], g_ma[BANDS], g_mb[BANDS];
-        if (bank_on)
-            for (int b = 0; b < nb; b++) {
-                float na = s->env_a[b] + 1e-3f, nb = s->env_b[b] + 1e-3f;
-                g_voc[b] = vocode == VOC_A_TO_B ? s->env_a[b] / nb : s->env_b[b] / na;
-                if (morph > 0.01f) { /* both voices steered toward an envelope between theirs */
-                    float target = expf((1 - morph) * logf(na) + morph * logf(nb));
-                    g_ma[b] = (1 - morph) * target / na;
-                    g_mb[b] = morph * target / nb;
-                }
-            }
-
-        /* converse: whoever is talking holds the floor; when they pause and the other is talking, it passes */
-        float converse = s->p[P_CONVERSE];
-        if (converse > 0.01f) {
-            int h = s->floor_holder, o2 = !h;
-            int talk_h = s->osc[h].talk_env > 0.35f * s->osc[h].talk_peak && s->osc[h].talk_env > 0.003f;
-            int talk_o = s->osc[o2].talk_env > 0.35f * s->osc[o2].talk_peak && s->osc[o2].talk_env > 0.003f;
-            s->floor_quiet = talk_h ? 0 : s->floor_quiet + n / fs;
-            if (talk_o && s->floor_quiet > 0.25f) { s->floor_holder = o2; s->floor_quiet = 0; }
-        }
-        float duck_target[2];
-        for (int o = 0; o < 2; o++)
-            duck_target[o] = converse > 0.01f && o != s->floor_holder ? 1.0f - 0.95f * converse : 1.0f;
-        float fstep = 1.0f / (0.15f * fs);
-
-        /* the strings rest until they're wanted, then start from silence; at 0 they fade away and rest again */
-        const float str_amt = s->p[P_STRINGS];
-        const int str_on = str_amt > 0.001f || s->str_x > 0.001f;
-        StrSet str;
-        if (str_on) {
-            strings_set(s, &str);
-            if (s->str_x <= 0) {
-                memset(s->str, 0, STRINGS * STR_N * sizeof(float));
-                memset(s->str_lp, 0, sizeof s->str_lp);
-                memcpy(s->str_len, str.len, sizeof s->str_len);
-            }
-        } else
-            s->str_x = 0;
-        /* a held moment plays at the voice's pitch where the engine wouldn't change it (LIVE) */
-        float hold_ratio[2];
-        for (int o = 0; o < 2; o++) hold_ratio[o] = (int)s->p[P_A_MODE + o * OSC_STRIDE] == OSC_LIVE ? ratio[o] : 1.0f;
+        block_setup(s, bk, n);
 
         for (int i = b0; i < b0 + n; i++) {
             double beat = beat0 + beat_inc * (i - b0);
             unsigned tw = s->tap_w & (TAP_LEN - 1);
-            for (int o = 0; o < 2; o++) { /* voice sense + focus-filtered capture */
-                Osc *os = &s->osc[o];
-                float l = in[o][i * 2], r = in[o][i * 2 + 1];
-                vad_tick(&os->vad, 0.5f * (l + r));
-                int match = focus[o] == FOCUS_ALL || (focus[o] == FOCUS_VOICE && os->vad.state == VS_VOICE) ||
-                            (focus[o] == FOCUS_MUSIC && os->vad.state == VS_MUSIC);
-                if (os->frozen == 2 || os->moment_x > 0) { /* a held moment in place of the stream, 40 ms in and out */
-                    float hl, hr, d = 25.0f / fs;
-                    hold_next(os->moment, hold_ratio[o], &hl, &hr);
-                    os->moment_x = os->frozen == 2 ? fminf(1, os->moment_x + d) : fmaxf(0, os->moment_x - d);
-                    l += os->moment_x * (hl - l), r += os->moment_x * (hr - r);
-                    match = 1; /* (it isn't the station: nothing to focus on) */
-                }
-                os->focus_gain += match ? fstep : -fstep;
-                os->focus_gain = os->focus_gain > 1 ? 1 : os->focus_gain < 0 ? 0 : os->focus_gain;
-                if ((match || os->focus_gain > 0) && os->frozen != 1) {
-                    os->cap[os->cap_w * 2] = l;
-                    os->cap[os->cap_w * 2 + 1] = r;
-                    os->cap_w = (os->cap_w + 1) & (CAP_N - 1);
-                }
-                s->tap[o ? TAP_RAW_B : TAP_RAW_A][tw] = 0.5f * (l + r);
-            }
+            float *o2 = out + i * 2;
+            for (int o = 0; o < 2; o++) capture_tick(s, bk, o, in[o] + i * 2, tw);
             s->tap[TAP_STREAM][tw] = 0.5f * (s->tap[TAP_RAW_A][tw] + s->tap[TAP_RAW_B][tw]);
 
             Rhythm *xr = &s->rh[SEQ_X];
             int xnh;
             float xg = euclid_gate(s, SEQ_X, beat, &xnh);
-            xr->gate += (xg - xr->gate) * gate_k;
+            xr->gate += (xg - xr->gate) * bk->gate_k;
             const float xgate = xr->gate;
             float x[2] = {0, 0}, vm[2] = {0, 0}, sv[3][2] = {{0, 0}, {0, 0}, {0, 0}};
             /* the modulating voice runs first so it can bend the other one's pitch (FM) */
-            int first = fm_dir == FM_B_TO_A ? 1 : 0;
-            for (int k2 = 0; k2 < 2; k2++) {
-                int o = k2 == 0 ? first : !first;
-                Osc *os = &s->osc[o];
-                float fmr = 1.0f;
-                if (k2 == 1 && fm > 0.001f) fmr = exp2f(fm * xgate * 4.0f * vm[first] * 2.0f);
-                osc_tick(s, o, ratio[o] * fmr, freq[o] * fmr);
-                float gg = rhythm_eval(s, o, beat);
-                Rhythm *rh = &s->rh[o];
-                stutter_tick(s, &rh->st, os->out);
-                rh->gate += (gg - rh->gate) * gate_k;
-                float vl = os->out[0] * rh->gate, vr = os->out[1] * rh->gate;
-                /* speech-band activity of this voice (before ducking), for converse */
-                float mono = 0.5f * (vl + vr);
-                os->talk_hp += (mono - os->talk_hp) * 0.03f;           /* removes rumble below ~250 Hz */
-                os->talk_lp += ((mono - os->talk_hp) - os->talk_lp) * 0.35f; /* and hiss above ~3.5 kHz */
-                float ta = fabsf(os->talk_lp);
-                os->talk_env += (ta - os->talk_env) * (ta > os->talk_env ? 0.01f : 0.0003f);
-                os->talk_peak = os->talk_env > os->talk_peak ? os->talk_env : os->talk_peak * 0.99999f;
-                os->duck += (duck_target[o] - os->duck) * 0.0005f; /* ~40 ms */
-                vl *= os->duck;
-                vr *= os->duck;
-                if (vdrive[o] > 0.01f) {
-                    vl = fast_tanh(vl * vd_gain[o]) * vd_comp[o];
-                    vr = fast_tanh(vr * vd_gain[o]) * vd_comp[o];
-                }
-                s->s_lvl[o] += (lvl_target[o] - s->s_lvl[o]) * gate_k;
-                vm[o] = 0.5f * (vl + vr) * s->s_lvl[o];
-                s->tap[o ? TAP_B : TAP_A][tw] = 0.5f * (vl + vr);
-                os->level += (fabsf(vl) + fabsf(vr) - os->level) * 0.001f;
-                meter_peak(&mt[o ? MIX_B : MIX_A], vl * s->s_lvl[o], vr * s->s_lvl[o], fall);
-                float pan = clk_out ? 0.0f : s->p[P_A_PAN + o * OSC_STRIDE];
-                const float x0 = x[0], x1 = x[1];
-                x[0] += vl * s->s_lvl[o] * (1.0f - (pan > 0 ? pan : 0));
-                x[1] += vr * s->s_lvl[o] * (1.0f + (pan < 0 ? pan : 0));
-                if (stems) sv[o][0] = x[0] - x0, sv[o][1] = x[1] - x1; /* the voice's stem: what it adds to the mix */
+            int first = bk->fm_dir == FM_B_TO_A ? 1 : 0;
+            for (int k = 0; k < 2; k++) {
+                int o = k ? !first : first;
+                float fmr = k && bk->fm > 0.001f ? exp2f(bk->fm * xgate * 4.0f * vm[first] * 2.0f) : 1.0f;
+                voice_tick(s, bk, o, beat, fmr, tw, x, &vm[o], sv[o]);
             }
             if (s->pad_hand.pad >= 0 || s->pad_hand.step[0] != 0 || s->pad_hand.step[1] != 0) { /* a pad played by hand */
                 float h[2];
@@ -2089,184 +2343,23 @@ void synth_process(Synth *s, const float *inA, const float *inB, float *out, int
             }
             s->tap[TAP_VOICES][tw] = 0.5f * (x[0] + x[1]);
 
-            /* cross-modulation between the two voices */
-            float am = vm[0], bm = vm[1];
-            const float dry[2] = {x[0], x[1]};
-            if (ring > 0.001f) {
-                float rm = am * bm * 6.0f * ring;
-                x[0] += rm;
-                x[1] += rm;
-            }
-            if (bank_on) {
-                float voc = 0, mor = 0;
-                for (int b = 0; b < nb; b++) {
-                    float ba = band_bp(&s->bank_a[b], am, &s->bank_c[b]);
-                    float bb = band_bp(&s->bank_b[b], bm, &s->bank_c[b]);
-                    float ea = fabsf(ba), eb = fabsf(bb);
-                    s->env_a[b] += (ea - s->env_a[b]) * (ea > s->env_a[b] ? 0.01f : 0.0015f);
-                    s->env_b[b] += (eb - s->env_b[b]) * (eb > s->env_b[b] ? 0.01f : 0.0015f);
-                    if (vocode == VOC_A_TO_B) voc += bb * g_voc[b]; /* B's sound with A's spectrum */
-                    else if (vocode == VOC_B_TO_A) voc += ba * g_voc[b];
-                    if (morph > 0.01f) mor += ba * g_ma[b] + bb * g_mb[b];
-                }
-                if (vocode != VOC_OFF) {
-                    float h = fast_tanh(voc * 1.5f) * 0.7f;
-                    x[0] += vamt * (h - x[0]);
-                    x[1] += vamt * (h - x[1]);
-                }
-                if (morph > 0.01f) {
-                    float mm = morph * 5 > 1 ? 1 : morph * 5;
-                    float h = mor * 1.2f;
-                    x[0] += mm * (h - x[0]);
-                    x[1] += mm * (h - x[1]);
-                }
-            }
-            for (int c = 0; c < 2; c++) x[c] = dry[c] + cross_lvl * xgate * (x[c] - dry[c]); /* cross return level, opened by the cross rhythm */
-            meter_peak(&mt[MIX_CROSS], x[0] - dry[0], x[1] - dry[1], fall);
-            if (stems) sv[2][0] = x[0] - dry[0], sv[2][1] = x[1] - dry[1]; /* the cross-modulation's own return */
+            cross_tick(s, bk, vm, xgate, x, sv[2]);
             stutter_tick(s, &xr->st, x); /* the cross stutter ratchets the mix from here on */
             s->tap[TAP_CROSS][tw] = 0.5f * (x[0] + x[1]);
-
-            if (str_on) strings_tick(s, &str, str_amt, gate_k, x);
-            float tf = 0, tfo = 0, pre[2];
-            for (int c = 0; c < 2; c++) {
-                float v = x[c];
-                {
-                    Svf *h = &s->filt_hp[c], *l = &s->filt[c];
-                    float v3 = v - h->ic2; /* high-pass */
-                    float v1 = hp_c.a1 * h->ic1 + hp_c.a2 * v3;
-                    float v2 = h->ic2 + hp_c.a2 * h->ic1 + hp_c.a3 * v3;
-                    h->ic1 = 2 * v1 - h->ic1;
-                    h->ic2 = 2 * v2 - h->ic2;
-                    float hp = v - hp_k * v1 - v2;
-                    v3 = hp - l->ic2; /* then low-pass */
-                    v1 = lp_c.a1 * l->ic1 + lp_c.a2 * v3;
-                    v2 = l->ic2 + lp_c.a2 * l->ic1 + lp_c.a3 * v3;
-                    l->ic1 = 2 * v1 - l->ic1;
-                    l->ic2 = 2 * v2 - l->ic2;
-                    v += filt_wet * (v2 - v);
-                }
-                if (eq_on) { /* bass and treble shelves around 250 Hz and 3 kHz */
-                    s->lo_lp[c] += (v - s->lo_lp[c]) * k_lo;
-                    s->hi_lp[c] += (v - s->hi_lp[c]) * k_hi;
-                    v += s->lo_lp[c] * g_low + (v - s->hi_lp[c]) * g_high;
-                }
-                tf += v;
-                pre[c] = v;
-                if (drive > 0.01f) v = fast_tanh(v * dgain) * dcomp; /* warm saturation */
-                v = synth_fold_preview(v, fold);
-                tfo += v;
-                x[c] = v;
-            }
-            s->tap[TAP_FILTER][tw] = 0.5f * tf;
-            if (crush > 0.01f) { /* fewer bits and a lower sample rate */
-                s->crush_ph += 1.0f;
-                if (s->crush_ph >= chold) {
-                    s->crush_ph -= chold;
-                    for (int c = 0; c < 2; c++) s->crush_hold[c] = floorf(x[c] * cq + 0.5f) / cq;
-                }
-                x[0] = s->crush_hold[0];
-                x[1] = s->crush_hold[1];
-                tfo = x[0] + x[1];
-            }
-            if (fabsf(shape_lvl - 1.0f) > 0.001f) { /* shape return level: blend the dry signal back in */
-                for (int c = 0; c < 2; c++) x[c] = pre[c] + shape_lvl * (x[c] - pre[c]);
-                tfo = x[0] + x[1];
-            }
-            meter_peak(&mt[MIX_SHAPE], x[0] - pre[0], x[1] - pre[1], fall);
-            s->tap[TAP_FOLD][tw] = 0.5f * tfo;
-
-            /* echo send: ping-pong at a dotted eighth */
-            s->dly_time_s += (dtarget - s->dly_time_s) * 0.0005f;
-            float rp = (float)s->dly_w - s->dly_time_s;
-            while (rp < 0) rp += DLY_N;
-            unsigned r0 = (unsigned)rp;
-            float fr = rp - r0;
-            unsigned r1 = (r0 + 1) & (DLY_N - 1);
-            r0 &= DLY_N - 1;
-            float d[2];
-            for (int c = 0; c < 2; c++) d[c] = s->dly[r0 * 2 + c] + fr * (s->dly[r1 * 2 + c] - s->dly[r0 * 2 + c]);
-            for (int c = 0; c < 2; c++) {
-                s->dly_lp[c] += (d[1 - c] - s->dly_lp[c]) * 0.6f;
-                s->dly[s->dly_w * 2 + c] = fast_tanh(x[c] * (echo > 0.01f ? 1.0f : 0.0f) + s->dly_lp[c] * dfb);
-            }
-            s->dly_w = (s->dly_w + 1) & (DLY_N - 1);
-            float el = echo * echo_lvl;
-            x[0] += d[0] * el;
-            x[1] += d[1] * el;
-            meter_peak(&mt[MIX_ECHO], d[0] * el, d[1] * el, fall);
-            s->tap[TAP_ECHO][tw] = 0.5f * (x[0] + x[1]);
-
-            /* space send */
-            if (space > 0.01f) {
-                float wl, wr;
-                reverb_tick(s, x[0], x[1], &wl, &wr, rsize, rgains);
-                float sl = space * 1.2f * space_lvl;
-                x[0] += wl * sl;
-                x[1] += wr * sl;
-                meter_peak(&mt[MIX_SPACE], wl * sl, wr * sl, fall);
-            } else {
-                meter_hit(&mt[MIX_SPACE], 0, fall);
-            }
-
-            if (fabsf(width - 1.0f) > 0.01f) { /* stereo width: 0 mono .. 2 extra wide */
-                float mid = 0.5f * (x[0] + x[1]), side = 0.5f * (x[0] - x[1]) * width;
-                x[0] = mid + side;
-                x[1] = mid - side;
-            }
-
-            /* output: DC blocker, leveller, then auto level, volume and the limiter's push into the limiter */
-            dc_block(s, x, dc_r);
-            leveller_track(s, x);
-            s->s_vol += (vol_t - s->s_vol) * gate_k;
-            s->lim_pre += (pre_t - s->lim_pre) * gate_k;
-            float in_g = lev_apply * s->s_vol * s->lim_pre;
-            x[0] *= in_g;
-            x[1] *= in_g;
-            limiter_tick(s, x, ceil_lin, lim_rel);
-            meter_hit(&mt[MIX_LIMIT], 1.0f - s->lim_g, fall); /* gain reduction */
-
-            /* last safety: straight up to 0.95, then a soft knee into full scale, so only true overs are shaped */
-            out[i * 2] = soft_clip(x[0]);
-            out[i * 2 + 1] = soft_clip(x[1]);
-            if (s->clean_req || s->clean_gain < 1) { /* clean slate: 10 ms out, reset, 10 ms back in */
-                float step = 1.0f / (0.01f * fs);
-                if (s->clean_req && !s->clean_fading) s->clean_fading = 1;
-                if (s->clean_fading) {
-                    s->clean_gain -= step;
-                    if (s->clean_gain <= 0) {
-                        s->clean_gain = 0;
-                        clean_now(s);
-                        s->clean_fading = 0;
-                        s->clean_req = 0;
-                    }
-                } else {
-                    s->clean_gain = s->clean_gain + step > 1 ? 1 : s->clean_gain + step;
-                }
-                out[i * 2] *= s->clean_gain;
-                out[i * 2 + 1] *= s->clean_gain;
-            }
-            if (s->run_gain < 1 || !s->running) { /* start / stop: the whole output fades in / out */
-                if (s->running) s->run_gain = fminf(1.0f, s->run_gain + run_step);
-                else if ((s->run_gain -= run_step) <= 0) s->run_gain = 0, s->clock_on = 0; /* faded out: stop */
-                float g = s->run_gain * s->run_gain; /* eased: an even fade to the ear, no tail at the end */
-                out[i * 2] *= g;
-                out[i * 2 + 1] *= g;
-            }
-            meter_peak(&mt[MIX_OUT], out[i * 2], out[i * 2 + 1], fall);
-            if (stems) { /* the stems: the volume and the start / stop and clean-slate fades, then the last safety */
+            if (bk->str_on) strings_tick(s, &bk->str, bk->str_amt, bk->gate_k, x);
+            shape_tick(s, bk, tw, x);
+            echo_tick(s, bk, tw, x);
+            space_tick(s, bk, x);
+            output_tick(s, bk, x, o2);
+            fades_tick(s, bk, o2);
+            meter_peak(&s->meter[MIX_OUT], o2[0], o2[1], bk->fall);
+            if (bk->stems) { /* the stems: the volume and the start / stop and clean-slate fades, then the last safety */
                 float g = s->s_vol * s->clean_gain * s->run_gain * s->run_gain;
                 for (int k = 0; k < 3; k++)
                     if (s->stem[k]) s->stem[k][i * 2] = soft_clip(sv[k][0] * g), s->stem[k][i * 2 + 1] = soft_clip(sv[k][1] * g);
             }
-            s->tap[TAP_OUT][tw] = 0.5f * (out[i * 2] + out[i * 2 + 1]);
-            if (clk_out) {
-                float mono = 0.5f * (out[i * 2] + out[i * 2 + 1]);
-                double ph = fmod(beat * clk_ppqn - s->lim_la / clk_spp, 1.0);
-                float c = s->clock_on && (ph < 0 ? ph + 1.0 : ph) * clk_spp < clk_w ? 0.95f : 0.0f;
-                out[i * 2] = clk_left ? c : mono;
-                out[i * 2 + 1] = clk_left ? mono : c;
-            }
+            s->tap[TAP_OUT][tw] = 0.5f * (o2[0] + o2[1]);
+            if (bk->clk_out) clock_out_tick(s, bk, beat, o2);
             s->tap_w++;
         }
     }
