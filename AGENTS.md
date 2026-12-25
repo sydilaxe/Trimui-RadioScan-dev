@@ -35,7 +35,7 @@ RECENT, find and moving stations), `src/check.c` (the station check), `src/gfx.c
 `src/logic.c` (tempo, Wi-Fi sync, radio scan, the sticks and lights), `src/midimap.c` (the CC map and learn),
 `src/scenes.c` (snapshots, undo / redo with the single-setting watcher, the eight scenes, their sequence and the scene
 morph, `scenes.txt`, and the eight starting points that show off the macros), `src/page_scenes.c` (the
-SCENES page), `src/page_popup.c` (PLAY's settings pop-up, START + A), `src/page_pads.c` (the
+SCENES page), `src/page_popup.c` (PLAY's settings pop-up, START + A), `src/page_steps.c` (the step editor, START + Y), `src/page_pads.c` (the
 eight pads: cutting and keeping them, `pads/1.wav` to `8.wav`, and their pop-up, START + X), `src/help.c` (help, MENU + Y, laid out as
 Jaffedrone's: the selection and what it does, then the buttons; and the question before quitting), `src/rec.c`
 (recording to WAV, and Record Back's ring: the callback only copies into lock-free rings, a writer thread writes the
@@ -104,3 +104,10 @@ The app updates itself from the latest GitHub release of this repo (brickio's `a
 
 The pads: `synth_pad_swap` (audio lock held) trades one pad's memory with the caller's, so the audio thread never
 allocates or frees and the main thread owns what comes back; a pad swapped while it plays is eased over.
+
+The steps (START + Y): `src/page_steps.c` is brickio's step editor (`stepedit`, `stepseq`) on the six rhythms. The engine
+keeps an `SqLane` for each (`synth_steps`, `synth_set_steps` under the audio lock); `own` 0, the default, is the Euclidean
+pattern, and the engine is then sample for sample what it was, random numbers too: keep it so. How many steps a rhythm
+has stays its Steps setting. Anything that draws or counts a pattern asks `synth_hit` / `synth_hits`, never `euclid_hit`
+with the params. The locks' slots (`SL_*` in `dsp.h`) are in saved files: add at the end. Scenes, undo and `settings.cfg`
+keep them (`steps_print`, `steps_read` in `scenes.c`).

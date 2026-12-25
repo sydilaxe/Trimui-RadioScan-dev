@@ -44,6 +44,9 @@ void write_settings(int background)
         int idx = (int)synth_get_param(syn, P_A_STATION + o * OSC_STRIDE);
         if (idx >= 0 && idx < stations.count) n += snprintf(save_buf + n, cap - n, "%c_url=%s\n", 'a' + o, stations.items[idx].url);
     }
+    SqLane own[SEQ_COUNT];
+    for (int q = 0; q < SEQ_COUNT; q++) own[q] = *synth_steps(syn, q);
+    if (n < cap) n += steps_print(own, save_buf + n, cap - n);
     if (n < cap) n += snprintf(save_buf + n, cap - n, "octave=%d\nrec_stems=%d\nrec_station=%d\nrec_back=%d\nlost_hop=%d\nstick_stay_l=%d\nstick_stay_r=%d\nadvanced=%d\npads_locked=%u\n", ui.octave, rec_stems, rec_station, rec_back, ui.lost_hop, stick_stay[0], stick_stay[1], ui.advanced, pads_locked);
     for (int k = recent_count() - 1; k >= 0 && n < cap; k--) /* oldest first, so loading pushes them back in order */
         n += snprintf(save_buf + n, cap - n, "recent=%s\n", recent_url(k));
@@ -76,7 +79,8 @@ int load_settings(void)
 {
     FILE *f = fopen(settings_path, "r");
     if (!f) { routing_load(); return -1; }
-    char line_[1024];
+    char line_[SQ_TEXT + 32];
+    SqLane own[SEQ_COUNT] = {0};
     int version = 0;
     while (fgets(line_, sizeof line_, f))
         if (!strncmp(line_, "version=", 8)) version = atoi(line_ + 8);
@@ -133,10 +137,12 @@ int load_settings(void)
             continue;
         }
         if (settings_were_reset) continue;
+        if (steps_read(own, line_, v)) continue;
         for (int i = 0; i < P_COUNT; i++)
             if (!strcmp(param_info[i].key, line_)) synth_set_param(syn, i, (float)atof(v));
     }
     fclose(f);
+    for (int q = 0; q < SEQ_COUNT; q++) synth_set_steps(syn, q, &own[q]);
     if (ui.octave < -3 || ui.octave > 3) ui.octave = 0;
     if (ui.raw_fade < 0 || ui.raw_fade >= RAW_FADES) ui.raw_fade = 3;
     in_set.gain_db = in_set.gain_db < -24 ? -24 : in_set.gain_db > 24 ? 24 : in_set.gain_db;

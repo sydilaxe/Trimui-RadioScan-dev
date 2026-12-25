@@ -36,6 +36,8 @@ int param_idle(int id)
     if (f > P_A_GATE_ON && f < P_A_STUT_ON && !(int)p[base + P_A_GATE_ON] &&
         !(f == P_A_RATE && (int)p[base + P_A_STUT_ON])) return 1; /* (the rate is the stutter's too) */
     if (f > P_A_STUT_ON && f <= P_A_STUT_CHANCE && !(int)p[base + P_A_STUT_ON]) return 1;
+    for (int q = 0; q < SEQ_COUNT; q++) /* steps set by hand: no pulses to spread or turn */
+        if ((id == SEQ_PARAM(q, 2) || id == SEQ_PARAM(q, 3)) && synth_steps(syn, q)->own) return 1;
     for (int k = 0; k < 2; k++) {
         int w = P_A_LFO1_WAVE + k * (P_A_LFO2_WAVE - P_A_LFO1_WAVE);
         if (f >= w && f < w + 4 && !(int)p[base + w + 4]) return 1; /* no destination */

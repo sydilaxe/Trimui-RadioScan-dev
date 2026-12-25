@@ -629,6 +629,10 @@ void raw_update(Uint32 now)
 static void cell_say(int q)
 {
     const float *p = synth_params(syn);
+    if (synth_steps(syn, q)->own && (int)p[SEQ_PARAM(q, 0)]) {
+        toast("%s  steps, %d of %d  (START+Y edits them)", seq_name(q), synth_hits(syn, q), (int)p[SEQ_PARAM(q, 1)]);
+        return;
+    }
     char rate[24];
     param_format_ctx(SEQ_SHAPE(q, RATE), p, rate, sizeof rate);
     if (q >= SEQ_SA) {
@@ -646,16 +650,28 @@ static void cell_say(int q)
 }
 
 /* keep pulses and rotation inside the pattern */
-static void cell_fix(int q)
+void cell_fix(int q)
 {
     int st = (int)synth_get_param(syn, SEQ_PARAM(q, 1));
     if (synth_get_param(syn, SEQ_PARAM(q, 2)) > st) synth_set_param(syn, SEQ_PARAM(q, 2), (float)st);
     if (synth_get_param(syn, SEQ_PARAM(q, 3)) >= st) synth_set_param(syn, SEQ_PARAM(q, 3), (float)(st - 1));
 }
 
-/* a new random Euclidean pattern (steps, pulses, rotation) for one rhythm; whether it's on stays as it is */
+static float rand01(void *ud) { (void)ud; return (float)rand() / ((float)RAND_MAX + 1.0f); }
+
+/* a new random Euclidean pattern (steps, pulses, rotation) for one rhythm, or new steps for one on steps of its own;
+ * whether it's on stays as it is */
 static void seq_shuffle(int q)
 {
+    if (synth_steps(syn, q)->own) {
+        SqLane l = *synth_steps(syn, q);
+        l.len = (uint8_t)synth_get_param(syn, SEQ_PARAM(q, 1));
+        sq_dice(&l, rand01, NULL);
+        audio_lock();
+        synth_set_steps(syn, q, &l);
+        audio_unlock();
+        return;
+    }
     static const int lens[] = {5, 6, 7, 8, 9, 10, 11, 12, 13, 16, 16, 16};
     int n = lens[rand() % 12], kmax = q >= SEQ_SA ? (n / 3 > 1 ? n / 3 : 1) : (n * 2 / 3 > 1 ? n * 2 / 3 : 1);
     synth_set_param(syn, SEQ_PARAM(q, 1), (float)n);
@@ -670,6 +686,10 @@ void cell_button(int b)
     int q = ui.cell;
     int on = SEQ_PARAM(q, 0), steps = SEQ_PARAM(q, 1), pulses = SEQ_PARAM(q, 2), rot = SEQ_PARAM(q, 3);
     int st = (int)synth_get_param(syn, steps);
+    if ((b == B_X || b == B_B) && !ui.held[B_L2] && synth_steps(syn, q)->own) { /* pulses mean nothing to steps set by hand */
+        toast("%s is on steps: START+Y edits them, L2+A there makes it even", seq_name(q));
+        return;
+    }
     if (ui.held[B_L2]) { /* steps, rate and gate length */
         pn_use(&ui.nav, PN_L2);
         if (b == B_UP || b == B_DOWN) { synth_set_param(syn, steps, st + (b == B_UP ? 1 : -1)); cell_fix(q); }
@@ -681,6 +701,15 @@ void cell_button(int b)
             synth_set_param(syn, r, (float)next);
         }
         if (b == B_Y) { /* turn the pattern a step (as plain Y did before 1.2) */
+            if (synth_steps(syn, q)->own) {
+                SqLane l = *synth_steps(syn, q);
+                l.len = (uint8_t)st;
+                sq_turn(&l, 1);
+                audio_lock();
+                synth_set_steps(syn, q, &l);
+                audio_unlock();
+            }
+            else
             synth_set_param(syn, rot, (float)(((int)synth_get_param(syn, rot) + 1) % st));
             cell_say(q);
             ui.dirty_settings = 1;
@@ -843,6 +872,7 @@ static void log_press(int b)
     else if (ui.overlay == OV_SCANMENU || ui.overlay == OV_SCANRESULTS) snprintf(where, sizeof where, "scan");
     else if (ui.overlay == OV_HELP) snprintf(where, sizeof where, "controls");
     else if (ui.overlay == OV_PADS) snprintf(where, sizeof where, "pads");
+    else if (ui.overlay == OV_STEPS) snprintf(where, sizeof where, "steps");
     else if (ui.overlay == OV_QUIT) snprintf(where, sizeof where, "leave?");
     else if (ui.screen == SCR_PLAY && play_popup_open()) snprintf(where, sizeof where, "PLAY pop-up, %s", ui.stage >= 0 ? "a stage" : seq_name(ui.cell));
     else if (ui.screen == SCR_PLAY && ui.stage >= 0) snprintf(where, sizeof where, "PLAY, stage %d", ui.stage + 1);
@@ -916,7 +946,7 @@ void on_press(int b)
     if (!ui.repeating) log_press(b);
     if (b == B_MENU) { if (!ui.repeating) uap_menu_press(SDL_GetTicks()); return; } /* a tap quits on release */
     if (ui.held[B_MENU] && b != B_MENU) uap_menu_combo(); /* MENU + START / SELECT: not a tap, not a hold */
-    if (b == B_START && (ui.held[B_MENU] || ui.overlay != OV_NONE)) pn_use(&ui.nav, PN_START); /* a lone tap starts / stops */
+    if (b == B_START && (ui.held[B_MENU] || (ui.overlay != OV_NONE && ui.overlay != OV_STEPS))) pn_use(&ui.nav, PN_START); /* a lone tap starts / stops */
     else if (ui.held[B_START] && b >= PN_COUNT) pn_use(&ui.nav, PN_START); /* MENU, F1, F2: not padnav's buttons */
     if (b == B_START && ui.held[B_MENU]) { /* MENU + START, from anywhere: a clean slate */
         undo_push("the clean slate");
@@ -931,7 +961,7 @@ void on_press(int b)
         if (b == B_L1) { undo_do(); return; }
         if (b == B_R1) { redo_do(); return; }
         if (b == B_A) { rec_toggle(); return; }
-        if (b == B_Y) { if (ui.overlay == OV_NONE || ui.overlay == OV_PADS) help_open(); return; }
+        if (b == B_Y) { if (ui.overlay == OV_NONE || ui.overlay == OV_PADS || ui.overlay == OV_STEPS) help_open(); return; }
     }
     if (pop_button(b)) return;
     if (rpage_button(b)) return;
@@ -942,6 +972,7 @@ void on_press(int b)
     if (ui.overlay == OV_HELP) { help_input(b); return; }
     if (ui.overlay == OV_QUIT) { quit_input(b); return; }
     if (ui.overlay == OV_PADS) { pads_button(b); return; }
+    if (ui.overlay == OV_STEPS) { steps_button(b); return; }
 
     /* F1 and F2, from any screen: new Euclidean patterns for every rhythm (each stays on or off as it was), and the
      * dice on every voice and engine setting (as R2 + R1) */
@@ -984,6 +1015,7 @@ void on_press(int b)
         if (b == B_L1 || b == B_R1) page_step(b == B_R1 ? 1 : -1);
         if (b == B_A) play_edit_jump(); /* START + A: PLAY's pop-up of the selected ring's settings; EDIT back to PLAY */
         if (b == B_X && !ui.repeating) pads_open(); /* START + X, from anywhere: the pads */
+        if (b == B_Y && !ui.repeating) steps_open(); /* START + Y, from anywhere: the step editor */
         if (b == B_B && ui.screen == SCR_PLAY && ui.stage < 0) { play_popup_close(); play_edit_page(); } /* START + B: its EDIT page */
         return;
     }
@@ -1096,13 +1128,14 @@ void on_release(int b, int tap)
             else if (ui.overlay == OV_HELP) help_input(b);
             else if (ui.overlay == OV_QUIT) quit_input(b);
             else if (ui.overlay == OV_PADS) pads_button(b);
+            else if (ui.overlay == OV_STEPS) steps_button(b);
             return;
         }
         if (play_popup_open()) { play_popup_close(); return; } /* MENU closes PLAY's pop-up first */
         quit_ask(); /* a tap of MENU: leave? A leaves, B stays */
         return;
     }
-    if (b == B_START && tap && ui.overlay == OV_NONE) transport_toggle(); /* a tap of START */
+    if (b == B_START && tap && (ui.overlay == OV_NONE || ui.overlay == OV_STEPS)) transport_toggle(); /* a tap of START */
     if (ui.screen == SCR_PLAY && ui.overlay == OV_NONE && b == B_L2 && tap) do_grab(play_voice()); /* a tap of L2 */
     if (ui.screen == SCR_EDIT && ui.overlay == OV_NONE && b == B_L2 && tap && ui.tab != TAB_RADIO && ui.tab != TAB_AUDIO)
         do_grab(edit_voice()); /* a tap of L2 on EDIT: a fresh slice */
@@ -1118,6 +1151,7 @@ static int is_face(int b) { return b == B_A || b == B_B || b == B_X || b == B_Y;
 
 void held_keys_update(Uint32 now)
 {
+    steps_tick();
     int gesture = ui.screen == SCR_PLAY && ui.overlay == OV_NONE && ui.held[B_R2] && !uap_is_open() && !ui.held[B_START] &&
                   !play_popup_open();
     if (gesture) {
@@ -1160,7 +1194,7 @@ void held_keys_update(Uint32 now)
         if (uap_is_open()) { /* the pop-up: the d-pad repeats, the face buttons don't */
             if (is_face(b)) continue;
         } else if (play) { /* face buttons repeat on PLAY */
-        } else if (popup && (b == B_X || b == B_B)) { /* and X / B in its pop-up */
+        } else if ((popup || ui.overlay == OV_STEPS) && (b == B_X || b == B_B)) { /* and X / B in its pop-up, and the steps' */
         } else if (ui.screen == SCR_EDIT && ui.overlay == OV_NONE && b == B_Y && ui.held[B_L2] && ui.tab != TAB_RADIO &&
                    ui.tab != TAB_MIX && ui.tab != TAB_SCENES && ui.tab != TAB_AUDIO) { /* and L2 + Y, the mutation */
         } else if (ui.screen == SCR_EDIT && ui.overlay == OV_NONE && (b == B_X || b == B_B) && ui.tab != TAB_RADIO &&

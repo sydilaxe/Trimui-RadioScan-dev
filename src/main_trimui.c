@@ -421,6 +421,7 @@ static void render(void)
     else if (ui.overlay == OV_HELP) draw_help();
     else if (ui.overlay == OV_QUIT) draw_quit();
     else if (ui.overlay == OV_PADS) draw_pads();
+    else if (ui.overlay == OV_STEPS) draw_steps_popup();
     if (uar_page_is_open(&rpage)) rpage_draw();
     if (uap_is_open()) pop_draw();
     draw_toast();
@@ -774,6 +775,17 @@ int main(int argc, char **argv)
             pads_locked = 1u << 2;
             if (strcmp(shot_view, "padsplay")) pads_open(), pads_button(B_RIGHT);
             else ui.screen = SCR_PLAY;
+        }
+        if (!strncmp(shot_view, "steps", 5)) { /* the step editor, or a ring on steps of its own */
+            ui.screen = SCR_PLAY, ui.cell = SEQ_B;
+            synth_set_param(syn, P_B_MODE, OSC_LOOP);
+            synth_set_param(syn, P_A_STUT_ON, 1);
+            steps_open();
+            static const int keys[] = {B_RIGHT, B_RIGHT, B_RIGHT, B_A, B_SELECT, B_SELECT, B_SELECT, B_X, B_X, B_X, B_RIGHT, B_RIGHT, B_RIGHT,
+                                       B_X, B_X, B_X, B_X, B_X, B_X, B_X, B_RIGHT, B_RIGHT, B_B, B_B, B_B, B_B, B_B, B_SELECT, B_X, B_SELECT, B_SELECT, B_SELECT};
+            for (unsigned k = 0; k < sizeof keys / sizeof *keys; k++) steps_button(keys[k]);
+            if (!strcmp(shot_view, "stepsplay")) steps_button(B_MENU);
+            ui.toast_until = 0;
         }
         for (int k = 0; k < 30; k++) {
             synth_process(syn, fa, fb, fo, 1024);

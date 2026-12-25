@@ -393,6 +393,9 @@ typedef struct {
     int idx, hit;         /* that step within the pattern, and whether it is a pulse */
     float flash;          /* 1 on a pulse, fading (display) */
     float gate;           /* how open, smoothed */
+    /* the step's own (its locks; steps set by hand): how loud, how long (0: as set), its pitch as a ratio, its pad (0: none) */
+    float lvl, len, pitch;
+    int pad;
     Stut st;
 } Rhythm;
 
@@ -439,6 +442,9 @@ struct Synth {
     double sch_at, sch_len;
     float sch_from[P_COUNT], sch_to[P_COUNT];
     unsigned char sch_mask[P_COUNT];
+    SqLane steps[SEQ_COUNT];   /* the rhythms' steps set by hand (own), else unused */
+    SqLane sch_steps[SEQ_COUNT];
+    int sch_has_steps;
     Osc osc[2];
     unsigned rng;
 
@@ -581,7 +587,7 @@ Synth *synth_create(int sample_rate)
     for (int v = 0; v < 3; v++) {
         Rhythm *r = &s->rh[v];
         r->step_abs = -1;
-        r->gate = 1;
+        r->gate = r->lvl = r->pitch = 1;
         r->st.buf = calloc(STUT_N * 2, sizeof(float));
         r->st.latch = calloc(STUT_N, sizeof(float)); /* STUT_N / 2 stereo frames */
         ok = ok && r->st.buf && r->st.latch;
@@ -644,9 +650,15 @@ void synth_schedule(Synth *s, double at, const float *to, const unsigned char *m
 {
     for (int i = 0; i < P_COUNT; i++) s->sch_to[i] = param_clamp(i, to[i]), s->sch_mask[i] = mask[i];
     s->sch_at = at, s->sch_len = glide > 0 ? glide : 0;
+    s->sch_has_steps = 0;
     s->sch_state = 1;
 }
-void synth_schedule_cancel(Synth *s) { s->sch_state = 0; }
+void synth_schedule_steps(Synth *s, const SqLane *six)
+{
+    memcpy(s->sch_steps, six, sizeof s->sch_steps);
+    s->sch_has_steps = 1;
+}
+void synth_schedule_cancel(Synth *s) { s->sch_state = s->sch_has_steps = 0; }
 int synth_scheduled(const Synth *s) { return s->sch_state; }
 
 /* the scheduled scene, once a block: whole numbers and choices switch where it begins, the rest glide */
@@ -662,6 +674,7 @@ static void schedule_tick(Synth *s)
     if (s->sch_state == 1) {
         if (s->clock_on && pos < s->sch_at) return;
         s->sch_at = pos;
+        if (s->sch_has_steps) memcpy(s->steps, s->sch_steps, sizeof s->steps), s->sch_has_steps = 0;
         for (int i = 0; i < P_COUNT; i++) {
             if (!s->sch_mask[i]) continue;
             s->sch_from[i] = s->u[i];
@@ -678,6 +691,21 @@ static void schedule_tick(Synth *s)
         if (s->sch_mask[i]) s->u[i] = param_lerp(i, s->sch_from[i], s->sch_to[i], (float)t);
 }
 float synth_get_param(const Synth *s, int id) { return s->u[id]; }
+const SqLane *synth_steps(const Synth *s, int q) { return &s->steps[q]; }
+void synth_set_steps(Synth *s, int q, const SqLane *l) { s->steps[q] = *l; }
+int synth_hit(const Synth *s, int q, int i)
+{
+    int n = (int)s->u[SEQ_PARAM(q, 1)];
+    if (s->steps[q].own) return (int)(s->steps[q].on >> ((i % n + n) % n) & 1u);
+    return euclid_hit(n, (int)s->u[SEQ_PARAM(q, 2)], (int)s->u[SEQ_PARAM(q, 3)], i);
+}
+int synth_hits(const Synth *s, int q)
+{
+    int k = 0;
+    for (int i = 0; i < (int)s->u[SEQ_PARAM(q, 1)]; i++) k += synth_hit(s, q, i);
+    return k;
+}
+float synth_rate_beats(int rate) { return rate_beats[rate]; }
 const float *synth_params(const Synth *s) { return s->u; }
 float synth_gate_value(const Synth *s, int o) { return s->rh[o].gate; }
 float synth_speechness(const Synth *s, int o) { return s->osc[o].vad.speech; }
@@ -856,6 +884,8 @@ static int dice_excluded(int id)
            id >= P_M_CHOP; /* and so do the macros and the followers */
 }
 
+static float dice01(void *ud) { return rnd01(ud); }
+
 void synth_randomize(Synth *s, const int *ids, int n, float amount)
 {
     for (int i = 0; i < n; i++) {
@@ -878,6 +908,15 @@ void synth_randomize(Synth *s, const int *ids, int n, float amount)
         }
         s->u[id] = param_clamp(id, v);
     }
+    for (int k = 0; k < n; k++) /* a rhythm on steps of its own: they are rolled (a nudge: now and then one of them) */
+        for (int q = 0; q < SEQ_COUNT; q++) {
+            if (ids[k] != SEQ_PARAM(q, 1) || !s->steps[q].own) continue;
+            SqLane l = s->steps[q];
+            l.len = (uint8_t)s->u[ids[k]];
+            if (amount >= 1.0f) sq_dice(&l, dice01, s);
+            else if (rnd01(s) < 0.25f) { int i = (int)(rnd01(s) * l.len) % l.len; sq_set(&l, i, !sq_hit(&l, i)); }
+            if (sq_hits(&l)) s->steps[q] = l;
+        }
     for (int q = 0; q < SEQ_COUNT; q++) { /* keep pulses <= steps and rotation inside the pattern */
         float *st = &s->u[SEQ_PARAM(q, 1)];
         if (st[1] > st[0]) st[1] = floorf(1 + rnd01(s) * (st[0] - 1));
@@ -1088,13 +1127,14 @@ static int pad_next(const Synth *s, PadPlay *pp, float ratio, int most, float *o
 }
 
 /* a voice on PADS goes to its next pad: the one it is set to, or the next with something in it (Wander: now and then
- * any of them) */
-static void pad_advance(Synth *s, int idx)
+ * any of them); want: 1 + the pad its step asks for, 0 none */
+static void pad_advance(Synth *s, int idx, int want)
 {
     const float *p = s->p + idx * OSC_STRIDE;
     PadPlay *pp = &s->osc[idx].pp;
     int sel = (int)p[P_A_PAD], next = -1, dir = (int)p[P_A_DIR];
-    if (sel > 0) next = s->pad[sel - 1].len ? sel - 1 : -1;
+    if (want > 0 && s->pad[want - 1].len) next = want - 1;
+    else if (sel > 0) next = s->pad[sel - 1].len ? sel - 1 : -1;
     else {
         int from = s->osc[idx].pad_at, full[PADS], n = 0;
         for (int k = 1; k <= PADS; k++) { /* those with something in them, the next one first */
@@ -1266,7 +1306,7 @@ static void osc_tick(Synth *s, int idx, float ratio, float freq)
         break;
     }
     case OSC_PADS: /* on the rhythm's pulses (rhythm_eval), or with it off, one after another */
-        if (o->pp.pad < 0 && !(int)p[P_A_GATE_ON]) pad_advance(s, idx);
+        if (o->pp.pad < 0 && !(int)p[P_A_GATE_ON]) pad_advance(s, idx, 0);
         pad_next(s, &o->pp, ratio, (int)(p[P_A_SIZE] * 0.001f * s->fs), o->out);
         break;
     }
@@ -1338,6 +1378,14 @@ static void vad_tick(Vad *v, float m)
 
 static inline float step_seconds(const Synth *s, int rate) { return rate_beats[rate] * 60.0f / s->p[P_BPM]; }
 
+/* does step i of a rhythm's hand-set steps play on this pass: it's on, its condition and its own chance (it draws no
+ * random number unless it has one) */
+static int own_step(Synth *s, const SqLane *l, int i, long pass)
+{
+    return (int)(l->on >> i & 1u) && sq_cond(l->lock[i][SL_WHEN], pass) &&
+           (!l->lock[i][SL_CHANCE] || rnd01(s) < 1 + 0.05f * l->lock[i][SL_CHANCE]);
+}
+
 /* A new step for a rhythm's stutter (v: voice 0, 1 or SEQ_X): does this step ratchet? */
 static void stut_step(Synth *s, Stut *st, int v, long step_abs, float step_s)
 {
@@ -1346,9 +1394,13 @@ static void stut_step(Synth *s, Stut *st, int v, long step_abs, float step_s)
     st->idx = (int)(step_abs % steps);
     st->n = 0;
     if (!(int)p[RHYTHM_P(v, STUT_ON)] || !s->clock_on) return;
-    if (!euclid_hit(steps, (int)p[RHYTHM_P(v, STUT_PULSES)], (int)p[RHYTHM_P(v, STUT_ROT)], st->idx)) return;
+    const SqLane *own = s->steps[SEQ_SA + v].own && st->idx >= 0 ? &s->steps[SEQ_SA + v] : NULL;
+    if (own ? !own_step(s, own, st->idx, step_abs / steps)
+            : !euclid_hit(steps, (int)p[RHYTHM_P(v, STUT_PULSES)], (int)p[RHYTHM_P(v, STUT_ROT)], st->idx)) return;
     if (rnd01(s) >= p[RHYTHM_P(v, STUT_CHANCE)]) return;
     int n = (int)p[RHYTHM_P(v, STUT_RATCHET)], mode = (int)p[RHYTHM_P(v, STUT_MODE)];
+    if (own && own->lock[st->idx][SL_TIMES]) n = 1 + own->lock[st->idx][SL_TIMES];
+    if (own && own->lock[st->idx][SL_MODE]) mode = own->lock[st->idx][SL_MODE] - 1;
     if (mode == STUT_RANDOM) n = 2 + (int)(rnd01(s) * (n - 1) + 0.5f);
     st->n = n;
     st->mode = mode;
@@ -1393,16 +1445,26 @@ static float euclid_gate(Synth *s, int v, double beat, int *new_hit)
         r->step_abs = step;
         int steps = (int)p[RHYTHM_P(v, GATE_STEPS)];
         r->idx = (int)(step % steps);
-        r->hit = on && euclid_hit(steps, (int)p[RHYTHM_P(v, GATE_PULSES)], (int)p[RHYTHM_P(v, GATE_ROT)], r->idx) &&
+        const SqLane *own = s->steps[v].own && r->idx >= 0 ? &s->steps[v] : NULL;
+        r->hit = on && (own ? own_step(s, own, r->idx, step / steps)
+                            : euclid_hit(steps, (int)p[RHYTHM_P(v, GATE_PULSES)], (int)p[RHYTHM_P(v, GATE_ROT)], r->idx)) &&
                  rnd01(s) < p[RHYTHM_P(v, CHANCE)];
         if (r->hit) { r->flash = 1; *new_hit = 1; }
+        r->lvl = r->pitch = 1, r->len = 0, r->pad = 0;
+        if (own && r->hit) {
+            const int8_t *k = own->lock[r->idx];
+            r->lvl = 1 + 0.05f * k[SL_LEVEL];
+            r->len = 0.1f * k[SL_LENGTH];
+            if (k[SL_PITCH]) r->pitch = exp2f(k[SL_PITCH] / 12.0f);
+            r->pad = k[SL_PAD];
+        }
         int was = r->st.n > 0;
         stut_step(s, &r->st, v, step, step_s);
         if (was) r->st.tail = (int)(STUT_FADE_S * s->fs); /* the last ratchet faded out: fade the sound back in */
     }
     if (!on) return 1.0f;
     if (!s->clock_on || !r->hit) return 0.0f; /* stopped: a rhythm that is on stays closed */
-    float t = (float)(sp - step), len = p[RHYTHM_P(v, LENGTH)];
+    float t = (float)(sp - step), len = r->len > 0 ? r->len : p[RHYTHM_P(v, LENGTH)];
     float min_att = 0.004f / step_s; /* never faster than 4 ms */
     /* close at least 8 ms before the step ends, so the next pulse (and a LOOP's restart) starts from silence */
     float end = 1.0f - 2 * min_att;
@@ -1418,7 +1480,7 @@ static float euclid_gate(Synth *s, int v, double beat, int *new_hit)
     else if (t < len) g = 1;
     else if (t < len + rel) g = 1 - (t - len) / rel;
     else g = 0;
-    return g * g * (3 - 2 * g);
+    return g * g * (3 - 2 * g) * r->lvl;
 }
 
 /* choose how ratchet k plays */
@@ -1509,9 +1571,9 @@ static float rhythm_eval(Synth *s, int idx, double beat)
         int mode = (int)s->p[P_A_MODE + idx * OSC_STRIDE];
         if (mode == OSC_LOOP) { o->phase = 0; o->bounce = 0; }
         if (mode == OSC_GRAIN) o->grain_timer = 0;
-        if (mode == OSC_PADS) pad_advance(s, idx);
+        if (mode == OSC_PADS) pad_advance(s, idx, s->rh[idx].pad);
     }
-    return s->rh[idx].st.n ? 1.0f : g;
+    return s->rh[idx].st.n ? s->rh[idx].lvl : g;
 }
 
 /* ------------------------------------------------------------------ reverb */
@@ -2074,6 +2136,7 @@ static inline void capture_tick(Synth *s, const Block *bk, int o, const float *i
 static inline void voice_tick(Synth *s, const Block *bk, int o, double beat, float fmr, unsigned tw, float *x, float *m, float *stem)
 {
     Osc *os = &s->osc[o];
+    fmr *= s->rh[o].pitch; /* the step's own */
     osc_tick(s, o, bk->ratio[o] * fmr, bk->freq[o] * fmr);
     float gg = rhythm_eval(s, o, beat);
     Rhythm *rh = &s->rh[o];
