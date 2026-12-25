@@ -65,7 +65,7 @@ enum { B_UP, B_DOWN, B_LEFT, B_RIGHT, B_A, B_B, B_X, B_Y, B_L1, B_R1, B_L2, B_R2
 
 enum { SCR_PLAY, SCR_EDIT, SCR_RAW };
 
-enum { OV_NONE, OV_KEYBOARD, OV_SCANMENU, OV_SCANRESULTS, OV_UPDATE, OV_HELP, OV_QUIT, OV_PADS, OV_STEPS };
+enum { OV_NONE, OV_KEYBOARD, OV_SCANMENU, OV_SCANRESULTS, OV_UPDATE, OV_HELP, OV_QUIT, OV_PADS, OV_STEPS, OV_TUNE };
 
 enum { KB_ADD_URL, KB_ADD_NAME, KB_SEARCH, KB_SCENE_NAME, KB_FIND };
 
@@ -74,6 +74,14 @@ enum { TAB_RADIO, TAB_VOICES, TAB_RHYTHM, TAB_ENGINE, TAB_MOD, TAB_MIX, TAB_SCEN
 #define ROW_HEADER (-3)
 
 #define CELL_EMPTY (-4) /* a gap in one column of a settings page */
+
+/* the settings pages' sections: each shows its few main settings, then a MORE row that opens the finer ones (ui.more,
+ * a bit each, kept in settings.cfg) */
+enum { MS_VOICE, MS_RHYTHM, MS_STUT, MS_XRHYTHM, MS_XSTUT, MS_CROSS, MS_SHAPE, MS_SPACE, MS_STRINGS, MS_MACROS, MS_LFO1, MS_LFO2,
+       MS_FOLLOW, MS_SCAN, MS_POPUP, MS_COUNT };
+#define CELL_MORE 1000                    /* + MS_*, + MORE_B in the right column: that section's MORE row */
+#define MORE_B 32
+static inline int is_more(int id) { return id >= CELL_MORE; }
 
 typedef struct {
     int screen, overlay;
@@ -84,8 +92,10 @@ typedef struct {
     int lost_hop;        /* a station that drops and doesn't come back: wait for it (0) or hop on to the next (1) */
     int confirm_delete;
     int octave;
-    int advanced;        /* the settings pages: every setting (1), or the main ones (0, BASIC) */
-    int macro;           /* PLAY: the macro selected on the row under the stages (0 .. MACROS - 1), or -1 */
+    unsigned more;       /* the sections showing their finer settings too (MORE): a bit each, MS_* */
+    int rings;           /* PLAY: its front page (0) or the RINGS (1) */
+    int front_row, front_scene; /* the front page's row (FR_*) and the scene selected on it */
+    int macro;           /* the front page: the macro selected (0 .. MACROS - 1), or -1: on another row */
     int held[B_COUNT];
     Uint32 held_since[B_COUNT], last_repeat[B_COUNT];
     PadNav nav;               /* brickio's shared controls: the repeats, L2 fine, and the lone taps of L2 (grab) and START
@@ -187,7 +197,7 @@ enum { MG_A, MG_B, MG_FX, MG_MASTER, MG_COUNT };
  * interface each way, the buffer and a measured round trip (brickio's); the live input's stage (gain, channels, hum
  * filter, low cut, gate) with its meter; the MIDI map and the log. A line of what the hardware runs under them. */
 enum { AR_H_DEV, AR_OUT, AR_IN, AR_OUTPAIR, AR_INPAIR, AR_MC, AR_BUFFER, AR_LATENCY, AR_H_LIVE,
-       AR_GAIN, AR_INMODE, AR_HUM, AR_LOWCUT, AR_GATE, AR_FOLLOW1, AR_FOLLOW2, AR_H_CLOCK, AR_OUTPUT, AR_CLK_SIDE, AR_CLK_PPQN, AR_CLK_PULSE,
+       AR_GAIN, AR_INMODE, AR_HUM, AR_LOWCUT, AR_GATE, AR_FOLLOW1, AR_FOLLOW2, AR_H_TIME, AR_SYNC, AR_FADE, AR_HOP, AR_H_CLOCK, AR_OUTPUT, AR_CLK_SIDE, AR_CLK_PPQN, AR_CLK_PULSE,
        AR_MIDI, AR_MIDI_START, AR_MIDI_START_OUT, AR_MIDI_IN_DIV, AR_MIDI_OUT_DIV, AR_H_REC, AR_REC, AR_REC_STEMS,
        AR_REC_STATION, AR_REC_BACK, AR_H_STATIONS, AR_CHECK, AR_LOST, AR_H_STICKS, AR_STICK_L, AR_STICK_R, AR_H_MORE, AR_MIDIMAP, AR_LOG, AR_COUNT };
 
@@ -232,8 +242,7 @@ extern int audio_rate;
 extern StationList stations;
 extern char app_dir[PATH_MAX], stations_path[PATH_MAX + 16], settings_path[PATH_MAX + 16];
 extern const char *const tab_names[TAB_COUNT];
-int tab_shown(int t);          /* BASIC: RADIO, VOICES, RHYTHM, ENGINE and SCENES (and the page you're on); ALL: every page */
-int tab_next(int t, int dir);  /* the next page shown, round */
+int tab_next(int t, int dir);  /* the next page, round */
 extern UiState ui;
 extern short midi_map[128]; /* each CC's setting (a P_ id), MIDI_MORPH, or -1 */
 #define MIDI_MORPH P_COUNT   /* midi_map's target for the scene morph */
@@ -253,6 +262,9 @@ void set_pitch(void);
 void adjust_param(int id, int dir);
 void set_engine(int o, int mode);        /* a voice's engine, with a size that suits it */
 void raw_update(Uint32 now);
+void macro_button(int b);                /* the front page's selected macro */
+void toggle_mute(int o);
+void toggle_cross(void); /* the cross-modulation out of the sound, or back */
 void cell_button(int b);
 void cell_fix(int q); /* a rhythm's pulses and rotation kept inside its steps */
 void dice_section(float amount); /* Y: the dice (1) on the selected section; L2 + Y: a mutation (0.12) */
@@ -280,6 +292,25 @@ const char *seq_name(int q);
 void draw_stages(int x0, int y, int spacing, float rmin, float rmax, int highlight, int labels);
 void draw_play(void);
 void draw_raw(void);
+void draw_voice_disc(int o, int cx, int cy, int R);
+void draw_macros(int x0, int y, int spacing);
+const char *osc_station_name(int o);
+void osc_status_line(int o, char *buf, int n);
+
+/* ------------------------------------------------------------------ src/page_front.c: PLAY's front page, the station list for a voice */
+
+enum { FR_VOICES, FR_MACROS, FR_SCENES };
+int on_front(void);                      /* PLAY's front page is up (not the RINGS) */
+int front_voice(void);                   /* the voice selected on it, or last */
+void front_go(int row, int at);
+void play_view(int rings);
+void front_button(int b);
+void front_help(char *name, int nn, char *what, int nw);
+void draw_front(void);
+void tune_open(int o);                   /* a voice's station list: favourites, recent, all */
+int tune_station(void);                  /* the station selected in it, or -1 */
+void tune_button(int b);
+void draw_tune(void);
 
 /* ------------------------------------------------------------------ src/page_edit.c: the EDIT pages (MIX, AUDIO, the audio pop-up) */
 
@@ -289,9 +320,14 @@ extern const MixStrip mix_strips[13];
 void build_grid(int tab, Grid *g);
 void grid_put(Grid *g, int c, int id, const char *hdr);
 void grid_level(Grid *g);
-void grid_section(Grid *g, int c, const char *hdr, int from, int to, int page);
-extern int grid_all;           /* every setting on the grids, whatever BASIC or idle would hide (the tests, help) */
-int param_shown(int id);       /* on the settings pages now: not ADVANCED-only in BASIC, and not idle */
+void grid_section(Grid *g, int c, int ms, const char *hdr, int from, int to, int page); /* ms -1: no MORE, all of them */
+void grid_more_row(Grid *g, int c, int ms, int first); /* ms's MORE row; first: a setting of the section */
+void more_toggle(int id);      /* A on a MORE row, or on any setting of the section */
+int more_first(int id);        /* a setting of the section a MORE row belongs to */
+int more_of(const Grid *g, int row, int col); /* the MORE row of the section a cell is in, or -1 */
+int page_param(void);          /* the settings pages' selected cell as it is: a setting, a MORE row or -1 */
+extern int grid_all;           /* every setting on the grids, whatever is folded or idle (the tests, the dice) */
+int param_shown(int id);       /* not idle */
 int param_idle(int id);        /* does nothing as things are set (a rhythm off, an LFO with no destination...) */
 void draw_grid(const Grid *gp, int *sel, int *col, int *scroll, int gx, int gy, int colw, int rows);
 void draw_param_full(int id, int x, int y, int chars);
@@ -302,7 +338,10 @@ int ar_param(int r);
 const char *ar_name(int r);
 void audio_row_value(int r, char *v, int n);
 int ar_header(int r);
-int ar_hidden(int r); /* an idle clock-out or MIDI-clock row, left off the page */
+int ar_hidden(int r); /* left off SETUP: idle, or its section folded */
+int ar_idle(int r);
+int ar_section_open(void);
+void ar_section_toggle(int h);
 void audio_adjust(int r, int dir);
 void audio_press_a(int r);
 void pop_draw(void);
@@ -334,6 +373,7 @@ void circle(int cx, int cy, int r, Uint32 c);
 void arc(int cx, int cy, int r, int thick, float a0, float a1, Uint32 c);
 void polar(int cx, int cy, float r, float frac, int *x, int *y);
 int text(int x, int y, const char *s, Uint32 col, int max_chars);
+int text_big(int x, int y, const char *s, Uint32 col);
 void text_right(int xr, int y, const char *s, Uint32 col, int max_chars);
 void text_center(int xc, int y, const char *s, Uint32 col, int max_chars);
 void knob(int cx, int cy, int r, float frac, int bipolar, Uint32 col);
@@ -520,6 +560,11 @@ void scene_recall(int k);
 void factory_snap(int k, Snap *s);     /* starting point k as a scene */
 void factory_try(void);                /* the next one, at once (L2 + A on SCENES) */
 void scene_save(int k);
+/* the anchor: the sound to come back to (START + up drops it, START + down goes back on the bar line; again, with nothing
+ * changed since, out to where it left). Not saved */
+void anchor_drop(void);
+void anchor_back(void);
+int anchor_state(void);                /* 0 none, 1 dropped, 2 on its way back */
 void scene_clear(int k);
 int seq_length(void);
 void seq_start(int from);
@@ -553,6 +598,10 @@ const char *recent_url(int k);          /* 0: the newest */
 void draw_scenes_page(void);
 void scenes_button(int b);
 void scene_rename(const char *name);
+void scene_slot_button(int k, int b);    /* A recall, X save, Y clear, B name, L2 + A a starting point: here and on the front page */
+void scene_slot_help(int k, char *name, int nn, char *what, int nw);
+void scene_confirm_drop(void);           /* moved off: X or Y pressed once is forgotten */
+void scene_box(int k, int x, int y, int h, int sel);
 
 /* ------------------------------------------------------------------ src/page_popup.c: PLAY's settings pop-up */
 

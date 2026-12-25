@@ -15,6 +15,23 @@ RadioScan checks for new releases when it starts and offers to update itself.
 
 **The manual:** `RadioScan-manual.pdf`, attached here, is this version's manual (made from the README).
 
+**New: simpler to play**
+- **PLAY** is now the two stations, the five macros and the eight scenes on one page: d-pad up / down between them, A plays, X / B
+  more / less, Y the dice. The rhythm rings and the stages are **RINGS**, one page on (START + R1).
+- **Stations without leaving PLAY**: A on a voice opens a short list of your favourites (left / right: recent, all). X tries one and stays.
+- **Scenes without leaving PLAY**: A recalls, X saves, Y clears, B names.
+- **The cross-modulation on the stick (Brick Pro)**: on BLEND, the right stick plays BLEND up / down and the morph across. R2 + its click
+  (R2 + F2 on any Brick, or L2 + A on BLEND) mutes the cross and brings it back (CC 93).
+- **START + A on a macro** opens the settings it moves: on BLEND, the morph, vocoder, FM and ring mod.
+- **ENERGY** (R2 + L1 / R1, CC 92): all the rhythms thinner or busier with one control, never rewritten.
+- **The anchor**: START + up marks this sound, START + down comes back to it on the bar line, and again goes back out.
+- **Fewer settings at once**: each section shows its main settings and a **more ...** row (A) in place of BASIC / ALL. A voice's pop-up starts
+  with station, engine, size, level and pitch.
+- **SETUP** (it was AUDIO) has everything set once: devices, input, Wi-Fi sync, fades, hops, clocks, recording, sticks.
+- **Changed buttons**: R2 + L1 / R1 were the dice; those are F1 (new patterns) and F2 (new sound), as before.
+- A **loading screen** while RadioScan starts.
+- **Steps** (START + Y): the step editor on all six rhythms.
+
 **New in 1.3**
 - **Dial Static** (MOD, RADIO SCAN; CC 83): crackling static and a carrier's whistle while a voice moves between stations, falling
   as each one comes into tune. Off at first.

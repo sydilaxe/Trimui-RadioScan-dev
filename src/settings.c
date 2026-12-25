@@ -47,7 +47,7 @@ void write_settings(int background)
     SqLane own[SEQ_COUNT];
     for (int q = 0; q < SEQ_COUNT; q++) own[q] = *synth_steps(syn, q);
     if (n < cap) n += steps_print(own, save_buf + n, cap - n);
-    if (n < cap) n += snprintf(save_buf + n, cap - n, "octave=%d\nrec_stems=%d\nrec_station=%d\nrec_back=%d\nlost_hop=%d\nstick_stay_l=%d\nstick_stay_r=%d\nadvanced=%d\npads_locked=%u\n", ui.octave, rec_stems, rec_station, rec_back, ui.lost_hop, stick_stay[0], stick_stay[1], ui.advanced, pads_locked);
+    if (n < cap) n += snprintf(save_buf + n, cap - n, "octave=%d\nrec_stems=%d\nrec_station=%d\nrec_back=%d\nlost_hop=%d\nstick_stay_l=%d\nstick_stay_r=%d\nmore=%u\nrings=%d\npads_locked=%u\n", ui.octave, rec_stems, rec_station, rec_back, ui.lost_hop, stick_stay[0], stick_stay[1], ui.more, ui.rings, pads_locked);
     for (int k = recent_count() - 1; k >= 0 && n < cap; k--) /* oldest first, so loading pushes them back in order */
         n += snprintf(save_buf + n, cap - n, "recent=%s\n", recent_url(k));
     if (n < cap) n += snprintf(save_buf + n, cap - n, "raw=%d\nraw_xf=%g\nraw_fade=%d\n", raw_on, raw_xf, ui.raw_fade);
@@ -94,7 +94,9 @@ int load_settings(void)
         v[strcspn(v, "\r\n")] = 0;
         if (!strcmp(line_, "octave")) { ui.octave = atoi(v); continue; }
         if (!strcmp(line_, "pads_locked")) { pads_locked = (unsigned)atoi(v) & ((1u << PADS) - 1); continue; }
-        if (!strcmp(line_, "advanced")) { ui.advanced = atoi(v) != 0; continue; }
+        if (!strcmp(line_, "advanced")) continue; /* BASIC / ALL, up to 1.3 */
+        if (!strcmp(line_, "more")) { ui.more = (unsigned)strtoul(v, NULL, 10); continue; }
+        if (!strcmp(line_, "rings")) { ui.rings = atoi(v) != 0; continue; }
         if (!strcmp(line_, "rec_stems")) { rec_stems = atoi(v) != 0; continue; }
         if (!strcmp(line_, "rec_station")) { rec_station = atoi(v) != 0; continue; }
         if (!strcmp(line_, "rec_back")) { int k = atoi(v); rec_back = k < 0 ? 0 : k >= REC_BACKS ? REC_BACKS - 1 : k; continue; }
@@ -118,6 +120,7 @@ int load_settings(void)
         if (!strcmp(line_, "cell")) { int c = atoi(v); if (c >= 0 && c < SEQ_COUNT) ui.cell = c; continue; }
         if (!strcmp(line_, "tab")) {
             for (int t = 0; t < TAB_COUNT; t++) if (!strcmp(v, tab_names[t])) ui.tab = t;
+            if (!strcmp(v, "AUDIO")) ui.tab = TAB_AUDIO; /* SETUP's name up to 1.3 */
             continue;
         }
         if (!strncmp(line_, "pos_", 4)) { /* a row and a column; the pages keep them in range when drawn */
@@ -143,6 +146,7 @@ int load_settings(void)
     }
     fclose(f);
     for (int q = 0; q < SEQ_COUNT; q++) synth_set_steps(syn, q, &own[q]);
+    if (!ui.rings) front_go(FR_VOICES, front_voice()); /* the front page: on a voice, whatever ring it was */
     if (ui.octave < -3 || ui.octave > 3) ui.octave = 0;
     if (ui.raw_fade < 0 || ui.raw_fade >= RAW_FADES) ui.raw_fade = 3;
     in_set.gain_db = in_set.gain_db < -24 ? -24 : in_set.gain_db > 24 ? 24 : in_set.gain_db;

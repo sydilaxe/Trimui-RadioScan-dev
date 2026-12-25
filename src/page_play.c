@@ -6,7 +6,7 @@
 Uint32 osc_col(int o) { return o ? C_AMBER : C_LEAF; }
 int voice_muted(int o) { return (int)synth_get_param(syn, P_A_MUTE + o * OSC_STRIDE); }
 
-static void osc_status_line(int o, char *buf, int n)
+void osc_status_line(int o, char *buf, int n)
 {
     char status[160], title[256];
     stream_status(st[o], status, sizeof status);
@@ -15,7 +15,7 @@ static void osc_status_line(int o, char *buf, int n)
     else snprintf(buf, n, "%s", status);
 }
 
-static const char *osc_station_name(int o)
+const char *osc_station_name(int o)
 {
     int idx = station_param(o);
     int t = ui.tuned[o];
@@ -418,12 +418,10 @@ static void draw_polar_wave(int cx, int cy, float base, float swing, int tap, Ui
     }
 }
 
-/* a voice: the raw broadcast's waveform faint inside, the voice as it sounds bright outside, and its rhythm
- * around the rim */
-static void draw_voice(int o, int cx, int cy, int R)
+/* a voice's disc: the raw broadcast's waveform faint inside, the voice as it sounds bright outside */
+void draw_voice_disc(int o, int cx, int cy, int R)
 {
     Uint32 col = osc_col(o);
-    const float *p = synth_params(syn);
     float gate = synth_gate_value(syn, o);
     disc(cx, cy, R, C_PANEL);
     circle(cx, cy, R, mix_col(C_PANEL2, col, gate * synth_osc_level(syn, o) * 2.0f));
@@ -432,6 +430,13 @@ static void draw_voice(int o, int cx, int cy, int R)
     draw_polar_wave(cx, cy, R * 0.34f, R * 0.14f, o ? TAP_RAW_B : TAP_RAW_A, mix_col(C_PANEL, col, 0.5f), 1, &env_raw[o]);
     float open = gate > 0.02f ? 0.35f + 0.65f * gate : 0.0f; /* the swing opens and closes with the rhythm */
     draw_polar_wave(cx, cy, R * 0.58f, R * 0.26f * open, o ? TAP_B : TAP_A, col, 2, &env_out[o]);
+}
+
+/* a voice on the rings page: its disc, and its rhythm around the rim */
+static void draw_voice(int o, int cx, int cy, int R)
+{
+    const float *p = synth_params(syn);
+    draw_voice_disc(o, cx, cy, R);
     draw_seq_ring(o, cx, cy, R - 7);
     static const char *const mn[] = {"live", "loop", "wave", "grain", "pads"};
     char t[16];
@@ -493,8 +498,8 @@ void draw_stages(int x0, int y, int spacing, float rmin, float rmax, int highlig
     }
 }
 
-/* the macro row, in the stages' place while a macro is selected (down from the stages): a knob each, its amount */
-static void draw_macros(int x0, int y, int spacing)
+/* the front page's macro row: a knob each, its amount */
+void draw_macros(int x0, int y, int spacing)
 {
     for (int i = 0; i < MACROS; i++) {
         int cx = x0 + i * spacing, sel = i == ui.macro;
@@ -503,10 +508,12 @@ static void draw_macros(int x0, int y, int spacing)
         disc(cx, y, 16, C_PANEL);
         knob(cx, y, 16, v, 0, v > 0.01f ? mix_col(C_DIM, C_AMBER, v) : C_PANEL2);
         if (sel) circle(cx, y, 20, C_TEXT);
-        if (have_sticks && i == (ui.macro + 1) % MACROS) { /* the right stick across plays this one */
+        if (have_sticks && ui.macro >= 0 && i == ui.macro + 1) { /* the right stick across plays this one */
             text(cx - 30, y - 4, "<", C_DIM, 0);
             text(cx + 24, y - 4, ">", C_DIM, 0);
         }
+        if (have_sticks && sel && i == MACROS - 1) text_center(cx, y + 52, "< morph >", C_DIM, 0); /* across, on BLEND */
+        if (i == MACROS - 1 && (int)synth_get_param(syn, P_CROSS_MUTE)) { text_center(cx, y + 34, "muted", C_RUST, 0); continue; }
         text_center(cx, y + 34, macro_names[i], sel ? C_TEXT : v > 0.01f ? C_DIM : C_OFF, 0);
     }
 }
@@ -531,13 +538,14 @@ static void draw_centre(int cx, int cy)
 {
     const float *p = synth_params(syn);
     int on = (int)p[P_X_GATE_ON];
-    float open = synth_cross_gate(syn) * fminf(p[P_CROSS_LEVEL], 1.0f); /* the cross rhythm and the MIX return */
+    int muted = (int)p[P_CROSS_MUTE];
+    float open = muted ? 0 : synth_cross_gate(syn) * fminf(p[P_CROSS_LEVEL], 1.0f); /* the cross rhythm and the MIX return */
     float amount = synth_cross_amount(syn);
     disc(cx, cy, CENTRE_R, C_PANEL);
     circle(cx, cy, CENTRE_R, mix_col(C_PANEL2, C_TEXT, amount * open));
     draw_bloom(cx, cy, 12, CENTRE_R - 16, CENTRE_R + 20, TAP_OUT, C_TEXT, 0);
     draw_seq_ring(SEQ_X, cx, cy, CENTRE_R - 7);
-    text_center(cx, cy - 20, "cross", amount > 0.01f ? C_TEXT : C_DIM, 0);
+    text_center(cx, cy - 20, muted ? "muted" : "cross", muted ? C_RUST : amount > 0.01f ? C_TEXT : C_DIM, 0);
     char t[16];
     seq_label(SEQ_X, t, sizeof t);
     text_halo(cx, cy + 12, t, on ? C_DIM : C_OFF);
@@ -577,12 +585,22 @@ static void draw_centre(int cx, int cy)
 void draw_play(void)
 {
     fill(0, 0, SCREEN_W, SCREEN_H, C_BG);
-    draw_spectrum();
+    if (ui.rings) draw_spectrum();
     text(16, 8, "radioscan", C_DIM, 0);
     draw_beat(520, 8);
     char info[48];
     snprintf(info, sizeof info, "pitch %+d", ui.octave);
     text(126, 8, info, C_DIM, 0);
+    float en = synth_get_param(syn, P_ENERGY);
+    snprintf(info, sizeof info, "energy %+.0f%%", en * 100);
+    if (fabsf(en) > 0.005f) text(212, 8, info, en > 0 ? C_AMBER : C_WATER, 0);
+    int an = anchor_state();
+    if (an && (an == 1 || (SDL_GetTicks() / 200 & 1))) text(326, 8, "anchor", an == 1 ? C_LEAF : C_AMBER, 0);
+    if (!ui.rings) { /* the two stations, the macros and the scenes */
+        draw_front();
+        if (play_popup_open()) draw_play_popup();
+        return;
+    }
 
     draw_voice(0, VOICE_AX, VOICE_Y, VOICE_R);
     draw_voice(1, VOICE_BX, VOICE_Y, VOICE_R);
@@ -608,22 +626,20 @@ void draw_play(void)
         if (ui.held[B_Y] || ui.held[B_A]) hl = 4;
         if (ui.held[B_LEFT] || ui.held[B_RIGHT]) hl = 0;
     } else if (ui.stage >= 0) hl = ui.stage;
-    if (ui.macro >= 0 && !ui.held[B_R2]) draw_macros(72, 394, 124);
-    else draw_stages(72, 394, 124, 14, 28, hl, 1);
+    draw_stages(72, 394, 124, 14, 28, hl, 1);
 
     int stut = ui.cell >= SEQ_SA;
-    const char *hint = ui.held[B_R2] ? "dpad: filter / morph   X B: fold   Y A: space" :
+    const char *hint = ui.held[B_R2] ? "dpad: filter / morph  X B: fold  Y A: space  L1 R1: energy" :
                        ui.held[B_L2] ? (stut ? "^v steps  <> rate  Y X ratchets  B mode  L1/R1 freeze" :
                                                "^v steps  <> rate  Y X length  B mute  L1/R1 freeze") :
-                       ui.macro >= 0 ? "<> macro  ^ stages  X/B more / less  A all / none  Y dice" :
-                       ui.stage >= 0 ? "<> stage  ^v rings / macros  X/B set  Y dice  L2+Y mutate" :
+                       ui.stage >= 0 ? "<> stage  ^ rings  X/B set  Y dice  L2+Y mutate" :
                                        synth_steps(syn, ui.cell)->own ? "dpad ring  START+Y its steps  A on/off  Y new  L2+Y turn" :
                                        "dpad ring  X more  B fewer  A on/off  Y new  L2+Y turn";
     text_center(320, 344, hint, C_DIM, 0);
     for (int o = 0; o < 2; o++) /* a frozen voice says so */
         if ((int)synth_get_param(syn, P_A_FREEZE + o * OSC_STRIDE)) text_halo(o ? VOICE_BX : VOICE_AX, VOICE_Y - 64,
                       (int)synth_get_param(syn, P_A_FREEZE_AS + o * OSC_STRIDE) == FREEZE_MOMENT ? "HELD" : "FROZEN", C_WATER);
-    text(16, 455, "L1/R1 pitch  START+: A settings  Y steps  X pads  MENU+Y help", C_DIM, 0);
+    text(16, 455, "START+: A settings  Y steps  X pads  L1 stations  MENU+Y help", C_DIM, 0);
     if (play_popup_open()) draw_play_popup();
 }
 

@@ -25,7 +25,7 @@ BIO_SRC  := $(BIO)/aclock.c $(BIO)/perflog.c $(BIO)/link.c $(BIO)/linkpos.c $(BI
             $(BIO)/stepseq.c $(BIO)/stepedit.c \
             $(BIO)/https.c $(BIO)/appupdate.c
 BIO_AUDIO := $(BIO)/usbaudio.c $(BIO)/duplex.c $(BIO)/aring.c $(BIO)/tune.c $(BIO)/kdrv.c
-APP_SRC  := src/main_trimui.c src/main_test.c src/ui.c src/page_play.c src/page_edit.c src/page_radio.c src/page_scenes.c src/page_popup.c src/page_pads.c src/page_steps.c src/pads.c src/hold.c src/dial.c src/help.c src/scenes.c src/rec.c src/gfx.c src/audio.c src/settings.c src/logic.c src/midimap.c src/midi.c src/ringleds.c src/dsp.c src/route.c src/check.c src/stream.c src/hls.c src/decode.c src/stations.c src/update.c
+APP_SRC  := src/main_trimui.c src/main_test.c src/ui.c src/page_play.c src/page_front.c src/page_edit.c src/page_radio.c src/page_scenes.c src/page_popup.c src/page_pads.c src/page_steps.c src/pads.c src/hold.c src/dial.c src/help.c src/scenes.c src/rec.c src/gfx.c src/audio.c src/settings.c src/logic.c src/midimap.c src/midi.c src/ringleds.c src/dsp.c src/route.c src/check.c src/stream.c src/hls.c src/decode.c src/stations.c src/update.c
 SRC      := $(APP_SRC) $(BIO_SRC)
 HDR      := $(wildcard src/*.h) $(wildcard $(BIO)/*.h)
 BIO_VER  := $(shell cat $(BIO)/BRICKIO_VERSION)
@@ -184,7 +184,7 @@ manual: build/RadioScan-manual.pdf
 
 # the README's and the manual's pictures, from the app itself with docs/shots.cfg's settings (needs Pillow). Take them
 # again when a page changes, and commit them
-SHOTS := play playmod engine rhythm radio mix mod raw scenes pads
+SHOTS := play rings tune midi playmod engine rhythm radio mix mod raw scenes pads
 shots: desktop
 	@for v in $(SHOTS); do rm -rf build/shots && cp -r Apps/RadioScan build/shots && cp docs/shots.cfg build/shots/settings.cfg && \
 	  (cd build/shots && SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy RS_UPDATE=0 ../desktop/$(APP) --shot $$v.bmp $$v 2>/dev/null) && \

@@ -179,6 +179,8 @@ const ParamInfo param_info[P_COUNT] = {
     [P_M_DIRT]  = {"macro_dirt", "Dirt", PAGE_ENGINE, 0, 1, 0, 0.04f, 0, "", NULL},
     [P_M_AIR]   = {"macro_air", "Air", PAGE_ENGINE, 0, 1, 0, 0.04f, 0, "", NULL},
     [P_M_BLEND] = {"macro_blend", "Blend", PAGE_ENGINE, 0, 1, 0, 0.04f, 0, "", NULL},
+    [P_ENERGY]  = {"energy", "Energy", PAGE_RHYTHM, -1, 1, 0, 0.1f, 0, "", NULL},
+    [P_CROSS_MUTE] = {"cross_mute", "Cross Mute", PAGE_ENGINE, 0, 1, 0, 1, 0, "", offon},
     FOLLOW_PARAMS(F1, "follow1"), FOLLOW_PARAMS(F2, "follow2"),
 };
 
@@ -195,6 +197,11 @@ const char *param_section(int id)
         if (osc_field(id) >= P_A_GATE_ON) return o ? "RHYTHM B" : "RHYTHM A";
         return o ? "VOICE B" : "VOICE A";
     }
+    if (id == P_ENERGY) return "RHYTHMS";
+    if (id == P_CROSS_MUTE) return "CROSS";
+    if (id >= P_F2_DEST) return "FOLLOWER 2";
+    if (id >= P_F1_DEST) return "FOLLOWER 1";
+    if (id >= P_M_CHOP) return "MACRO";
     if (id >= P_X_STUT_ON) return "STUTTER CROSS";
     if (id >= P_X_GATE_ON) return "RHYTHM CROSS";
     if (id == P_SCAN_POOL || id == P_DIAL) return "RADIO SCAN";
@@ -280,6 +287,11 @@ void param_format_ctx(int id, const float *params, char *buf, int n)
         if (mode == OSC_WAVE) { float h = wave_scan_hz(v); if (h == 0) snprintf(buf, n, "hold"); else snprintf(buf, n, "%.2f Hz", h); return; }
         if (mode == OSC_PADS) { snprintf(buf, n, "%.0f%%", v * 100); return; }
         snprintf(buf, n, "%.1f grains", grain_density(v));
+        return;
+    }
+    if (id == P_ENERGY) {
+        if (fabsf(v) < 0.005f) snprintf(buf, n, "as they are");
+        else snprintf(buf, n, "%+.0f%%", v * 100);
         return;
     }
     if (p->choices) {
@@ -764,7 +776,7 @@ static void clean_now(Synth *s)
 {
     static const int zero[] = {P_VOCODE, P_FM, P_RING, P_MORPH, P_CONVERSE, P_TONE, P_LOW, P_HIGH, P_DRIVE, P_FOLD,
                                P_CRUSH, P_STRINGS, P_ECHO, P_SPACE, P_LIMIT, P_X_GATE_ON, P_X_STUT_ON,
-                               P_M_CHOP, P_M_DRIFT, P_M_DIRT, P_M_AIR, P_M_BLEND, P_F1_DEST, P_F2_DEST, P_DIAL};
+                               P_M_CHOP, P_M_DRIFT, P_M_DIRT, P_M_AIR, P_M_BLEND, P_F1_DEST, P_F2_DEST, P_DIAL, P_ENERGY, P_CROSS_MUTE};
     static const int voice_zero[] = {P_A_MODE, P_A_TUNE, P_A_TEXTURE, P_A_DIR, P_A_FOCUS, P_A_OSC, P_A_OSC_MIX,
                                      P_A_DRIVE, P_A_MUTE, P_A_FREEZE, P_A_GATE_ON, P_A_STUT_ON}; /* LIVE, FORWARD, ALL SOUND: all 0 */
     static const int unity[] = {P_CROSS_LEVEL, P_SHAPE_LEVEL, P_ECHO_LEVEL, P_SPACE_LEVEL, P_WIDTH};
@@ -1386,6 +1398,29 @@ static int own_step(Synth *s, const SqLane *l, int i, long pass)
            (!l->lock[i][SL_CHANCE] || rnd01(s) < 1 + 0.05f * l->lock[i][SL_CHANCE]);
 }
 
+/* ENERGY, as Columbia Street has it. Where a step falls: 0 on a beat, 1 half way between two, 2 anywhere else; and a
+ * number 0 .. 1 of the step's own, the same every four bars and on every Brick in time with this one, never random */
+static int beat_place(double beat)
+{
+    double h = beat * 2, r = floor(h + 0.5);
+    if (fabs(h - r) > 1e-3) return 2;
+    return (long)r & 1 ? 1 : 0;
+}
+static float energy_hash(int v, double beat, unsigned salt)
+{
+    unsigned h = (unsigned)(long)floor((beat - 16 * floor(beat / 16)) * 48 + 0.5) * 2654435761u ^ (unsigned)(v + 1) * 40503u ^ salt;
+    h ^= h >> 15, h *= 2246822519u, h ^= h >> 13, h *= 3266489917u, h ^= h >> 16;
+    return (float)(h >> 8) / 16777216.0f;
+}
+/* a pulse at `beat` with the energy below 0: does it stay? The 16ths go first, then the offbeats; the beats stay, and
+ * so does the pattern's first pulse (first), so no rhythm falls silent */
+static int energy_keeps(float e, int v, double beat, int first)
+{
+    int k = beat_place(beat);
+    if (k == 0 || first) return 1;
+    return energy_hash(v, beat, 0x7f4a7c15u) >= (k == 2 ? -e * 1.4f : (-e - 0.3f) * 1.45f);
+}
+
 /* A new step for a rhythm's stutter (v: voice 0, 1 or SEQ_X): does this step ratchet? */
 static void stut_step(Synth *s, Stut *st, int v, long step_abs, float step_s)
 {
@@ -1393,11 +1428,19 @@ static void stut_step(Synth *s, Stut *st, int v, long step_abs, float step_s)
     int steps = (int)p[RHYTHM_P(v, STUT_STEPS)];
     st->idx = (int)(step_abs % steps);
     st->n = 0;
-    if (!(int)p[RHYTHM_P(v, STUT_ON)] || !s->clock_on) return;
+    if (!s->clock_on) return;
+    float e = p[P_ENERGY];
+    double beat = (double)step_abs * rate_beats[(int)p[RHYTHM_P(v, RATE)]];
+    /* ENERGY up: more of a voice's sounding steps ratchet, off the beat */
+    int lift = e > 0 && v != SEQ_X && beat_place(beat) && (s->rh[v].hit || !(int)p[RHYTHM_P(v, GATE_ON)]) &&
+               energy_hash(v, beat, 0x3c6ef372u) < e * 0.4f;
+    if (!lift && !(int)p[RHYTHM_P(v, STUT_ON)]) return;
+    if (e < 0 && energy_hash(v, beat, 0x51ed270bu) < -2 * e) return; /* down: they go, all of them from half way */
     const SqLane *own = s->steps[SEQ_SA + v].own && st->idx >= 0 ? &s->steps[SEQ_SA + v] : NULL;
-    if (own ? !own_step(s, own, st->idx, step_abs / steps)
+    if (lift) {}
+    else if (own ? !own_step(s, own, st->idx, step_abs / steps)
             : !euclid_hit(steps, (int)p[RHYTHM_P(v, STUT_PULSES)], (int)p[RHYTHM_P(v, STUT_ROT)], st->idx)) return;
-    if (rnd01(s) >= p[RHYTHM_P(v, STUT_CHANCE)]) return;
+    if (!lift && rnd01(s) >= p[RHYTHM_P(v, STUT_CHANCE)]) return;
     int n = (int)p[RHYTHM_P(v, STUT_RATCHET)], mode = (int)p[RHYTHM_P(v, STUT_MODE)];
     if (own && own->lock[st->idx][SL_TIMES]) n = 1 + own->lock[st->idx][SL_TIMES];
     if (own && own->lock[st->idx][SL_MODE]) mode = own->lock[st->idx][SL_MODE] - 1;
@@ -1449,9 +1492,18 @@ static float euclid_gate(Synth *s, int v, double beat, int *new_hit)
         r->hit = on && (own ? own_step(s, own, r->idx, step / steps)
                             : euclid_hit(steps, (int)p[RHYTHM_P(v, GATE_PULSES)], (int)p[RHYTHM_P(v, GATE_ROT)], r->idx)) &&
                  rnd01(s) < p[RHYTHM_P(v, CHANCE)];
-        if (r->hit) { r->flash = 1; *new_hit = 1; }
+        float e = p[P_ENERGY];
+        int ghost = 0;
+        if (on && e < 0 && r->hit) {
+            int first = 0;
+            while (first < steps && !synth_hit(s, v, first)) first++;
+            r->hit = energy_keeps(e, v, step * (double)step_beats, r->idx == first);
+        } else if (on && e > 0 && !r->hit) /* quiet pulses between the others */
+            r->hit = ghost = energy_hash(v, step * (double)step_beats, 0x1b873593u) < e * 0.5f;
+        if (r->hit) { r->flash = ghost ? 0.4f : 1; *new_hit = 1; }
         r->lvl = r->pitch = 1, r->len = 0, r->pad = 0;
-        if (own && r->hit) {
+        if (ghost) r->lvl = 0.45f;
+        else if (own && r->hit) {
             const int8_t *k = own->lock[r->idx];
             r->lvl = 1 + 0.05f * k[SL_LEVEL];
             r->len = 0.1f * k[SL_LENGTH];
@@ -1800,6 +1852,9 @@ static void macro_apply(Synth *s, int n)
                 if (s->p[RHYTHM_P(o, STUT_CHANCE)] < c) mod_set(s, RHYTHM_P(o, STUT_CHANCE), c);
             }
         }
+    float e = s->p[P_ENERGY]; /* ENERGY's colour: closing a little below, driving a little above */
+    if (e < 0) mod_set(s, P_TONE, s->p[P_TONE] + 0.3f * e);
+    else if (e > 0) mod_push(s, P_DRIVE, 0.3f * e);
     s->drift_t += (double)n / s->fs;
     for (int o = 0; o < 2; o++) { /* two slow waves that never line up: a tape's wow, a little different per voice */
         double t = s->drift_t;
@@ -1829,6 +1884,7 @@ static void macro_apply(Synth *s, int n)
         mod_push(s, P_RING, 0.25f * blend);
         mod_push(s, P_FM, 0.15f * blend);
     }
+    if ((int)s->u[P_CROSS_MUTE]) mod_set(s, P_CROSS_LEVEL, 0), mod_set(s, P_CONVERSE, 0); /* (the return glides: no click) */
 }
 
 void synth_set_follow(Synth *s, int k, float level)

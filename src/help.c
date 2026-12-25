@@ -72,6 +72,8 @@ static const char *help_field(int id)
     }
     switch (id) {
     case P_BPM: return "The tempo of the rhythms, the synced LFOs, the echo and the clock out. SELECT taps it.";
+    case P_CROSS_MUTE: return "The whole cross-modulation (vocoder, FM, ring mod, morph, converse) out of the sound, its settings kept. R2 + F2 on PLAY and RINGS (R2 + the right stick's click), or L2 + A on BLEND or the cross ring.";
+    case P_ENERGY: return "One control over all the rhythms (R2 + L1 / R1 on PLAY). Below 0 the pulses thin to the beats, the stutters go and the filter closes a little; above, quiet pulses come in between, more steps ratchet and it drives harder. 0: as they are.";
     case P_SYNC: return "Wi-Fi sync with other Bricks: AUTO, LEAD or FOLLOW the tempo and the bar, or OFF.";
     case P_FADE: return "How long START takes to fade the sound in and out.";
     case P_HOP: return "When a station chosen by hand (or a scene's) comes in: at once, or on the next beat, bar or second bar.";
@@ -167,8 +169,10 @@ static const char *audio_row_help(int r)
 
 static const char *const help_any[] = {
     "START|start / stop (a tap)",
-    "START + L1/R1|previous / next page",
+    "START + L1/R1|previous / next page (PLAY, RINGS, RADIO ...)",
     "SELECT|tap tempo",
+    "START + up|drop the ANCHOR: this sound, to come back to",
+    "START + down|back to it on the bar (again: and out)",
     "F1|new patterns on all six rings",
     "F2|dice on the sound",
     "L2 + stick click|put back what it moved (Brick Pro)",
@@ -181,40 +185,73 @@ static const char *const help_any[] = {
     "MENU|quit (it asks first)",
     NULL};
 
+static const char *const help_front[] = {
+    "d-pad|the stations, the macros, the scenes",
+    "station: A|a short list of stations for it",
+    "station: X / B|its level (L2: fine)",
+    "station: Y|the dice: another station",
+    "station: L2 + A|mute it",
+    "START + A|its settings, in a pop-up",
+    "START + B|its ring, on the RINGS page",
+    "macro: X / B|more / less (A all / none)",
+    "macro: Y|the dice (L2 + Y: a nudge)",
+    "macro: START+A|what it moves (BLEND: morph, vocode ...)",
+    "macro: stick|up/down it, across the next (Pro)",
+    "BLEND: stick|up/down it, across the morph (Pro)",
+    "BLEND: L2 + A|mute the cross",
+    "scene: A|recall it (on CHANGE's line)",
+    "scene: X / Y|save into it / clear it (twice)",
+    "scene: B|name it",
+    "scene: L2 + A|try the next starting point",
+    "START + R1|the RINGS: rhythms and stages",
+    NULL};
+
+/* on both of PLAY's pages */
+static const char *const help_hands[] = {
+    "tap L2|grab a fresh slice (PADS: cut new pads)",
+    "L2 + L1 / R1|freeze voice A / B",
+    "L1 / R1|pitch down / up an octave",
+    "R2 + d-pad|filter (up/down), morph (l/r)",
+    "R2 + X / B|fold more / less",
+    "R2 + Y / A|space less / more",
+    "R2 + L1 / R1|ENERGY: thinner / busier (held: on)",
+    "R2 + SELECT|hop both stations",
+    "R2 + F2|mute the cross (stick click, Pro)",
+    "right stick|morph (l/r), filter (up/down) (Pro)",
+    "START + X|the pads",
+    "START + Y|the step editor",
+    NULL};
+
+static const char *const help_tune[] = {
+    "up / down|the stations (L1 / R1: ten)",
+    "left / right|favourites, recent or all of them",
+    "A|play it, and close",
+    "X|play it, and stay to try another",
+    "SELECT|favourite or not",
+    "B|close",
+    NULL};
+
 static const char *const help_play[] = {
     "d-pad|the ring or stage beside, above, below",
     "X / B|more / fewer pulses (stage: more/less)",
     "A|rhythm on / off",
     "Y|the dice: a new pattern",
     "START + A|its settings, in a pop-up",
-    "tap L2|grab a fresh slice (PADS: cut new pads)",
-    "START + X|the pads",
-    "START + Y|the step editor, on that ring",
+    "START + B|its section on the RHYTHM page",
     "L2 + A|mute the voice (stutter: its mode)",
     "L2 + up/down|steps",
     "L2 + left/rt|rate: 1/4, 1/8, 1/16, 1/32",
     "L2 + X / B|gate longer / shorter (stutter: ratchets)",
     "L2 + Y|turn the pattern a step",
-    "L2 + L1 / R1|freeze voice A / B",
-    "stage: down|the macros: chop, drift, dirt, air, blend",
     "stage: L2 + Y|mutate it (hold: on and on)",
-    "macro: X / B|more / less (A all / none)",
-    "macro: Y|the dice (L2 + Y: a nudge)",
-    "macro: stick|up/down it, across the next (Pro)",
-    "L1 / R1|pitch down / up an octave",
-    "R2 + d-pad|filter (up/down), morph (l/r)",
-    "R2 + X / B|fold more / less",
-    "R2 + Y / A|space less / more",
-    "R2 + L1 / R1|dice: new rhythms / new sound",
-    "R2 + SELECT|hop both stations",
     NULL};
 
 static const char *const help_popup[] = {
     "d-pad|move round the settings",
     "X / B|change the selected one (L2: fine)",
     "Y|dice on its section",
-    "A|close it (or START + A again)",
-    "START + B|its full EDIT page instead",
+    "A|on MORE, the rest; on Station, the list",
+    "A elsewhere|close it (or START + A again)",
     NULL};
 
 static const char *const help_pads[] = {
@@ -252,7 +289,8 @@ static const char *const help_edit[] = {
     "X / B|change the setting (L2: fine steps)",
     "Y|dice on the section",
     "L2 + Y|mutate the section (hold: on and on)",
-    "A|BASIC (the main pages and settings) or ALL",
+    "A|MORE: the section's finer settings",
+    "A on Station|a short list of stations for the voice",
     "tap L2|grab a fresh slice for its voice",
     "R2|MIDI learn on the setting",
     "START + A|back to PLAY",
@@ -299,8 +337,9 @@ static const char *const help_scenes[] = {
 
 static const char *const help_audio[] = {
     "up / down|the rows",
+    "A|open a section; a row's action",
     "left / right|change it (X / B too)",
-    "A|a row's action (test, record, check)",
+    "R2|MIDI learn on a TIME row",
     NULL};
 
 static const char *const help_raw[] = {
@@ -340,14 +379,26 @@ static void context(void)
         steps_help(sel_name, sizeof sel_name, sel_what, sizeof sel_what);
         return;
     }
+    if (ui.overlay == OV_TUNE) {
+        snprintf(sel_where, sizeof sel_where, "THE STATIONS");
+        int i = tune_station();
+        if (i >= 0) snprintf(sel_name, sizeof sel_name, "%s", stations.items[i].name), snprintf(sel_what, sizeof sel_what, "%s", stations.items[i].url);
+        return;
+    }
     if (play_popup_open()) {
         snprintf(sel_where, sizeof sel_where, "PLAY'S POP-UP");
         int id = play_popup_param();
         if (id >= 0) param_context(id);
         return;
     }
-    if (ui.screen == SCR_PLAY) {
+    if (on_front()) {
         snprintf(sel_where, sizeof sel_where, "PLAY");
+        if (ui.macro >= 0) param_context(P_M_CHOP + ui.macro);
+        else front_help(sel_name, sizeof sel_name, sel_what, sizeof sel_what);
+        return;
+    }
+    if (ui.screen == SCR_PLAY) {
+        snprintf(sel_where, sizeof sel_where, "THE RINGS");
         if (ui.stage >= 0) {
             static const char *const st[5] = {"THE CROSS STAGE", "THE FILTER AND THE STRINGS", "DRIVE, FOLD, CRUSH", "THE ECHO", "THE SPACE"};
             static const char *const wh[5] = {
@@ -358,10 +409,6 @@ static void context(void)
                 "The reverb and the stereo width. X / B: more or less."};
             snprintf(sel_name, sizeof sel_name, "%s", st[ui.stage]);
             snprintf(sel_what, sizeof sel_what, "%s", wh[ui.stage]);
-            return;
-        }
-        if (ui.macro >= 0) {
-            param_context(P_M_CHOP + ui.macro);
             return;
         }
         int q = ui.cell, v = SEQ_VOICE(q), stut = q >= SEQ_SA;
@@ -422,14 +469,15 @@ static void help_add(const char *head, const char *const *l)
 void help_open(void)
 {
     help_n = help_top = 0;
-    help_back = ui.overlay == OV_PADS || ui.overlay == OV_STEPS ? ui.overlay : OV_NONE;
+    help_back = ui.overlay == OV_PADS || ui.overlay == OV_STEPS || ui.overlay == OV_TUNE ? ui.overlay : OV_NONE;
     context();
     static char here_head[48]; /* kept: help_lines points at it */
     snprintf(here_head, sizeof here_head, "#BUTTONS ON %s", sel_where);
     if (help_back == OV_PADS) help_add(here_head, help_pads);
     else if (help_back == OV_STEPS) help_add(here_head, help_steps);
-    else if (play_popup_open()) help_add(here_head, help_popup), help_add("#ON PLAY", help_play);
-    else if (ui.screen == SCR_PLAY) help_add(here_head, help_play);
+    else if (help_back == OV_TUNE) help_add(here_head, help_tune);
+    else if (play_popup_open()) help_add(here_head, help_popup), help_add("#ON PLAY", ui.rings ? help_play : help_front), help_add("#ON BOTH OF PLAY'S PAGES", help_hands);
+    else if (ui.screen == SCR_PLAY) help_add(here_head, ui.rings ? help_play : help_front), help_add("#ON BOTH OF PLAY'S PAGES", help_hands);
     else if (ui.screen == SCR_RAW) help_add(here_head, help_raw);
     else help_add(here_head, ui.tab == TAB_RADIO ? help_radio : ui.tab == TAB_MIX ? help_mix : ui.tab == TAB_SCENES ? help_scenes
                                  : ui.tab == TAB_AUDIO ? help_audio : help_edit);

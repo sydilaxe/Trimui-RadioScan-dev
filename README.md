@@ -45,7 +45,7 @@ README as a PDF manual beside the package (`RadioScan-manual.pdf`)
   and chance, and a gate shape (attack, length, release) from soft swells to sharp chops. With the rhythm off,
   the voice plays continuously. A third, **cross rhythm** brings the cross-modulation (morph, vocode, ring,
   FM) in on its pulses, with the same controls and gate shape; off, the cross stage stays on as set. All three
-  rhythms are played directly on the PLAY page, as on hi5.
+  rhythms are played directly on the RINGS page, as on hi5.
 - **Stutter and glitch.** Each voice has a **stutter rhythm**, and so does the mix after cross-modulation and
   morph. On the steps it marks, the sound is chopped into 2 to 8 ratchets, in one of six modes:
   - **REPEAT:** the step's first slice, again and again.
@@ -117,7 +117,11 @@ README as a PDF manual beside the package (`RadioScan-manual.pdf`)
 
 ## The screen
 
-The PLAY page is for performing: the two rhythms and the sound, live.
+**PLAY**, the first page, is the whole instrument in three rows: the two stations (each voice's sound, engine, song
+title and level), the five [macros](#macros), and the eight scenes. **RINGS**, one page on (START + R1), is the same
+music from the inside: the rhythms, the stutters and the sound, live.
+
+On RINGS:
 
 - **Voice circles (left A, right B).** Each voice's waveform is wrapped around its circle like a polar
   oscilloscope, swinging out and in with the signal: faint and small inside for the raw broadcast, bright and wide
@@ -145,16 +149,17 @@ The PLAY page is for performing: the two rhythms and the sound, live.
   - Attacks send out ripples.
   - In the fold circle the petals bend through the folder itself.
 
-The EDIT pages (**RADIO, VOICES, RHYTHM, ENGINE, SCENES**, and with ALL also **MOD, MIX, AUDIO**) hold every setting. A strip at the bottom shows the voices
+The EDIT pages (**RADIO, VOICES, RHYTHM, ENGINE, MOD, MIX, SCENES, SETUP**) hold every setting. A strip at the bottom shows the voices
 and the five stages, with the stage you're editing ringed.
 
 | | |
 |---|---|
+| ![rings](docs/rings.png) | ![a voice's stations](docs/tune.png) |
 | ![engine](docs/engine.png) | ![rhythm](docs/rhythm.png) |
 | ![radio](docs/radio.png) | ![sound gestures](docs/playmod.png) |
 | ![mix](docs/mix.png) | ![mod](docs/mod.png) |
 | ![raw](docs/raw.png) | ![scenes](docs/scenes.png) |
-| ![pads](docs/pads.png) | |
+| ![pads](docs/pads.png) | ![setup](docs/midi.png) |
 
 ## Install
 
@@ -222,21 +227,43 @@ in `launch.sh` turns the check off. An update replaces `launch.sh`, so set any o
 
 ## Controls
 
-**The pattern.** On PLAY and the settings pages the buttons mean the same everywhere:
+**The pattern.** On PLAY, RINGS and the settings pages the buttons mean the same everywhere:
 
 | Button | Means |
 |---|---|
 | X / B | more / less of what's selected |
-| A | a switch: on / off, all / none, BASIC / ALL |
+| A | a switch: on / off, all / none, more / less of a section; on a station or a scene, play it |
 | Y | the dice: something new at random (MENU + L1 takes it back) |
 | L2 + … | the same button's second layer, finer or gentler: L2 + X / B fine steps or the gate, L2 + Y a nudge (a mutation; on a ring, a turn of its pattern), L2 + A a second switch (mute) |
 | START + … | where you are: start / stop, pages, pop-ups |
 | MENU + … | the app: undo / redo, record, help, the audio pop-up, quit |
-| R2 + … | playing: the filter, morph, fold and space by hand, MIDI learn |
+| R2 + … | playing: the filter, morph, fold, space and ENERGY by hand, MIDI learn |
 
 The lists (RADIO, SCENES, MIX) have buttons of their own, shown on their pages and in help (MENU + Y).
 
-**PLAY** (performance)
+**PLAY** (the front page: the d-pad goes up and down its three rows, and along each)
+
+| Button | On a station | On a macro | On a scene |
+|---|---|---|---|
+| A | its [station list](#station-list) | all or nothing | recall it, on SCENES' CHANGE line |
+| X | louder | more | save the sound into it (press twice over a used one) |
+| B | quieter | less | name it (a saved one) |
+| Y | the dice: another station | the dice | clear it (press twice) |
+| hold L2 + X / B | fine steps | fine steps | |
+| hold L2 + A | mute / unmute | on BLEND: mute / unmute the cross-modulation | try the next [starting point](#starting-points) |
+| hold L2 + Y | | a nudge | |
+| START + A | its settings in a pop-up (see below) | the settings it moves: **BLEND** has the morph, vocoder, FM, ring mod and the cross rhythm | |
+| START + B | its ring, on RINGS | the RINGS page | the RINGS page |
+
+On the Brick Pro the right stick's up / down plays the selected macro and across the one to its right (marked < >); on BLEND,
+across is the **morph**. On the stations and the scenes the stick is the morph (across) and the filter (up / down).
+
+<a id="station-list"></a>**The station list (A on a station)** picks what one voice plays without leaving the page, while everything plays on. It
+opens on your **FAVOURITES** (on ALL if you have none yet); left / right change to **RECENT** and **ALL**. Up / down go
+through it (L1 / R1 ten at a time), **A** plays the station and closes the list, **X** plays it and stays, so you can try
+several, **SELECT** makes it a favourite or not, and **B** closes. A station comes in when Station Hop says.
+
+**RINGS** (START + R1 from PLAY, START + L1 back)
 
 The six rhythm rings are played like hi5's pattern cells. The d-pad moves round them as they sit on screen: voice A,
 the cross and voice B along the top, each one's stutter ring under it. The selected ring is outlined, and every change
@@ -254,27 +281,35 @@ shows its pattern briefly, like `A  E(5,8) >2  1/8`.
 | hold L2 + up / down | steps |
 | hold L2 + left / right | rate: jump between 1/4, 1/8, 1/16 and 1/32 (right = faster; every rate is on the RHYTHM page) |
 | hold L2 + X / B | gate length longer / shorter (a stutter: more / fewer ratchets) |
-| hold L2 + A | mute / unmute the selected voice (on a stutter ring: its mode) |
+| hold L2 + A | mute / unmute the selected voice, or the cross-modulation on the cross ring (on a stutter ring: its mode) |
+| D-pad down from a stutter ring | the five stages (cross, filter, fold, echo, space): left / right between them, X / B its main amount, Y dice, up back to the rings |
+| hold L2 + Y on a stage | mutate it: a small random nudge to each of its settings; held, it keeps going, so the sound wanders (one undo for the whole hold) |
+| START + A | the selected ring's or stage's settings in a pop-up (see below) |
+| START + B | the selected ring's section on RHYTHM instead (the cross rings: at the bottom) |
+
+**On PLAY and RINGS both**
+
+| Button | Action |
+|---|---|
 | hold L2 + L1 / R1 | freeze voice A / B: it loops the last bar it heard, or holds this moment ([Freeze As](#freeze)), and lets the radio go (again: back to the radio) |
 | tap L2 | grab a fresh slice for the selected voice (both voices when the cross rhythm is selected); a voice on PADS cuts new pads |
 | hold R2 + D-pad | up/down: filter brighter / darker; left/right: morph toward A / B |
 | hold R2 + X / B | fold more / less |
 | hold R2 + Y / A | space less / more |
-| R2 + L1 / R1 / SELECT | dice: new rhythms / new sound / hop both stations |
+| R2 + L1 / R1 | [ENERGY](#energy) down / up (held: on and on) |
+| R2 + SELECT | hop both stations |
+| R2 + F2 | mute / unmute the cross-modulation (vocoder, FM, ring mod, morph, converse); on the Brick Pro, R2 + the right stick's click |
 | F1 | new Euclidean patterns on all six rings, new steps on one with [its own](#steps) (each stays on or off as it was) |
-| F2 | dice on every voice and engine setting (as R2 + R1) |
+| F2 | dice on every voice and engine setting |
 | L2 + F1 / F2 | Brick Pro: put back what the left / right stick moved (L2 + the stick's click; see [the sticks](#brick-pro-the-sticks)) |
 | L1 / R1 | pitch down / up an octave (LOOP, WAVE, GRAIN and PADS voices, a held moment, and the strings) |
 | SELECT | tap tempo |
 | START | start / stop (any screen; see below) |
-| D-pad down from a stutter ring | the five stages (cross, filter, fold, echo, space): left / right between them, X / B its main amount, Y dice, up back to the rings |
-| hold L2 + Y on a stage | mutate it: a small random nudge to each of its settings; held, it keeps going, so the sound wanders (one undo for the whole hold) |
-| D-pad down from a stage | the five [macros](#macros) (chop, drift, dirt, air, blend) in the stages' place: left / right between them, X / B more / less, A all or nothing, Y the dice (L2 + Y a nudge), up back to the stages; on the Brick Pro the right stick's up / down plays the selected one and across the one to its right (marked < >) |
-| START + A | the selected ring's or stage's settings in a pop-up over PLAY (see below) |
-| START + B | the selected ring's section on RHYTHM instead (the cross rings: at the bottom) |
+| START + up | drop the [anchor](#energy): the sound as it is now, to come back to (any screen) |
+| START + down | back to the anchor, on the next bar line (any screen) |
 | START + X | the [pads](#pads) (any screen) |
 | START + Y | the [step editor](#steps), on the selected ring (any screen) |
-| START + L1 / R1 | previous / next page (any screen): R1 goes to EDIT's RADIO page, L1 to AUDIO |
+| START + L1 / R1 | previous / next page (any screen): from PLAY, R1 goes to RINGS and then EDIT's RADIO, L1 to SETUP |
 | hold MENU + START | clean slate (any screen): both voices plain LIVE feeds, no effects |
 | hold MENU + SELECT | RAW in / out (any screen): the two stations untouched, with a crossfader |
 | hold MENU + L1 / R1 | undo / redo (any screen): a setting you changed, the dice, F1 / F2, a clean slate, a scene, a new pattern |
@@ -283,51 +318,59 @@ shows its pattern briefly, like `A  E(5,8) >2  1/8`.
 | hold MENU | the audio pop-up (any screen; see below) |
 | tap MENU | quit: it asks first (A leaves; B, X, Y or MENU stay). A tap counts as it's let go |
 
-**PLAY's pop-up (START + A):** the settings of the selected ring or stage in two columns over PLAY, while it plays
-on: a voice's ring shows that voice and its rhythm, a stutter ring the stutter and its rate, the cross ring the cross
-effects and the cross rhythm, a stage its own settings and its return level. The d-pad moves round them, X / B change
+<a id="energy"></a>**ENERGY (R2 + L1 / R1; RHYTHM → Energy; MIDI CC 92)** is one control over all the rhythms, from -100% to +100%, and 0 leaves
+them as they are. Going down, the 16ths thin out first and then the offbeats, until only the beats are left (and each
+rhythm's first pulse), the stutters go (all of them by half way) and the filter closes a little. Going up, quiet pulses come in between the
+others, more of the steps between the beats ratchet, and it drives harder. It changes the same steps every four bars, so it stays a pattern, and your
+rhythms are never rewritten: back at 0 they are what they were. A rhythm that is off stays off. The top line shows it
+when it isn't 0. The dice leave it alone, a scene keeps it, and a clean slate puts it to 0.
+
+**The anchor (START + up, START + down)** is a place to come back to. Drop it on a sound you like, then go anywhere:
+stations, dice, macros, scenes. START + down brings everything back on the next bar line (at once while stopped), and
+again, if you've changed nothing since, takes you out to where you were. The top line shows *anchor* while there is one.
+It lasts until you quit or drop another; to keep the sound, save it in a scene.
+
+**The pop-up (START + A):** settings over the page, while it plays on. For a voice, on PLAY or its ring, they are
+**Station** (A opens the station list), **Engine**, its size, **Level** and **Pitch**, and a **more ...** row: A on it
+opens the rest, the voice's other settings, its rhythm and its LFOs. A stutter ring has the stutter and its rate, the
+cross ring the cross effects and the cross rhythm, a stage its own settings and its return level. A macro on PLAY has the settings it plays over. The d-pad moves round them, X / B change
 the selected one (hold L2 for fine steps), Y rolls the dice on its section (MENU + L1 takes it back), and A (or
 START + A again, or a tap of MENU) closes it.
 
-**EDIT** (RADIO, VOICES, RHYTHM, ENGINE, SCENES; with ALL also MOD, MIX, AUDIO)
+**EDIT** (RADIO, VOICES, RHYTHM, ENGINE, MOD, MIX, SCENES, SETUP)
 
 | Button | Action |
 |---|---|
 | L1 / R1 | previous / next page |
 | D-pad | move round the page: up / down a setting, left / right the other column (RADIO: up / down a station, left / right a group, L2 + left / right the view) |
 | X / B | the selected setting up / down (held: it keeps going); hold L2 for fine steps |
-| tap L2 | grab a fresh slice for the voice of the selected setting (both when it isn't a voice setting); on RADIO it sets the station's kind, on AUDIO it does nothing |
-| Y | roll the dice on the selected section (one column's: voice A's or voice B's), its hidden rows too |
+| tap L2 | grab a fresh slice for the voice of the selected setting (both when it isn't a voice setting); on RADIO it sets the station's kind, on SETUP it does nothing |
+| Y | roll the dice on the selected section (one column's: voice A's or voice B's), the rows under its *more ...* too |
 | hold L2 + Y | mutate the selected section: a small random nudge to each setting; held, it keeps going (one undo for the whole hold) |
-| A | the settings pages: **BASIC** (the main pages and settings, the default) or **ALL** of them (see below) |
+| A | open the selected section's **more ...** rows, or close them (see below); on a Station, its [station list](#station-list) |
 | F1 / F2 | new Euclidean patterns / dice on the sound, as on PLAY (L2 + F1 / F2: put back what a stick moved) |
 | SELECT | tap tempo |
 | START | start / stop |
-| START + A | back to PLAY (on the ring of the rhythm setting that's selected) |
-| START + L1 / R1 | previous / next page, PLAY included (R1 on AUDIO or L1 on RADIO goes to PLAY) |
+| START + A | back to PLAY or RINGS, whichever you came from (on RINGS, to the ring of the rhythm setting that's selected) |
+| START + L1 / R1 | previous / next page, PLAY and RINGS included |
 | R2 | MIDI learn on the selected setting (VOICES, RHYTHM, ENGINE, MOD and MIX): move a knob and it's that setting's CC; R2 again cancels, X while learning leaves the setting with no CC |
 | hold MENU + START | clean slate (see below) |
 | hold MENU + L1 / R1, A, Y | undo / redo, record, help, as on PLAY |
 | hold MENU | the audio pop-up (see below) |
 
-**BASIC and ALL:** RadioScan starts in BASIC, which shows five pages (RADIO, VOICES, RHYTHM, ENGINE, SCENES) and on
-them the settings that shape the sound most, and leaves the rest to ALL (A on a settings page switches; RadioScan
-remembers which; the tab bar says *A: all* while BASIC is on). ALL adds the MOD, MIX and AUDIO pages (the audio
-devices are on the audio pop-up, hold MENU, either way). BASIC leaves out a voice's direction, focus, pan,
-drive, oscillator, freeze and Freeze As; a rhythm's attack, release and chance and a stutter's rotate and chance; Start/Stop
-Fade and Station Hop; the vocoder's bands and FM's direction; bass, treble, width and the pitch root; the second
-LFO of each voice; Scan Among; and the followers' speed. Either way, a setting that does nothing as things are set
+**More rows:** each section shows the few settings that shape the sound most, then a **more ...** row where it has
+others. A opens them and the row says **less**; A again puts them away. RadioScan remembers which are open. A setting that does nothing as things are set
 isn't shown: a rhythm's or stutter's settings while it's off, an LFO's while it has no destination (and its rate
 while it's synced), the oscillator's mix while it's off, the strings' tuning and ring at 0, LIVE's size and direction, the vocoder's amount and bands
-while it's off, FM's direction at 0, a follower's depth and speed with no destination, and on AUDIO the clock-out
+while it's off, FM's direction at 0, a follower's depth and speed with no destination, and on SETUP the clock-out
 rows in STEREO and the MIDI clock rows while it's OFF. Turn the switch on and its settings come back. Where one voice
 shows a setting and the other doesn't, the row stays with a gap beside it, so the two voices still line up.
 
 **VOICES, RHYTHM, ENGINE and MOD** are in two columns. On VOICES, RHYTHM and MOD voice A is on the left and
 voice B on the right, the same setting on the same row, so Left / Right flips between the two voices on one setting.
-RHYTHM has the tempo, Start/Stop Fade and Wi-Fi Sync along the top, then each voice's rhythm and stutter, and at the
+RHYTHM has the tempo and [Energy](#energy) along the top, then each voice's rhythm and stutter, and at the
 bottom the cross rhythm (it brings the cross effects in on its pulses) and the cross stutter. ENGINE has the stages
-in the order of PLAY's circles: the cross effects (vocode, FM, ring, morph, converse) and the shape stages on the
+in the order of RINGS' circles: the cross effects (vocode, FM, ring, morph, converse) and the shape stages on the
 left, echo, space and width, then the [strings](#strings), on the right, then the pitch root and the five macros. MOD has each
 voice's LFOs, the two input followers, Scan Among and Dial Static. A line under the columns gives the
 selected setting's whole name and value, where the columns cut them short, and the right edge shows a long page: what's
@@ -343,7 +386,8 @@ A mutes or unmutes the selected voice, and Y puts a control back to its default.
 how much it is turning the sound down. An effect's return level sets how loud it comes back, while its amount on
 the ENGINE page still sets its character (echo feedback, reverb length, how hard the folder works).
 
-**AUDIO page:** the sound devices and the live input, as TrimFX's SETUP. Up / Down choose a row, Left / Right
+**SETUP page:** what is set once and left: the sound devices, the live input, sync, clocks, recording and the sticks.
+It is in sections, one open at a time: A on a heading opens it and closes the one before. Up / Down choose a row, Left / Right
 change it, A runs a row's action (the latency test, record, the station check, the MIDI map back). **Output** and **Input**: AUTO (a USB interface
 first, else the speaker and no input) or a device by name, kept across restarts and hot-plugs in `audio.txt`.
 **Out / In Channels**: the pair of a multichannel interface (1-2, 3-4...). **Routing** (OFF by default, see
@@ -353,7 +397,7 @@ if the output runs dry) or 64 to 2048 frames, kept for each interface. **Latency
 output to the input, A measures the round trip. Then the live input (see [Live input](#live-input)): **In Gain**
 (-24 to +24 dB, hold L2 for 1 dB steps), **In Channels Used** (STEREO, LEFT ONLY, RIGHT ONLY or MONO), **Hum Filter**, **Low Cut** and
 **Noise Gate**, with a meter beside the heading, and **Follower 1 In** / **Follower 2 In** (the inputs of the
-[input followers](#live-input)). **CLOCK OUT AND MIDI CLOCK**: Output, Clock On, PPQN and Pulse Width
+[input followers](#live-input)). **TIME**: Wi-Fi Sync (see [Wi-Fi sync](#wi-fi-sync)), Start/Stop Fade and Station Hop. **CLOCK OUT AND MIDI CLOCK**: Output, Clock On, PPQN and Pulse Width
 (see [Clock out](#clock-out-mono--clock); the last three only with MONO + CLOCK), then MIDI Clock, Start/Stop, Start
 Out, In Div and Out Div (see [USB MIDI](#usb-midi); not while MIDI Clock is OFF). **RECORDING**: Record (A), Rec Stems, Rec As Station and Record Back (see
 [Recording](#recording)). **STATIONS**: Check Stations (A: try every station, see the RADIO page) and Station Lost
@@ -366,7 +410,7 @@ edge shows there are rows above or below.
 **Audio pop-up (hold MENU, from any screen):** the same sound settings as every TrimUI app on brickio, over the
 page that's showing, while the music plays on. Up / Down choose a row, Left / Right (or Y / X) change it, A runs
 it, B or MENU closes it; START still starts and stops. **OUTPUT**, **INPUT**, **OUT CH** / **IN CH** and **BUFFER**
-are the AUDIO page's; on BUFFER, A keeps the buffer running now (AUTO's, after it grew for an
+are the SETUP page's; on BUFFER, A keeps the buffer running now (AUTO's, after it grew for an
 interface that needed more) as that interface's own. Under its **MORE** row (A opens it, B goes back) are **LATENCY** and what is set once: **AUDIO MODE** (the processor at full speed, interrupts off
 the audio cores): OFF at once, ON from the next start. **DRIVER**: brickio's newer USB audio driver (NEW) or the
 kernel's own (BUILT-IN), from the next start. **CLOCK**, **USB MIDI** and **IPAD USB** show when they
@@ -449,19 +493,19 @@ and the like) aren't played and say so.
 
 **When a station drops:** a station that was playing and lost its connection (or whose server ended the stream) is
 connected again by itself, after 1, 2, 4 and 8 s and then every 15 s, saying `Reconnecting in ...` under the voice,
-while what it had buffered (up to six seconds) plays on. **AUDIO → Station Lost** decides what happens if it doesn't
+while what it had buffered (up to six seconds) plays on. **SETUP → Station Lost** decides what happens if it doesn't
 come back: **WAIT** for it (the default), or **HOP** on to the next station of the scan pool that isn't marked dead
 after three tries (about 7 s), as a station hop (in time by Station Hop), and the one after if that won't play.
 A station that won't play or keeps dropping, a voice's own or one radio scan tried, is left alone for a minute by
 radio scan, the hops and Station Lost.
 
-**Checking the stations (AUDIO → Check Stations, or L2 + X on RADIO):** every station is tried in the background,
+**Checking the stations (SETUP → Check Stations, or L2 + X on RADIO):** every station is tried in the background,
 three at a time, while the voices play on: one that gets as far as playing is alive (and its format is noted), one
 that fails or stays silent for 15 s is marked DEAD (`|dead` in `stations.txt`, the DEAD group on RADIO, `DEAD` on its
 line). A `.wav` file is alive if it's there; INPUT and BRICK LINK aren't tried. A dead station that plays later (or
 at the next check) is cleared. The RADIO page's top line shows the progress, and `log.txt` why each one failed.
 
-**Station Hop (RHYTHM, under Wi-Fi Sync):** AT ONCE, NEXT BEAT, NEXT BAR or NEXT 2 BARS. Set to a line, a station
+**Station Hop (SETUP → TIME):** AT ONCE, NEXT BEAT, NEXT BAR or NEXT 2 BARS. Set to a line, a station
 chosen by hand (the RADIO page, a hop, a scene) connects in the background while the old one plays on, then crossfades
 in over 30 ms exactly on that line, so a change lands in time. A station that doesn't connect is let go and the old
 one stays. While the clock is stopped a station changes at once.
@@ -476,7 +520,7 @@ never has it. Scenes keep it; the dice leave it alone and a clean slate turns it
 
 <a id="freeze"></a>**Freeze (L2 + L1 / R1 on PLAY, or VOICES → Freeze):** the voice keeps what it heard and stops listening to its station: change station, scan or hop the other voice while this
 one holds. LOOP and WAVE voices stop grabbing new slices. The dice leave
-Freeze alone; a clean slate lets go. **Freeze As** (VOICES, with ALL) says what it keeps:
+Freeze alone; a clean slate lets go. **Freeze As** (VOICES, under *more ...*) says what it keeps:
 
 - **THE LAST BAR** (the default): the last bar it heard (0.25 to 5 s), looped with a crossfaded seam. The voice shows
   FROZEN over its ring.
@@ -505,14 +549,14 @@ rest of its beat and goes on from there, so there is no mode to switch first.
 | L2 + Y | clear the step's locks |
 | L2 + L1 / R1 | copy the step's locks / paste them (again: on every step that's on) |
 | START | start / stop |
-| START + Y, or MENU | close; PLAY goes to that rhythm's ring |
+| START + Y, or MENU | close; RINGS goes to that rhythm's ring |
 
 A lock is what one step does differently; `-` is as the rhythm is set. **LEVEL** and **LENGTH** are how loud and how
 long it opens. **PITCH** moves the voice up to two octaves either way (not a LIVE voice: that one is the station as it
 comes). **PAD** picks the pad (a voice on PADS). **WHEN** is which times round it plays: 1:2 is every other, 4:4 the
 last of four, FIRST only the first since the start. A step with a lock has a dot in it.
 
-On PLAY, a ring on its own steps draws them; Y rolls new ones, L2 + Y turns them, and X / B (pulses) leave them alone.
+On RINGS, a ring on its own steps draws them; Y rolls new ones, L2 + Y turns them, and X / B (pulses) leave them alone.
 Pulses and Rotate leave the settings pages meanwhile. Undo takes an edit back, a scene keeps its rhythms' steps and
 brings them in on the bar line, and `settings.cfg` keeps the ones that play.
 
@@ -545,7 +589,7 @@ quitting, and a set can play from them with no Wi-Fi. You can put `.wav` files o
 stereo, up to 2.7 s) while RadioScan is closed. There is one set of pads: a scene keeps which pads a voice plays,
 not the sounds in them.
 
-**SCENES page:** eight scenes, each a whole sound (every setting but the tempo, sync, volume and the AUDIO page's,
+**SCENES page:** eight scenes, each a whole sound (every setting but the tempo, sync, volume and the SETUP page's,
 plus the two stations and the octave), and a sequence of them, kept in `scenes.txt`.
 
 | Button | On a scene | On a step of the sequence |
@@ -568,14 +612,14 @@ choose the scenes (X / B step through the saved ones), **MORPH** is how far from
 fine steps; A jumps to the other end), and **MORPH CC** the MIDI CC that plays it from any page (CC 1, the mod wheel,
 by default): X / B step it to a CC no setting has (or OFF), R2 learns it from a knob as on a setting. It's kept in
 `midimap.txt` with the settings' CCs (a setting that learns its CC takes it over). On the Brick Pro, the right stick across moves it while the SCENES page is up (faster the further it's pushed;
-it springs back or stays as AUDIO's Right Stick says). Each setting is on its way from one scene's value to the other's
+it springs back or stays as SETUP's Right Stick says). Each setting is on its way from one scene's value to the other's
 (a rate or size in even steps of its curve, a count rounded); a choice, the octave and each voice's station change
 over at half-way (the station as a hop). The morph is played, not stored: its first move is one undo step (MENU + L1
 brings back the sound from before it), and its moves after that make none until something else changes.
 
 **Undo (MENU + L1 / R1):** 32 steps back. A setting you change, on any page, in a pop-up, with PLAY's gestures or a
 MIDI CC, is a step: moving it on (a held button, a knob turned) stays one step until it rests for 1.5 s or you move
-another one. So is what changes a lot at once: the dice (F1, F2, R2 + L1 / R1, Y on a section), a clean slate, a new
+another one. So is what changes a lot at once: the dice (F1, F2, Y on a section), the anchor, a clean slate, a new
 pattern, a recalled scene or a sequence started. Undo puts the settings and stations back as they were (the toast
 says what: `undone: A Pitch`); redo goes forward again until something new is done.
 
@@ -585,10 +629,10 @@ then the buttons of the screen you're on and those that work anywhere. Up / down
 turn a page; any other button closes it.
 
 **Start / stop (tap START, from any screen):** stop fades all the sound out (the rhythms play on until it is
-silent, then stop); start begins on the downbeat and fades back in. The fade time is **RHYTHM → CLOCK →
+silent, then stop); start begins on the downbeat and fades back in. The fade time is **SETUP → TIME →
 Start/Stop Fade** (cut, 0.5 to 16 s; 2 s by default). START only starts or stops when it is let go without another
-button pressed, so START + L1 / R1 just changes page. The pages go round in a ring: PLAY (RAW while RAW is on), then
-EDIT's RADIO, VOICES, RHYTHM, ENGINE, MOD, MIX, SCENES and AUDIO (in BASIC without MOD, MIX and AUDIO).
+button pressed, so START + L1 / R1 just changes page. The pages go round in a ring: PLAY and RINGS (RAW while RAW is on), then
+EDIT's RADIO, VOICES, RHYTHM, ENGINE, MOD, MIX, SCENES and SETUP.
 
 **Clean slate (hold MENU + START, from any screen):** both voices become plain LIVE feeds at unity level (no
 pitch, crush, oscillator or drive, unmuted), the gate, stutter and cross rhythms are switched off (their patterns
@@ -599,7 +643,7 @@ radio scan stops and the voices glide home). Echo and reverb tails are cleared. 
 ### Macros
 
 Five big controls that each move many settings at once, so one gesture changes the whole character of the sound. They
-sit on PLAY under the five stages (D-pad down from a stage), in ENGINE's MACROS section, on MIDI CC 75-79, and on the
+are PLAY's middle row, in ENGINE's MACROS section, on MIDI CC 75-79, and on the
 Brick Pro's right stick (while one is selected on PLAY: up / down that one, across the one to its right, so one
 stick plays two). At 0 a macro changes nothing; turned up it plays
 over the top of your settings, as an LFO does, so your settings stay as they are and turning it back down puts the
@@ -619,7 +663,7 @@ puts them to 0. An input follower can play a macro (see [Live input](#live-input
 ### Strings
 
 Six tuned strings that whatever is broadcast sets ringing, so speech hums a chord and a drum strikes one. They come
-before the filter. On ENGINE, or START + A on PLAY's filter stage: **Strings** is how much of them is heard,
+before the filter. On ENGINE, or START + A on RINGS' filter stage: **Strings** is how much of them is heard,
 and once it's above 0, **Tuning** chooses the chord and **Ring** how long they sound (0.1 to 12 s). They're
 tuned to the Pitch Root and follow L1 / R1. MIDI CC 80 is Strings.
 
@@ -642,14 +686,14 @@ saving your own sound over one gives the scene a name of its own).
 | Two Voices Talk | BLEND | two talk stations trading the floor, morphing into each other |
 | Glitch Choir | CHOP | music and a sound as grain voices scattering in stutters; turn CHOP down and the glitch settles into a choir |
 
-**Mutation (L2 + Y):** a gentler dice. On a stage on PLAY, or a section of an EDIT page, it nudges each setting a
+**Mutation (L2 + Y):** a gentler dice. On a stage on RINGS, or a section of an EDIT page, it nudges each setting a
 little (an eighth of its range at most) and leaves the switches alone; held, it keeps nudging, so the sound wanders off
 by itself. Let go when it's right; one MENU + L1 takes the whole hold back.
 
 ### Recording
 
 MENU + A, from any screen, records what you hear to `rec/RS_<date>_<time>.wav` in the app's folder, 24-bit at the
-engine's rate; MENU + A again stops. REC and the time show at the top of the screen. On the AUDIO page, under
+engine's rate; MENU + A again stops. REC and the time show at the top of the screen. On the SETUP page, under
 RECORDING: **Rec Stems** ON also writes voice A, voice B and the cross-modulation into files of their own beside it
 (`_A`, `_B`, `_X`), sample for sample with the mix; **Rec As Station** (ON by default) adds a finished recording to
 the station list (a sound, `file://rec/...`), so a voice can loop or slice it at once. **Record Back** (OFF, 15 s by
@@ -673,7 +717,7 @@ Hold MENU + SELECT again to go back to the engine. The switch either way is a 10
 | hold L2 + up / down | the previous / next station on A |
 | hold R2 + up / down | the previous / next station on B |
 | START | start / stop (the engine underneath; RAW plays on) |
-| START + L1 / R1 | EDIT (the RADIO page picks stations too); START + L1 / R1 from RADIO / AUDIO comes back to RAW |
+| START + L1 / R1 | EDIT (the RADIO page picks stations too); START + L1 / R1 from RADIO / SETUP comes back to RAW |
 
 Each side shows its station, its song title, a meter of the stream as it arrives and how much the fader lets
 through. Only the crossfade happens to the sound. At either end of the fader the other station is
@@ -687,7 +731,7 @@ when the output is set to mono + clock.
 ### Brick Pro: the sticks
 
 Both sticks **nudge**: pushed, a stick moves what it plays along its whole range, faster the further you push it,
-and the centre means "no change". What happens when you let go is yours to choose on the AUDIO page (**STICKS**,
+and the centre means "no change". What happens when you let go is yours to choose on the SETUP page (**STICKS**,
 kept in `settings.cfg`): **SPRING BACK** (the default) or **STAY**, for each stick. **L2 + a stick's click** puts
 back what that stick moved in STAY, to where it was before its first push. Once you change it another way (a
 station picked on RADIO, a knob, X / B), that is yours: the click leaves it.
@@ -702,11 +746,12 @@ you let go on becomes the voice's own. It takes over from a voice's RADIO SCAN L
 screen, RAW included.
 
 The right stick: **left / right moves morph toward voice A / voice B, up / down opens / closes the filter**; on PLAY's
-macro row it plays two macros instead (up / down the selected one, across the one to its right). Pushed
+macro row it plays two macros instead (up / down the selected one, across the one to its right; on BLEND, across stays the
+morph). **R2 + its click** mutes the whole cross-modulation and brings it back. Pushed
 all the way it goes from one end of the range to the other in two seconds. On SPRING BACK it plays them by hand
 over the top of the settings and any LFO, and glides back when you let go: your settings don't change and nothing
 is saved. On STAY it changes the settings themselves: they stay where you leave them, are saved, and MENU + L1
-undoes them like any change. The centre of PLAY shows the morph as it plays. In RAW, left / right moves the
+undoes them like any change. The centre of RINGS shows the morph as it plays. In RAW, left / right moves the
 crossfader; on the SCENES page (with a morph to play), the scene morph; on PLAY with a [macro](#macros) selected,
 up / down plays that macro instead of the filter (SPRING BACK: it goes back to where it was when you let go).
 
@@ -747,12 +792,12 @@ works from any page:
 - **MIDI learn:** on any setting of VOICES, RHYTHM, ENGINE, MOD or MIX, press **R2** (the panel says *LEARN: move a
   CC*) and move a knob: that CC is the setting's now, and its only one. R2 again cancels; X while learning leaves
   the setting with no CC. The panel shows each setting's CC. The map is kept in `midimap.txt` in the app folder;
-  **AUDIO → MIDI Map** (A) or deleting the file puts RadioScan's own back. A CC a newer version adds (the macros'
+  **SETUP → MIDI Map** (A) or deleting the file puts RadioScan's own back. A CC a newer version adds (the macros'
   75-79) joins a kept map where that CC is still free.
 - **Program change:** 1-8 recall the scenes 1-8, on any channel, when CHANGE on SCENES says, so a sequencer or a foot
   controller can switch them. (Some gear counts programs from 0: its 0 is 1 here.)
 
-- **Clock** (AUDIO, CLOCK OUT AND MIDI CLOCK): **MIDI Clock** picks which way it goes. **AUTO** (the default) sends clock (24 a
+- **Clock** (SETUP, CLOCK OUT AND MIDI CLOCK): **MIDI Clock** picks which way it goes. **AUTO** (the default) sends clock (24 a
   quarter note), START and STOP to every MIDI port while the rhythms run, and follows a clock that comes in
   instead; **SEND** always sends and ignores one coming in; **FOLLOW** only follows; **OFF** neither. A clock coming
   in sets the tempo (a straight line through the last four beats of ticks, so USB's jitter averages out: within a
@@ -787,7 +832,7 @@ leader's tempo and bar but is started and stopped by hand. A leader that follows
 on. `RS_LINK=0` in `launch.sh` leaves the bottom port alone.
 
 The same cable carries the leader's sound: tune a voice to **BRICK LINK** and it plays what the leading Brick
-plays (a leader running an app that sends it, such as Columbia Street). The AUDIO page names the Brick sending.
+plays (a leader running an app that sends it, such as Columbia Street). The SETUP page names the Brick sending.
 `RS_LINK_AUDIO=0` doesn't offer it.
 
 ## Live input
@@ -797,20 +842,20 @@ input becomes the **INPUT** station: a voice tuned to it plays the input live th
 and cross-modulation, as it would a station. The interface's output takes over from the speaker as before. Both run
 through brickio's USB audio: one interface both ways runs from one real-time thread (DUPLEX: one clock, no
 cushion), else the input is resampled onto the output's clock. The interface runs on brickio's newer USB audio
-driver where it can (AUDIO's status line: `driver NEW`; see `RS_DRIVER` under [Settings](#settings)), in its own
+driver where it can (SETUP's status line: `driver NEW`; see `RS_DRIVER` under [Settings](#settings)), in its own
 sample format (`NATIVE`). A mono interface, or one channel chosen with **In
 Channels Used**, plays on both sides.
 
 **Hum.** Powering or charging the Brick while it's wired to other gear can make a ground loop: a steady mains hum
 (50 or 60 Hz and its harmonics) on the input. Best is to stop it at the source: run the Brick on its battery, power
 the hub (not the Brick) from the wall, or put a ground-loop isolator or a USB isolator in the audio or USB line.
-What's left, the AUDIO page takes off: **Hum Filter** 50 Hz or 60 Hz (your country's mains) puts narrow notches on it
+What's left, the SETUP page takes off: **Hum Filter** 50 Hz or 60 Hz (your country's mains) puts narrow notches on it
 and its next three harmonics (over 45 dB down, the music around them untouched), **Low Cut** (30 Hz by default, up to
 240) takes rumble and DC, and **Noise Gate** (-72 to -30 dB) shuts what hum or hiss is left between phrases (2 ms
 open, held 100 ms, closing over 80 ms).
 
 **Input followers.** Two followers turn an input's level into movement: the louder it is, the further it moves a
-setting. On AUDIO, **Follower 1 In** and **Follower 2 In** pick what each one hears: **MAIN IN** (what voice A's INPUT
+setting. On SETUP, **Follower 1 In** and **Follower 2 In** pick what each one hears: **MAIN IN** (what voice A's INPUT
 hears, after the input stage) or one channel of the interface, **IN 1** to **IN 8** (with In Gain; without a
 multichannel interface IN 1 and IN 2 are the input's left and right). The row shows its level as it moves. On the MOD
 page, each follower's **Destination** is what it moves: the filter, morph, fold, echo or space, one of the five
@@ -826,7 +871,7 @@ ducks the radio while you speak.
 ## Routing
 
 RadioScan's routing is brickio's routing page, the same page as in TrimFX and the other TrimUI apps. Open it with A on
-**AUDIO → Routing** or on the audio pop-up's **ROUTING** row. Up / Down choose a row, Left / Right (or Y / X, A)
+**SETUP → Routing** or on the audio pop-up's **ROUTING** row. Up / Down choose a row, Left / Right (or Y / X, A)
 change it, B closes it, and MENU opens the audio pop-up over it. The page starts with **PRESET**:
 
 - **OFF** (the default): RadioScan sounds and behaves as before on any interface. The mix goes on the Out Channels
@@ -859,7 +904,7 @@ first time, the old `multichannel`, `in_a` and `in_b` settings are read into it.
 ## Wi-Fi sync
 
 RadioScan shares its clock with other units on the same Wi-Fi network that speak the same sync protocol.
-Set it under **RHYTHM → CLOCK → Wi-Fi Sync**:
+Set it under **SETUP → TIME → Wi-Fi Sync**:
 
 | Setting | Behavior |
 |---|---|
@@ -882,7 +927,7 @@ networks and some public Wi-Fi block this; a phone hotspot works well and also g
 
 ## Clock out (mono + clock)
 
-As on HI5, RadioScan can lead other gear with clock pulses. Under **AUDIO → CLOCK OUT AND MIDI CLOCK**, set **Output** to
+As on HI5, RadioScan can lead other gear with clock pulses. Under **SETUP → CLOCK OUT AND MIDI CLOCK**, set **Output** to
 **MONO + CLOCK**: the sound plays in mono on one side of the headphone jack and clock pulses on the other. Split
 it with a stereo-to-two-mono cable and plug the clock side into a Pocket Operator, Volca or other sync input.
 
@@ -948,7 +993,8 @@ pressed and `RS_JOYMAP=F1=..,F2=..` moves them.
 | --- | --- |
 | `src/main_trimui.c` | The platform layer: the screen (scaled from 640x480), SDL's input (MustardOS's controller, the Brick Pro's sticks), setup and `main` |
 | `src/ui.c` | The pages' state, the on-screen keyboard, the scan lists, the update prompt, and what every button does |
-| `src/page_play.c`, `src/page_edit.c` | Drawing PLAY and RAW; the EDIT pages, MIX, AUDIO and the audio pop-up |
+| `src/page_front.c` | PLAY, the front page (stations, macros, scenes), and a voice's station list |
+| `src/page_play.c`, `src/page_edit.c` | Drawing RINGS and RAW; the EDIT pages, MIX, SETUP and the audio pop-up |
 | `src/page_steps.c` | The step editor's pop-up (brickio's `stepedit` on the six rhythms) |
 | `src/page_pads.c` | The pads: cutting, keeping, their files and pop-up |
 | `src/gfx.c`, `src/font.h` | Drawing into the page, and the font |
@@ -997,8 +1043,8 @@ virtual joystick and checks what the app does with each, then does the same with
 and checks the rings, the level bar, the beat and that the lights are given back.
 
 `radioscan --uitest` checks the two-column pages (every setting on one page once, voice B's beside voice A's, the
-d-pad reaching every setting, X / B and L2's fine steps, the dice on one column's section, the clock rows on AUDIO)
-PLAY's d-pad round the six rings, with X, B, Y, A and L2 + A on a ring, START + A both ways, and that `settings.cfg`
+d-pad reaching every setting, X / B and L2's fine steps, the dice on one column's section, the clock rows on SETUP),
+the front page and the station list, RINGS' d-pad round the six rings, with X, B, Y, A and L2 + A on a ring, START + A both ways, and that `settings.cfg`
 keeps the page, the ring and each page's row.
 
 `radioscan --featuretest` checks what plays and what is kept: undo, scenes, freeze and the held moment, the pads (cut at
@@ -1024,14 +1070,14 @@ version changes the sound defaults, older settings keep their stations but start
 `launch.sh` keeps all four cores online with the performance CPU governor while RadioScan runs (and puts the
 governor back afterwards), as the other TrimUI ports do. It has a few optional switches:
 
-- `RS_BUFFER`: one audio buffer size for every device, over the AUDIO page's **Buffer** (1024 frames by default,
+- `RS_BUFFER`: one audio buffer size for every device, over the SETUP page's **Buffer** (1024 frames by default,
   about 21 ms, half the Miyoo's; 2048 if you hear crackle).
 - `RS_SYNC_LATENCY`: the frames the sound driver holds before they're heard (`RS_BUFFER` by default). Change it
   only if Wi-Fi sync sounds early or late against another app.
 - `RS_RATE`: engine rate (48000 by default; 44100 is a little lighter).
 - `RS_AUDIO`: `internal` keeps the sound on the speaker and headphones; part of a device's name picks that device
   (the names are in `log.txt`). By default a USB sound card or DAC takes over while it's plugged in, and the
-  speaker comes back when it's unplugged. The AUDIO page's **Output** choice is kept in `audio.txt`.
+  speaker comes back when it's unplugged. The SETUP page's **Output** choice is kept in `audio.txt`.
 - `RS_INPUT`: the same for the live input (`internal`: none).
 - `RS_DIRECT=0`, `RS_DUPLEX=0`, `RS_PERIODS=3`, `RS_PIN=0`, `RS_CORES=out,in`: brickio's USB audio, for comparing
   (the shared ALSA path, no single-thread DUPLEX, a period more queued, no cores of their own for the audio threads).
@@ -1043,12 +1089,12 @@ governor back afterwards), as the other TrimUI ports do. It has a few optional s
   for the Brick: `snd-usb-audio-bk.ko` in the app folder) and moves USB audio interfaces to it; any it won't take
   stay with the built-in one, and on any other kernel nothing changes. If a run with it doesn't end cleanly (a
   crash, the Brick frozen), the next start writes `driver-off.txt` saying so and uses the built-in driver from then
-  on; delete the file, or set `RS_DRIVER=bk`, to try the newer one again. The AUDIO page says which is in use.
+  on; delete the file, or set `RS_DRIVER=bk`, to try the newer one again. The SETUP page says which is in use.
 - `RS_AUDIO_PATH=sdl`: the old SDL-only sound path (no input, no device choice), to compare.
 - `RS_ROTATE`: 90, 180 or 270 turns the picture, for a firmware whose screen is turned.
 - `RS_JOYMAP`: another firmware's button numbers, e.g. `RS_JOYMAP=A=0,B=1`.
 - `RS_MIDI=0`: no USB MIDI (and no clock link); `RS_MIDI_CLOCK=0` / `RS_MIDI_FOLLOW=0`: never send / follow MIDI
-  clock, whatever AUDIO's MIDI Clock says; `RS_MIDI_RELAY=0`: don't pass a followed clock on; `RS_MIDI_PROGRAM=0`: ignore program changes; `RS_LINK=0`: leave
+  clock, whatever SETUP's MIDI Clock says; `RS_MIDI_RELAY=0`: don't pass a followed clock on; `RS_MIDI_PROGRAM=0`: ignore program changes; `RS_LINK=0`: leave
   the bottom USB port alone, `RS_LINK_AUDIO=0`: no BRICK LINK feed (see
   [Linking Bricks over USB](#linking-bricks-over-usb)).
 - `RS_MLOCK=0`: don't lock the program in memory (it is by default, so the sound never waits on a page being read
@@ -1131,7 +1177,7 @@ itself never touches the SD card on a button press.
 - MP3, AAC (in ADTS: LC and HE-AAC v1 and v2) and Ogg (Vorbis or stereo Opus) streams, HLS with MPEG-TS or packed
   audio segments, plus local `.wav` files. FLAC, HLS in fMP4 segments or with DRM, AAC in MP4 or LATM, and surround
   Opus stations are skipped or reported as unsupported.
-- Station URLs change over time. Check Stations (AUDIO) finds the ones that stopped working; remove them (X twice
+- Station URLs change over time. Check Stations (SETUP) finds the ones that stopped working; remove them (X twice
   on the RADIO page) or scan for a replacement.
 - The voice detector uses simple speech features (pauses between syllables, fricative bursts). It works well on
   clear talk against dense music, but a sparse solo instrument or a busy talk show can fool it.

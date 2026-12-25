@@ -53,49 +53,80 @@ int param_idle(int id)
     return 0;
 }
 
-/* the settings only ADVANCED shows: the finer ones, the second LFOs */
-static int param_advanced(int id)
+/* the settings a section keeps under MORE: the finer ones, and all of the second LFOs and the macros (the front page
+ * plays those) */
+static int param_fine(int id)
 {
-    static const short adv[] = {P_A_DIR, P_A_FOCUS, P_A_PAN, P_A_DRIVE, P_A_OSC, P_A_OSC_MIX, P_A_FREEZE, P_A_FREEZE_AS,
-                                P_A_ATTACK, P_A_RELEASE, P_A_CHANCE, P_A_STUT_ROT, P_A_STUT_CHANCE,
-                                P_FADE, P_HOP, P_BANDS, P_FM_DIR, P_LOW, P_HIGH, P_WIDTH, P_ROOT, P_SCAN_POOL,
-                                P_F1_SPEED, P_F2_SPEED};
+    static const short fine[] = {P_A_DIR, P_A_PAD, P_A_FOCUS, P_A_PAN, P_A_DRIVE, P_A_OSC, P_A_OSC_MIX, P_A_FREEZE, P_A_FREEZE_AS,
+                                 P_A_GATE_STEPS, P_A_GATE_ROT, P_A_LENGTH, P_A_ATTACK, P_A_RELEASE, P_A_CHANCE,
+                                 P_A_STUT_STEPS, P_A_STUT_PULSES, P_A_STUT_ROT, P_A_STUT_CHANCE, P_A_LFO1_WAVE, P_A_LFO1_SYNC,
+                                 P_VOCODE_AMT, P_BANDS, P_FM, P_FM_DIR, P_RING, P_CONVERSE, P_RESO, P_LOW, P_HIGH, P_DRIVE, P_CRUSH,
+                                 P_WIDTH, P_STR_CHORD, P_STR_RING, P_ROOT, P_F1_SPEED, P_F2_SPEED};
     int f = field_of(id);
     if (f >= P_A_LFO2_WAVE && f <= P_A_LFO2_DEST) return 1;
-    for (unsigned i = 0; i < sizeof adv / sizeof adv[0]; i++)
-        if (adv[i] == f) return 1;
+    if (id >= P_M_CHOP && id <= P_M_BLEND) return 1;
+    for (unsigned i = 0; i < sizeof fine / sizeof fine[0]; i++)
+        if (fine[i] == f) return 1;
     return 0;
 }
 
-int param_shown(int id) { return grid_all || ((ui.advanced || !param_advanced(id)) && !param_idle(id)); }
+int param_shown(int id) { return grid_all || !param_idle(id); }
 
-/* a heading, then the settings from..to that are on the page (and shown) */
-void grid_section(Grid *g, int c, const char *hdr, int from, int to, int page)
+static short more_at[MORE_B * 2]; /* a setting of each section with a MORE row */
+static int more_open(int ms) { return ms < 0 || grid_all || (ui.more >> ms & 1); }
+int more_first(int id) { return is_more(id) ? more_at[id - CELL_MORE] : id; }
+void more_toggle(int id)
 {
-    int any = 0; /* a section with nothing shown (BASIC, or idle) leaves no heading either */
-    for (int i = from; i <= to && !any; i++) any = param_info[i].page == page && param_shown(i);
+    if (is_more(id)) ui.more ^= 1u << ((id - CELL_MORE) % MORE_B), ui.dirty_settings = 1;
+}
+void grid_more_row(Grid *g, int c, int ms, int first)
+{
+    if (grid_all) return;
+    int k = ms + c * MORE_B;
+    more_at[k] = (short)first;
+    grid_put(g, c, CELL_MORE + k, NULL);
+}
+int more_of(const Grid *g, int row, int col)
+{
+    for (int r = row; r < g->n; r++) {
+        if (is_more(g->id[r][col])) return g->id[r][col];
+        if (r > row && g->id[r][col] == ROW_HEADER) break;
+    }
+    return -1;
+}
+
+/* a heading, then the settings from..to that are on the page: the main ones, and with its MORE open the finer ones too */
+void grid_section(Grid *g, int c, int ms, const char *hdr, int from, int to, int page)
+{
+    int any = 0, fine = 0; /* a section with nothing to show (idle) leaves no heading either */
+    for (int i = from; i <= to; i++)
+        if (param_info[i].page == page && param_shown(i)) any = 1, fine |= param_fine(i);
     if (!any) return;
     grid_put(g, c, ROW_HEADER, hdr);
     for (int i = from; i <= to; i++)
-        if (param_info[i].page == page && param_shown(i)) grid_put(g, c, i, NULL);
+        if (param_info[i].page == page && param_shown(i) && (more_open(ms) || !param_fine(i))) grid_put(g, c, i, NULL);
+    if (from == P_VOCODE) grid_put(g, c, P_CROSS_MUTE, NULL); /* the cross's own on / off */
+    if (fine && ms >= 0) grid_more_row(g, c, ms, from);
 }
 /* voice A's from..to on the left, voice B's on the right, the same setting on the same row: a row is there if either
  * voice shows it, with a gap on the side that doesn't */
-static void grid_mirror(Grid *g, const char *ha, const char *hb, int from, int to, int page)
+static void grid_mirror(Grid *g, int ms, const char *ha, const char *hb, int from, int to, int page)
 {
-    int any = 0;
-    for (int i = from; i <= to && !any; i++) any = param_info[i].page == page && (param_shown(i) || param_shown(i + OSC_STRIDE));
+    int any = 0, fine = 0;
+    for (int i = from; i <= to; i++)
+        if (param_info[i].page == page && (param_shown(i) || param_shown(i + OSC_STRIDE))) any = 1, fine |= param_fine(i);
     if (!any) return;
     grid_level(g);
     grid_put(g, 0, ROW_HEADER, ha);
     grid_put(g, 1, ROW_HEADER, hb);
     for (int i = from; i <= to; i++) {
-        if (param_info[i].page != page) continue;
+        if (param_info[i].page != page || (!more_open(ms) && param_fine(i))) continue;
         int a = param_shown(i), b = param_shown(i + OSC_STRIDE);
         if (!a && !b) continue;
         grid_put(g, 0, a ? i : CELL_EMPTY, NULL);
         grid_put(g, 1, b ? i + OSC_STRIDE : CELL_EMPTY, NULL);
     }
+    if (fine) grid_more_row(g, 0, ms, from), grid_more_row(g, 1, ms, from + OSC_STRIDE);
     grid_level(g);
 }
 
@@ -103,37 +134,39 @@ void build_grid(int tab, Grid *g)
 {
     memset(g, 0, sizeof *g);
     switch (tab) {
-    case TAB_VOICES: grid_mirror(g, "VOICE A", "VOICE B", P_A_STATION, P_A_STATION + OSC_STRIDE - 1, PAGE_VOICES); break;
+    case TAB_VOICES: grid_mirror(g, MS_VOICE, "VOICE A", "VOICE B", P_A_STATION, P_A_STATION + OSC_STRIDE - 1, PAGE_VOICES); break;
     case TAB_RHYTHM:
-        grid_put(g, 0, ROW_HEADER, "CLOCK");
+        grid_put(g, 0, ROW_HEADER, "CLOCK"); /* (Wi-Fi sync, the fade and the hops' timing are on SETUP) */
         grid_put(g, 0, P_BPM, NULL);
-        if (param_shown(P_FADE)) grid_put(g, 0, P_FADE, NULL);
         grid_put(g, 1, ROW_HEADER, "");
-        grid_put(g, 1, P_SYNC, NULL);
-        if (param_shown(P_HOP)) grid_put(g, 1, P_HOP, NULL);
-        grid_mirror(g, "RHYTHM A", "RHYTHM B", P_A_GATE_ON, P_A_STUT_ON - 1, PAGE_RHYTHM);
-        grid_mirror(g, "STUTTER A", "STUTTER B", P_A_STUT_ON, P_A_STUT_CHANCE, PAGE_RHYTHM);
-        grid_level(g); /* the cross rhythm that brings the cross effects in, and its stutter on the mix after them */
-        grid_section(g, 0, "CROSS RHYTHM", P_X_GATE_ON, P_X_STUT_ON - 1, PAGE_RHYTHM);
-        grid_section(g, 1, "CROSS STUTTER", P_X_STUT_ON, P_X_STUT_CHANCE, PAGE_RHYTHM);
+        grid_put(g, 1, P_ENERGY, NULL);
+        grid_level(g);
+        grid_mirror(g, MS_RHYTHM, "RHYTHM A", "RHYTHM B", P_A_GATE_ON, P_A_STUT_ON - 1, PAGE_RHYTHM);
+        grid_mirror(g, MS_STUT, "STUTTER A", "STUTTER B", P_A_STUT_ON, P_A_STUT_CHANCE, PAGE_RHYTHM);
+        /* the cross rhythm that brings the cross effects in, and its stutter on the mix after them */
+        grid_section(g, 0, MS_XRHYTHM, "CROSS RHYTHM", P_X_GATE_ON, P_X_STUT_ON - 1, PAGE_RHYTHM);
+        grid_section(g, 1, MS_XSTUT, "CROSS STUTTER", P_X_STUT_ON, P_X_STUT_CHANCE, PAGE_RHYTHM);
         grid_level(g);
         break;
-    case TAB_ENGINE: /* the stages, in the order of PLAY's circles (the cross first), the key and the macros */
-        grid_section(g, 0, "CROSS", P_VOCODE, P_CONVERSE, PAGE_ENGINE);
-        grid_section(g, 0, "SHAPE", P_TONE, P_CRUSH, PAGE_ENGINE);
-        grid_section(g, 1, "SPACE", P_ECHO, P_WIDTH, PAGE_ENGINE);
-        grid_section(g, 1, "STRINGS", P_STRINGS, P_STR_RING, PAGE_ENGINE);
-        if (param_shown(P_ROOT)) grid_section(g, 1, "KEY", P_ROOT, P_ROOT, PAGE_ENGINE);
-        grid_section(g, 1, "MACROS", P_M_CHOP, P_M_BLEND, PAGE_ENGINE);
+    case TAB_ENGINE: /* the stages, in the order of the RINGS page's circles (the cross first), the key and the macros */
+        grid_section(g, 0, MS_CROSS, "CROSS", P_VOCODE, P_CONVERSE, PAGE_ENGINE);
+        grid_section(g, 0, MS_SHAPE, "SHAPE", P_TONE, P_CRUSH, PAGE_ENGINE);
+        grid_section(g, 1, MS_SPACE, "SPACE", P_ECHO, P_WIDTH, PAGE_ENGINE);
+        grid_put(g, 1, ROW_HEADER, "STRINGS AND KEY");
+        for (int i = P_STRINGS; i <= P_STR_RING; i++)
+            if (param_shown(i) && (more_open(MS_STRINGS) || !param_fine(i))) grid_put(g, 1, i, NULL);
+        if (more_open(MS_STRINGS)) grid_put(g, 1, P_ROOT, NULL);
+        grid_more_row(g, 1, MS_STRINGS, P_STRINGS);
+        grid_section(g, 1, MS_MACROS, "MACROS", P_M_CHOP, P_M_BLEND, PAGE_ENGINE);
         grid_level(g);
         break;
     case TAB_MOD:
-        grid_mirror(g, "LFO A1", "LFO B1", P_A_LFO1_WAVE, P_A_LFO1_DEST, PAGE_MOD);
-        if (ui.advanced || grid_all) grid_mirror(g, "LFO A2", "LFO B2", P_A_LFO2_WAVE, P_A_LFO2_DEST, PAGE_MOD);
-        grid_section(g, 0, "FOLLOWER 1", P_F1_DEST, P_F1_SPEED, PAGE_MOD);
-        grid_section(g, 1, "FOLLOWER 2", P_F2_DEST, P_F2_SPEED, PAGE_MOD);
+        grid_mirror(g, MS_LFO1, "LFO A1", "LFO B1", P_A_LFO1_WAVE, P_A_LFO1_DEST, PAGE_MOD);
+        grid_mirror(g, MS_LFO2, "LFO A2", "LFO B2", P_A_LFO2_WAVE, P_A_LFO2_DEST, PAGE_MOD);
+        grid_section(g, 0, MS_FOLLOW, "FOLLOWER 1", P_F1_DEST, P_F1_SPEED, PAGE_MOD);
+        grid_section(g, 1, MS_FOLLOW, "FOLLOWER 2", P_F2_DEST, P_F2_SPEED, PAGE_MOD);
         grid_level(g);
-        grid_section(g, 0, "RADIO SCAN", P_SCAN_POOL, P_DIAL, PAGE_MOD);
+        grid_section(g, 0, MS_SCAN, "RADIO SCAN", P_SCAN_POOL, P_DIAL, PAGE_MOD);
         grid_level(g);
         break;
     }
@@ -152,7 +185,7 @@ void grid_fix_sel(const Grid *g, int *row, int *col)
         }
 }
 
-/* the cursor put back on setting id after rows came or went (a change, A's BASIC / ALL); unchanged if it's gone */
+/* the cursor put back on setting id after rows came or went (a change, a MORE row); unchanged if it's gone */
 void grid_seek(const Grid *g, int id, int *row, int *col)
 {
     for (int r = 0; r < g->n && id >= 0; r++)
@@ -161,7 +194,7 @@ void grid_seek(const Grid *g, int id, int *row, int *col)
 }
 
 /* the settings of the section that holds id (its column, between headings) and the section's name: g is built with
- * grid_all set, so the dice and mutation reach what BASIC or idle rows hide */
+ * grid_all set, so the dice and mutation reach what MORE and idle rows hide */
 int grid_section_of(const Grid *g, int id, int *ids, int max, const char **name)
 {
     int row = -1, c = 0;
@@ -191,14 +224,12 @@ static void draw_tabs(void)
 {
     int x = 12;
     for (int i = 0; i < TAB_COUNT; i++) {
-        if (!tab_shown(i)) continue; /* BASIC: MOD, MIX and AUDIO come with A (ALL) */
         int sel = ui.tab == i;
         if (sel) disc(x, 16, 7, C_LEAF);
         else circle(x, 16, 7, C_DIM);
         text(x + 14, 7, tab_names[i], sel ? C_TEXT : C_DIM, 0);
         x += 14 + (int)strlen(tab_names[i]) * FONT_W + 16; /* (all eight just fit) */
     }
-    if (!ui.advanced) text(x + 4, 7, "A: all", C_DIM, 0);
 }
 
 /* where a value sits between its parameter's ends, 0..1 (log parameters on a log scale) */
@@ -274,6 +305,11 @@ void draw_grid(const Grid *gp, int *sel, int *col, int *scroll, int gx, int gy, 
             }
             int on = i == *sel && c == *col;
             if (on) fill(x0, y - 2, colw - 4, 22, C_SEL);
+            if (is_more(id)) { /* the section's finer settings: A shows or folds them */
+                int open = ui.more >> ((id - CELL_MORE) % MORE_B) & 1;
+                text(x, y, open ? "less" : "more ...", on ? C_LEAF : C_OFF, 0);
+                continue;
+            }
             draw_param_row(id, x, y, x0 + 150, x0 + 163, (x0 + colw - 6 - (x0 + 163)) / FONT_W, on);
         }
     }
@@ -294,6 +330,7 @@ void draw_grid(const Grid *gp, int *sel, int *col, int *scroll, int gx, int gy, 
 void draw_param_full(int id, int x, int y, int chars)
 {
     const float *p = synth_params(syn);
+    if (is_more(id)) { text(x, y, "A: the finer settings of this section, shown or folded away", C_DIM, chars); return; }
     if (id >= 0) {
         char val[160], b[200];
         if (!strcmp(param_info[id].unit, "station")) {
@@ -435,6 +472,7 @@ static const char *const ar_names[AR_COUNT] = {"DEVICES", "Output", "Input", "Ou
                                                "Routing", "Buffer", "Latency Test", "LIVE INPUT", "In Gain",
                                                "In Channels Used", "Hum Filter", "Low Cut",
                                                "Noise Gate", "Follower 1 In", "Follower 2 In",
+                                               "TIME", "Wi-Fi Sync", "Start/Stop Fade", "Station Hop",
                                                "CLOCK OUT AND MIDI CLOCK", "", "", "", "", "", "", "",
                                                "", "", "RECORDING", "Record", "Rec Stems", "Rec As Station",
                                                "Record Back", "STATIONS", "Check Stations", "Station Lost",
@@ -442,12 +480,22 @@ static const char *const ar_names[AR_COUNT] = {"DEVICES", "Output", "Input", "Ou
                                                "MIDI AND LOG", "MIDI Map", "Log"};
 /* the clock-out and MIDI-clock rows are settings (settings.cfg, MIDI learn aside): AR_OUTPUT .. AR_MIDI_OUT_DIV */
 _Static_assert(AR_MIDI_OUT_DIV - AR_OUTPUT == P_MIDI_OUT_DIV - P_OUTPUT, "AUDIO's clock rows follow the params");
-int ar_param(int r) { return r >= AR_OUTPUT && r <= AR_MIDI_OUT_DIV ? P_OUTPUT + (r - AR_OUTPUT) : -1; }
+int ar_param(int r)
+{
+    if (r >= AR_OUTPUT && r <= AR_MIDI_OUT_DIV) return P_OUTPUT + (r - AR_OUTPUT);
+    return r == AR_SYNC ? P_SYNC : r == AR_FADE ? P_FADE : r == AR_HOP ? P_HOP : -1;
+}
 const char *ar_name(int r) { return ar_param(r) >= 0 ? param_label(ar_param(r), synth_params(syn)) : ar_names[r]; }
 #define AR_VISIBLE 16 /* rows on screen at once: the page scrolls to keep the selected one in view */
-/* a clock-out or MIDI-clock row that does nothing as things are set (STEREO, MIDI clock OFF): not shown */
-int ar_hidden(int r) { return !grid_all && ar_param(r) >= 0 && param_idle(ar_param(r)); }
-int ar_header(int r) { return r == AR_H_DEV || r == AR_H_LIVE || r == AR_H_CLOCK || r == AR_H_REC || r == AR_H_STATIONS || r == AR_H_STICKS || r == AR_H_MORE; }
+int ar_header(int r) { return r == AR_H_DEV || r == AR_H_LIVE || r == AR_H_TIME || r == AR_H_CLOCK || r == AR_H_REC || r == AR_H_STATIONS || r == AR_H_STICKS || r == AR_H_MORE; }
+static int section_of_row(int r) { while (r > 0 && !ar_header(r)) r--; return r; }
+/* SETUP's sections: one open at a time (the one the cursor is in, or the last opened), the others only their headings */
+static int ar_open = AR_H_DEV;
+int ar_section_open(void) { return ar_open; }
+void ar_section_toggle(int h) { ar_open = ar_open == h ? -1 : h; }
+/* a row that isn't shown: its section is folded, or it does nothing as things are set (STEREO, MIDI clock OFF) */
+int ar_idle(int r) { return ar_param(r) >= 0 && param_idle(ar_param(r)); }
+int ar_hidden(int r) { return !grid_all && !ar_header(r) && (section_of_row(r) != ar_open || ar_idle(r)); }
 static float in_meter; /* the live input's peak as shown, decaying */
 
 void audio_row_value(int r, char *v, int n)
@@ -535,7 +583,9 @@ void audio_row_value(int r, char *v, int n)
 static void draw_audio_page(void)
 {
     int *sel = &ui.sel[TAB_AUDIO];
-    if (*sel <= 0 || *sel >= AR_COUNT || ar_header(*sel) || ar_hidden(*sel)) *sel = AR_OUT;
+    if (*sel < 0 || *sel >= AR_COUNT) *sel = AR_H_DEV;
+    if (!ar_header(*sel)) ar_open = section_of_row(*sel);
+    if (ar_hidden(*sel)) *sel = section_of_row(*sel);
     char v[160];
     int vis[AR_COUNT], nv = 0, at = 0, live_at = -1; /* the rows shown (idle ones left out), and where sel is */
     for (int r = 0; r < AR_COUNT; r++)
@@ -552,14 +602,16 @@ static void draw_audio_page(void)
     for (int i = top; i < top + AR_VISIBLE && i < nv; i++) {
         int r = vis[i], y = 38 + (i - top) * 18;
         if (ar_header(r)) {
-            text(24, y + 1, ar_names[r], C_LEAF, 0);
-            fill(24 + (int)strlen(ar_names[r]) * FONT_W + 10, y + 10, 596 - (int)strlen(ar_names[r]) * FONT_W, 1, C_PANEL2);
+            if (r == *sel) fill(14, y - 1, 626, 18, C_SEL);
+            text(24, y, r == ar_open ? "-" : "+", C_DIM, 0);
+            text(40, y, ar_names[r], r == *sel ? C_TEXT : C_LEAF, 0);
+            fill(40 + (int)strlen(ar_names[r]) * FONT_W + 10, y + 10, 580 - (int)strlen(ar_names[r]) * FONT_W, 1, C_PANEL2);
             continue;
         }
         if (r == *sel) fill(14, y - 1, 626, 18, C_SEL);
-        text(34, y, ar_name(r), r == *sel ? C_TEXT : C_DIM, 20);
+        text(50, y, ar_name(r), r == *sel ? C_TEXT : C_DIM, 20);
         audio_row_value(r, v, sizeof v);
-        text(244, y, v, r == *sel ? C_TEXT : C_DIM, 38);
+        text(252, y, v, r == *sel ? C_TEXT : C_DIM, 47);
     }
     /* the live input's meter, beside its heading: the level after its stage, -60 .. 0 dB, red at the top */
     float pk = in_peak;
@@ -567,7 +619,7 @@ static void draw_audio_page(void)
     in_meter = fmaxf(pk, in_meter * 0.85f);
     float db = 20.0f * log10f(fmaxf(in_meter, 1e-4f));
     int mx = 420, my = 38 + (live_at - top) * 18 + 3, mw = 200, w = (int)((db + 60.0f) / 60.0f * mw);
-    if (live_at >= top && live_at < top + AR_VISIBLE) {
+    if (ar_open == AR_H_LIVE && live_at >= top && live_at < top + AR_VISIBLE) {
         fill(mx - 2, my - 2, mw + 4, 14, C_BG);
         fill(mx, my, mw, 10, C_PANEL);
         if (w > 0) fill(mx, my, w > mw ? mw : w, 10, db > -3.0f ? C_RUST : db > -12.0f ? C_AMBER : C_LEAF);
@@ -602,6 +654,7 @@ static void draw_audio_page(void)
 void audio_adjust(int r, int dir)
 {
     int live_changed = 1;
+    if (ar_header(r)) { ar_section_toggle(r); return; }
     if (ar_param(r) >= 0) { adjust_param(ar_param(r), dir); return; }
     switch (r) {
     case AR_OUT: if (use_bio) ua_cycle_device(0, dir); live_changed = 0; break;
@@ -641,7 +694,8 @@ void audio_adjust(int r, int dir)
 
 void audio_press_a(int r)
 {
-    if (r == AR_LATENCY && use_bio) { ua_latency_test(); toast("latency test: a cable from the output to the input"); }
+    if (ar_header(r)) ar_section_toggle(r);
+    else if (r == AR_LATENCY && use_bio) { ua_latency_test(); toast("latency test: a cable from the output to the input"); }
     else if (r == AR_MIDIMAP) { midimap_reset(); toast("MIDI map: RadioScan's own (docs/MIDI.md)"); }
     else if (r == AR_MC) uar_page_open(&rpage, 1);
     else if (r == AR_REC) rec_toggle();
@@ -704,7 +758,7 @@ int pop_button(int b)
     return 1;
 }
 
-int selected_param(void)
+int page_param(void)
 {
     if (ui.tab == TAB_RADIO || ui.tab == TAB_MIX || ui.tab == TAB_SCENES || ui.tab == TAB_AUDIO) return -1;
     Grid g;
@@ -714,11 +768,21 @@ int selected_param(void)
     return g.n ? g.id[row][col] : -1;
 }
 
+int selected_param(void)
+{
+    int id = page_param();
+    return is_more(id) ? -1 : id;
+}
+
 /* the setting MIDI LEARN would take: the selected one on a settings page or MIX, else -1 */
 int learn_target(void)
 {
     if (ui.screen != SCR_EDIT || ui.overlay != OV_NONE) return -1;
     if (ui.tab == TAB_MIX) return mix_strips[ui.sel[TAB_MIX]].id;
+    if (ui.tab == TAB_AUDIO) { /* SETUP's TIME: the sync, the fade and the hops (the clock out and MIDI clock have no CC) */
+        int r = ui.sel[TAB_AUDIO];
+        return r >= AR_SYNC && r <= AR_HOP ? ar_param(r) : -1;
+    }
     return selected_param();
 }
 
@@ -765,13 +829,12 @@ void draw_edit(void)
         else snprintf(b, sizeof b, "MIDI: no CC");
         text(462, 382, b, learn_id >= 0 ? C_AMBER : C_DIM, 17);
         text(462, 402, learn_id >= 0 ? "R2 cancel X none" : "R2 MIDI learn", C_DIM, 17);
-        if (ui.tab != TAB_MIX) text(462, 420, ui.advanced ? "A: BASIC only" : "A: ALL settings", C_DIM, 17);
     }
     if (raw_on) text(16, 456, "L1/R1 page  START+L1/R1 to RAW (the engine isn't heard)", C_DIM, 0);
     else text(16, 456, ui.tab == TAB_MIX ? "L1/R1 page  Y reset  R2 MIDI learn"
-                       : ui.tab == TAB_AUDIO ? "X/B set  A test  MENU pop-up"
+                       : ui.tab == TAB_AUDIO ? "X/B set  A open  hold MENU: audio"
                        : ui.tab == TAB_SCENES ? "A recall  X save  MENU+Y help"
                        : ui.tab == TAB_RADIO ? "</> group  L2+</> view  SELECT fav"
-                                             : "X/B set  Y dice  L2+Y mutate", C_DIM, 0);
+                                             : "X/B set  A more / less  Y dice", C_DIM, 0);
 }
 

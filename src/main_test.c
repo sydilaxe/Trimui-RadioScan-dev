@@ -287,10 +287,20 @@ int joy_test(void)
     jt_button(14, 1), jt_button(14, 0);
     JT_CHECK("START (14) tapped starts / stops", synth_running(syn) != was_running && ui.screen == SCR_PLAY);
     jt_button(14, 1), jt_button(14, 0);
+    int front = on_front();
     jt_button(14, 1), jt_button(10, 1), jt_button(10, 0);
-    JT_CHECK("START + R1 opens EDIT's first page", ui.screen == SCR_EDIT && ui.tab == 0 && ui.held[B_START]);
-    jt_button(9, 1), jt_button(9, 0), jt_button(14, 0);
-    JT_CHECK("START + L1 back to PLAY, without starting / stopping", ui.screen == SCR_PLAY && synth_running(syn) == was_running);
+    int rings = ui.screen == SCR_PLAY && ui.rings;
+    jt_button(10, 1), jt_button(10, 0);
+    JT_CHECK("START + R1: from PLAY's front page to its RINGS, then EDIT's first page", front && rings && ui.screen == SCR_EDIT && ui.tab == 0 && ui.held[B_START]);
+    jt_button(9, 1), jt_button(9, 0);
+    rings = ui.screen == SCR_PLAY && ui.rings;
+    jt_button(9, 1), jt_button(9, 0);
+    front = on_front();
+    jt_button(9, 1), jt_button(9, 0);
+    int setup = ui.screen == SCR_EDIT && ui.tab == TAB_AUDIO;
+    jt_button(10, 1), jt_button(10, 0), jt_button(14, 0);
+    JT_CHECK("START + L1 back to the RINGS, the front page, round to SETUP; without starting / stopping",
+             rings && front && setup && on_front() && synth_running(syn) == was_running);
     ui.screen = SCR_EDIT;
     int tab = ui.tab;
     jt_button(10, 1), jt_button(10, 0);
@@ -299,7 +309,7 @@ int joy_test(void)
     JT_CHECK("L1 (9) page back", ui.tab == tab);
     static const struct { int n, b; const char *what; } face[] = {
         {5, B_B, "B (5)"}, {6, B_A, "A (6)"}, {8, B_Y, "Y (8)"}, {7, B_X, "X (7)"}, {13, B_SELECT, "SELECT (13)"}};
-    ui.screen = SCR_PLAY;
+    ui.screen = SCR_PLAY, ui.rings = 1;
     for (int i = 0; i < 5; i++) {
         jt_button(face[i].n, 1);
         int held = ui.held[face[i].b];
@@ -414,13 +424,19 @@ int joy_test(void)
         synth_set_param(syn, P_MORPH, 0);
         /* the macro row: up / down plays the selected macro, across the one to its right (STAY keeps them) */
         int scr = ui.screen;
-        ui.screen = SCR_PLAY, ui.macro = 1, ui.stage = -1, stick_stay[1] = 1;
+        ui.screen = SCR_PLAY, ui.rings = 0, front_go(FR_MACROS, 1), stick_stay[1] = 1;
         synth_set_param(syn, P_M_DRIFT, 0.5f), synth_set_param(syn, P_M_DIRT, 0.5f);
         jt_axis(2, 32767), rstick_step(0.5f), jt_axis(2, 0), rstick_step(0.1f);
         float across = synth_get_param(syn, P_M_DIRT), still = synth_get_param(syn, P_M_DRIFT);
         jt_axis(3, -32767), rstick_step(0.5f), jt_axis(3, 0), rstick_step(0.1f);
         JT_CHECK("right stick on the macro row: across the next macro (DIRT), up / down the selected one (DRIFT)",
                  across > 0.6f && fabsf(still - 0.5f) < 1e-3f && fabsf(synth_get_param(syn, P_M_DRIFT) - 0.5f) > 0.1f);
+        front_go(FR_MACROS, 4), synth_set_param(syn, P_MORPH, 0.2f), synth_set_param(syn, P_M_BLEND, 0.2f);
+        jt_axis(2, 32767), rstick_step(0.5f), jt_axis(2, 0), rstick_step(0.1f);
+        float mo = synth_get_param(syn, P_MORPH);
+        jt_axis(3, -32767), rstick_step(0.5f), jt_axis(3, 0), rstick_step(0.1f);
+        JT_CHECK("right stick on BLEND: across the morph, up / down BLEND", mo > 0.3f && synth_get_param(syn, P_M_BLEND) > 0.3f);
+        synth_set_param(syn, P_MORPH, 0), synth_set_param(syn, P_M_BLEND, 0);
         stick_stay[1] = 0, ui.macro = -1, ui.screen = scr;
         synth_set_param(syn, P_M_DRIFT, 0), synth_set_param(syn, P_M_DIRT, 0);
     }
@@ -1055,10 +1071,11 @@ int ui_test(void)
     audio_rate = 48000;
     syn = synth_create(audio_rate);
     int ok = 1;
-    grid_all = 1; /* the layout as a whole; BASIC and the idle rows are checked at the end */
+    grid_all = 1; /* the layout as a whole; MORE and the idle rows are checked at the end */
+    ui.rings = 1;
     static const int tabs[4] = {TAB_VOICES, TAB_RHYTHM, TAB_ENGINE, TAB_MOD};
-    { /* every setting of the VOICES, RHYTHM, ENGINE and MOD params on one settings page, once (clock out and MIDI
-       * clock on AUDIO, the MIX page's levels on MIX) */
+    { /* every setting of the VOICES, RHYTHM, ENGINE and MOD params on one settings page, once (the sync, the fade,
+       * the hops, the clock out and MIDI clock on SETUP, the MIX page's levels on MIX) */
         int seen[P_COUNT] = {0}, good = 1;
         for (int t = 0; t < 4; t++) {
             Grid g;
@@ -1069,7 +1086,7 @@ int ui_test(void)
         }
         for (int i = 0; i < P_COUNT; i++) {
             int pg = param_info[i].page;
-            int want = pg != PAGE_MIX && !(i >= P_OUTPUT && i <= P_MIDI_OUT_DIV);
+            int want = pg != PAGE_MIX && !(i >= P_OUTPUT && i <= P_MIDI_OUT_DIV) && i != P_SYNC && i != P_FADE && i != P_HOP;
             if (seen[i] != want) good = 0, printf("uitest   %s seen %d times\n", param_info[i].key, seen[i]);
         }
         ok &= ui_check("every setting on one settings page, once", good);
@@ -1107,12 +1124,6 @@ int ui_test(void)
     edit_nav(B_LEFT);
     ok &= ui_check("VOICES: left / right flips between the voices' same setting",
                    a_id == P_A_TUNE && b_id == P_B_TUNE && selected_param() == P_A_TUNE);
-    ui.tab = TAB_RHYTHM, ui.col[TAB_RHYTHM] = 0, ui.sel[TAB_RHYTHM] = 2; /* Start/Stop Fade: Station Hop beside it */
-    edit_nav(B_RIGHT);
-    ok &= ui_check("RHYTHM: right from Fade lands on Station Hop", selected_param() == P_HOP);
-    ui.col[TAB_RHYTHM] = 0, ui.sel[TAB_RHYTHM] = 1; /* Tempo: Wi-Fi Sync beside it */
-    edit_nav(B_RIGHT);
-    ok &= ui_check("RHYTHM: right from Tempo lands on Wi-Fi Sync", selected_param() == P_SYNC);
     /* X / B: a step up and down; L2 held: a fine step, and letting L2 go then grabs nothing */
     ui.tab = TAB_ENGINE;
     edit_follow(P_HIGH); /* SHAPE: Treble */
@@ -1149,11 +1160,12 @@ int ui_test(void)
     ok &= ui_check("EDIT: X held repeats at padnav's pace, stops when let go; L2 tapped alone grabs",
                    h1 == h0 && h2 > h1 && h3 > h2 && h4 == h3 && ui.grab_flash != 0);
     synth_set_param(syn, id, v0);
-    /* AUDIO: the clock rows are the settings */
+    /* SETUP: the clock rows are the settings */
     ui.tab = TAB_AUDIO, ui.sel[TAB_AUDIO] = AR_MIDI;
     float m0 = synth_get_param(syn, P_MIDI);
     on_press(B_X);
-    ok &= ui_check("AUDIO: MIDI Clock is the setting, X changes it", ar_param(AR_MIDI) == P_MIDI && synth_get_param(syn, P_MIDI) != m0 &&
+    ok &= ui_check("SETUP: MIDI Clock and the sync, fade and hops are the settings, X changes one", ar_param(AR_SYNC) == P_SYNC && ar_param(AR_FADE) == P_FADE && ar_param(AR_HOP) == P_HOP &&
+                   ar_param(AR_MIDI) == P_MIDI && synth_get_param(syn, P_MIDI) != m0 &&
                    ar_param(AR_OUTPUT) == P_OUTPUT && ar_param(AR_MIDI_OUT_DIV) == P_MIDI_OUT_DIV && ar_param(AR_LOG) < 0);
     /* the dice on a column's section: STUTTER B alone */
     ui.tab = TAB_RHYTHM, ui.col[TAB_RHYTHM] = 1;
@@ -1237,19 +1249,42 @@ int ui_test(void)
                    ui.screen == SCR_EDIT && ui.tab == TAB_MOD && ui.sel[TAB_MOD] == 9 && ui.col[TAB_MOD] == 1 &&
                    ui.cell == SEQ_SX && ui.radio_sel == 4);
 
-    { /* BASIC and the idle rows: what the grids leave out, and that ALL and turning things on bring it back */
+    { /* MORE and the idle rows: what the grids leave out, and what brings it back */
         grid_all = 0;
         synth_destroy(syn);
         syn = synth_create(audio_rate);
         Grid g;
 #define ON_GRID(tab, id) (build_grid(tab, &g), grid_has(&g, id))
-        ui.advanced = 0;
-        int basic = !ON_GRID(TAB_RHYTHM, P_A_ATTACK) && ON_GRID(TAB_RHYTHM, P_A_GATE_PULSES) &&
+        ui.more = 0;
+        int counts = 1, folded = !ON_GRID(TAB_RHYTHM, P_A_ATTACK) && ON_GRID(TAB_RHYTHM, P_A_GATE_PULSES) &&
                     !ON_GRID(TAB_VOICES, P_A_PAN) && ON_GRID(TAB_VOICES, P_A_TUNE) && !ON_GRID(TAB_MOD, P_A_LFO2_DEST) &&
-                    ON_GRID(TAB_ENGINE, P_M_CHOP) && ON_GRID(TAB_MOD, P_F1_DEST);
-        ui.advanced = 1;
-        int all = ON_GRID(TAB_RHYTHM, P_A_ATTACK) && ON_GRID(TAB_VOICES, P_A_PAN) && ON_GRID(TAB_MOD, P_A_LFO2_DEST);
-        ok &= ui_check("BASIC leaves out the finer settings, ALL shows them", basic && all);
+                    !ON_GRID(TAB_ENGINE, P_M_CHOP) && ON_GRID(TAB_MOD, P_F1_DEST);
+        for (int t = 0; t < 4; t++) { /* about eight settings to a page */
+            int n = 0;
+            build_grid(tabs[t], &g);
+            for (int k = 0; k < g.n; k++) n += (g.id[k][0] >= 0 && !is_more(g.id[k][0])) + (g.id[k][1] >= 0 && !is_more(g.id[k][1]));
+            printf("uitest   %s: %d settings, %d rows\n", tab_names[tabs[t]], n, g.n);
+            counts &= n <= 12;
+        }
+        ok &= ui_check("a new start's settings pages: 12 settings at most, the finer ones under MORE", folded && counts);
+        ui.screen = SCR_EDIT, ui.overlay = OV_NONE, ui.tab = TAB_VOICES;
+        memset(ui.held, 0, sizeof ui.held);
+        edit_follow(P_B_TUNE);
+        on_press(B_A); /* A on a setting: its section's MORE, both voices' */
+        int opened = ON_GRID(TAB_VOICES, P_A_PAN) && ON_GRID(TAB_VOICES, P_B_PAN) && !ON_GRID(TAB_RHYTHM, P_A_ATTACK) && selected_param() == P_B_TUNE;
+        edit_follow(P_B_PAN);
+        on_press(B_A); /* folded from a finer setting: the cursor on MORE */
+        int shut = !ON_GRID(TAB_VOICES, P_B_PAN) && page_param() == CELL_MORE + MS_VOICE + MORE_B && selected_param() < 0 && learn_target() < 0;
+        float texture = synth_get_param(syn, P_B_FOCUS);
+        int rolled = 0;
+        for (int k = 0; k < 20 && !rolled; k++) on_press(B_Y), rolled = synth_get_param(syn, P_B_PAN) != param_info[P_B_PAN].def;
+        (void)texture;
+        on_press(B_X);
+        int again = ON_GRID(TAB_VOICES, P_B_PAN);
+        ok &= ui_check("A opens a section's MORE and folds it, the cursor kept; Y on MORE rolls the section, X opens it", opened && shut && rolled && again);
+        synth_destroy(syn);
+        syn = synth_create(audio_rate);
+        ui.more = (1u << MS_COUNT) - 1;
         int lfo_off = !ON_GRID(TAB_MOD, P_A_LFO1_WAVE) && ON_GRID(TAB_MOD, P_A_LFO1_DEST);
         synth_set_param(syn, P_A_LFO1_DEST, LFO_FILTER);
         int lfo_on = ON_GRID(TAB_MOD, P_A_LFO1_WAVE) && ON_GRID(TAB_MOD, P_A_LFO1_RATE);
@@ -1267,30 +1302,90 @@ int ui_test(void)
         int stut = !ON_GRID(TAB_RHYTHM, P_A_STUT_MODE);
         synth_set_param(syn, P_A_STUT_ON, 1);
         stut &= ON_GRID(TAB_RHYTHM, P_A_STUT_MODE) && ON_GRID(TAB_RHYTHM, P_A_RATE); /* the rate: the stutter's too */
-        ui.advanced = 0;
-        stut &= !ON_GRID(TAB_RHYTHM, P_FADE) && !ON_GRID(TAB_RHYTHM, P_A_ATTACK); /* BASIC: no fade, no attack */
-        ui.advanced = 1;
         int live = !ON_GRID(TAB_VOICES, P_A_SIZE) && ON_GRID(TAB_VOICES, P_B_SIZE); /* A LIVE, B LOOP */
         ok &= ui_check("stutter off hides its settings (not the rate it shares); LIVE hides size", stut && live);
+        ui.tab = TAB_AUDIO, ui.sel[TAB_AUDIO] = AR_H_CLOCK;
+        if (ar_section_open() != AR_H_CLOCK) on_press(B_A);
+        int one = !ar_hidden(AR_OUTPUT) && ar_hidden(AR_OUT) && ar_hidden(AR_SYNC) && !ar_hidden(AR_H_REC);
         int clk = ar_hidden(AR_CLK_PPQN) && !ar_hidden(AR_OUTPUT);
         synth_set_param(syn, P_OUTPUT, OUT_MONO_CLOCK);
         clk &= !ar_hidden(AR_CLK_PPQN);
-        ok &= ui_check("AUDIO: the clock rows only with MONO + CLOCK", clk);
-        { /* BASIC's pages skip MOD, MIX and AUDIO; ALL has them; the cross is on ENGINE and RHYTHM now */
-            int tab = ui.tab, adv = ui.advanced;
-            ui.tab = TAB_ENGINE, ui.advanced = 0;
-            int basic = tab_next(TAB_ENGINE, 1) == TAB_SCENES && tab_next(TAB_SCENES, 1) == TAB_RADIO &&
-                        tab_next(TAB_RADIO, -1) == TAB_SCENES;
-            ui.advanced = 1;
-            int all = tab_next(TAB_ENGINE, 1) == TAB_MOD && tab_next(TAB_RADIO, -1) == TAB_AUDIO;
-            int cross = ON_GRID(TAB_ENGINE, P_VOCODE) && ON_GRID(TAB_RHYTHM, P_X_GATE_ON) && ON_GRID(TAB_RHYTHM, P_X_STUT_ON);
-            ok &= ui_check("BASIC: RADIO, VOICES, RHYTHM, ENGINE, SCENES; ALL: every page; the cross on ENGINE / RHYTHM",
-                           basic && all && cross);
-            ui.tab = tab, ui.advanced = adv;
+        on_press(B_A);
+        one &= ar_hidden(AR_OUTPUT);
+        ok &= ui_check("SETUP: one section open at a time, the clock rows only with MONO + CLOCK", clk && one);
+        ok &= ui_check("the pages in turn, round; the cross on ENGINE / RHYTHM", tab_next(TAB_ENGINE, 1) == TAB_MOD && tab_next(TAB_RADIO, -1) == TAB_AUDIO &&
+                       ON_GRID(TAB_ENGINE, P_VOCODE) && ON_GRID(TAB_RHYTHM, P_X_GATE_ON) && ON_GRID(TAB_RHYTHM, P_X_STUT_ON));
+        { /* PLAY's front page: the d-pad round it, a voice's level, mute and stations; the pop-up's few settings and MORE */
+            int scr = ui.screen, rings = ui.rings;
+            StationList was = stations;
+            memset(&stations, 0, sizeof stations);
+            stations_add(&stations, "one", "http://a/1", CAT_VOICE), stations_add(&stations, "two", "http://a/2", CAT_MUSIC);
+            stations_add(&stations, "three", "http://a/3", CAT_MUSIC);
+            memset(ui.held, 0, sizeof ui.held);
+            ui.screen = SCR_PLAY, ui.overlay = OV_NONE, ui.cell = SEQ_SX, ui.stage = 2;
+            play_view(0);
+            int start = on_front() && ui.front_row == FR_VOICES && !front_voice() && ui.cell == SEQ_A && ui.stage < 0;
+            on_press(B_RIGHT);
+            int voice_b = front_voice();
+            on_press(B_DOWN);
+            int macro = ui.front_row == FR_MACROS && ui.macro == 3;
+            on_press(B_DOWN);
+            int sc = ui.front_row == FR_SCENES && ui.front_scene == 2 && ui.macro < 0;
+            on_press(B_DOWN), on_press(B_RIGHT);
+            sc &= ui.front_scene == 7;
+            on_press(B_DOWN);
+            int round = ui.front_row == FR_VOICES && front_voice();
+            ok &= ui_check("PLAY's front page: the d-pad over the stations, the macros and the scenes, round", start && voice_b && macro && sc && round);
+            float l0 = synth_get_param(syn, P_B_LEVEL);
+            on_press(B_X);
+            float l1 = synth_get_param(syn, P_B_LEVEL);
+            on_press(B_B);
+            ui.held[B_L2] = 1, on_press(B_A), ui.held[B_L2] = 0;
+            int mute = voice_muted(1) && !voice_muted(0);
+            toggle_mute(1);
+            ok &= ui_check("the front page: X / B a voice's level, L2 + A its mute", l1 > l0 && fabsf(synth_get_param(syn, P_B_LEVEL) - l0) < 1e-4f && mute);
+            synth_set_param(syn, P_B_STATION, 0), synth_set_param(syn, P_HOP, 1), synth_set_running(syn, 1); /* hops wait for their line: no streams here */
+            on_press(B_A);
+            int all = ui.overlay == OV_TUNE && tune_station() == 0; /* no favourites: every station */
+            on_press(B_UP);
+            all &= tune_station() == 2;
+            on_press(B_SELECT); /* a favourite */
+            on_press(B_RIGHT);
+            int favs = tune_station() == 2;
+            on_press(B_DOWN);
+            favs &= tune_station() == 2; /* the only one */
+            on_press(B_X);
+            int stay = ui.overlay == OV_TUNE && hop_to[1] == 2 && hop_to[0] < 0;
+            on_press(B_A);
+            int shut = ui.overlay == OV_NONE;
+            on_press(B_A);
+            int first = ui.overlay == OV_TUNE && tune_station() == 2; /* favourites first, now there is one */
+            on_press(B_B);
+            hop_to[1] = -1;
+            ok &= ui_check("A on a voice: its station list; all of them, then the favourites; X plays and stays, A plays and closes",
+                           all && favs && stay && shut && first && ui.overlay == OV_NONE);
+            ui.more = 0;
+            ui.held[B_START] = 1, on_press(B_A), ui.held[B_START] = 0;
+            int pop = play_popup_open() && play_popup_param() == P_B_STATION, n = 0, few = 0;
+            for (int k = 0; k < 2; k++) {
+                int from = play_popup_param();
+                do { n++; play_popup_button(B_DOWN); } while (play_popup_param() != from && n < 60);
+                if (!k) play_popup_button(B_RIGHT);
+            }
+            few = n <= 6; /* station, engine, size | level, pitch, MORE */
+            while (play_popup_param() >= 0 && n++ < 80) play_popup_button(B_DOWN);
+            on_press(B_A); /* MORE */
+            int more = play_popup_open() && (ui.more >> MS_POPUP & 1);
+            on_press(B_MENU), play_popup_close();
+            ui.held[B_START] = 1, on_press(B_B), ui.held[B_START] = 0;
+            int ring = ui.rings && ui.cell == SEQ_B;
+            ok &= ui_check("START + A: a voice's five settings and MORE; START + B: its ring", pop && few && more && ring);
+            stations = was;
+            ui.screen = scr, ui.rings = rings, ui.overlay = OV_NONE, ui.more = (1u << MS_COUNT) - 1;
         }
         { /* the macro row: Y the dice, L2 + Y a nudge, A all / none */
             int scr = ui.screen;
-            ui.screen = SCR_PLAY, ui.macro = 2, ui.stage = -1;
+            ui.screen = SCR_PLAY, ui.rings = 0, front_go(FR_MACROS, 2);
             memset(ui.held, 0, sizeof ui.held);
             synth_set_param(syn, P_M_DIRT, 0);
             int moved = 0;
@@ -1303,11 +1398,11 @@ int ui_test(void)
             on_press(B_A);
             ok &= ui_check("PLAY's macro row: Y the dice, L2 + Y a nudge, A all or none",
                            moved && fabsf(d - 0.5f) <= 0.121f && synth_get_param(syn, P_M_DIRT) == 0);
-            ui.macro = -1, ui.screen = scr;
+            ui.macro = -1, ui.rings = 1, ui.screen = scr;
         }
         { /* rows that come with a change: the cursor stays on its setting; the dice reach the hidden ones */
-            int tab = ui.tab, adv = ui.advanced, scr = ui.screen, all = grid_all;
-            ui.tab = TAB_MOD, ui.advanced = 0, grid_all = 0, ui.screen = SCR_EDIT;
+            int tab = ui.tab, scr = ui.screen, all = grid_all;
+            ui.tab = TAB_MOD, ui.more = 0, grid_all = 0, ui.screen = SCR_EDIT;
             synth_set_param(syn, P_A_LFO1_DEST, 0);
             edit_follow(P_A_LFO1_DEST);
             int on = selected_param() == P_A_LFO1_DEST;
@@ -1320,10 +1415,10 @@ int ui_test(void)
             for (int k = 0; k < 8 && !rolled; k++) dice_section(1.0f), rolled = synth_params(syn)[P_A_LFO1_DEPTH] != d0;
             ok &= ui_check("a change that brings rows keeps the cursor on its setting; the dice roll hidden rows too",
                            kept && rolled && selected_param() >= 0);
-            ui.tab = tab, ui.advanced = adv, ui.screen = scr, grid_all = all;
+            ui.tab = tab, ui.screen = scr, grid_all = all;
         }
 #undef ON_GRID
-        ui.advanced = 0;
+        ui.more = 0;
         grid_all = 1;
     }
     { /* shown.h: only the rows that changed go to the screen, and an unchanged picture not at all */
@@ -1781,7 +1876,7 @@ static int steps_test(const char *dir)
     int woke = (int)synth_get_param(syn, SEQ_PARAM(SEQ_B, 0)) == 1 && !synth_steps(syn, SEQ_B)->own;
     steps_button(B_MENU);
     undo_sync(), undo_watch(10000);
-    ui.screen = SCR_PLAY, ui.overlay = OV_NONE, ui.cell = SEQ_B, ui.stage = -1;
+    ui.screen = SCR_PLAY, ui.rings = 1, ui.overlay = OV_NONE, ui.cell = SEQ_B, ui.stage = -1;
     memset(ui.held, 0, sizeof ui.held);
     int steps = (int)synth_get_param(syn, SEQ_PARAM(SEQ_B, 1)), pat = 0;
     for (int i = 0; i < steps; i++) pat |= synth_hit(syn, SEQ_B, i) << i;
@@ -1904,7 +1999,7 @@ static int pads_test(void)
 
     /* on the engine: choosing PADS cuts them, the rhythm plays them in turn, whatever becomes of the station */
     memset(ui.held, 0, sizeof ui.held);
-    ui.screen = SCR_PLAY, ui.overlay = OV_NONE, ui.cell = SEQ_A;
+    ui.screen = SCR_PLAY, ui.rings = 1, ui.overlay = OV_NONE, ui.cell = SEQ_A;
     ft_plain(OSC_LIVE);
     ft_play(in, out, N);
     set_engine(0, OSC_PADS);
@@ -2192,10 +2287,9 @@ int feature_test(void)
         synth_set_follow(syn, 0, 0);
         ok &= ft_check("a follower plays AIR with the input's level, and ducks a voice with a negative depth",
                        loud && quiet && duck);
-        /* PLAY: down from the stages to the macros; X more, A all or nothing, up back to the stage */
-        ui.screen = SCR_PLAY, ui.overlay = OV_NONE, ui.stage = 2, ui.macro = -1;
-        on_press(B_DOWN);
-        int row = ui.macro == 2 && ui.stage < 0;
+        /* the front page's macros: X more, A all or nothing, up to the voices */
+        ui.screen = SCR_PLAY, ui.rings = 0, ui.overlay = OV_NONE, front_go(FR_MACROS, 2);
+        int row = 1;
         on_press(B_X);
         float more = synth_get_param(syn, P_M_DIRT);
         on_press(B_A);
@@ -2203,9 +2297,101 @@ int feature_test(void)
         on_press(B_A);
         float full = synth_get_param(syn, P_M_DIRT);
         on_press(B_UP);
-        ok &= ft_check("PLAY's macro row: down from the stages, X more, A all or nothing, up back",
-                       row && more > 0 && none == 0 && full == 1 && ui.stage == 2 && ui.macro < 0);
+        ok &= ft_check("the front page's macros: X more, A all or nothing, up to the stations",
+                       row && more > 0 && none == 0 && full == 1 && ui.front_row == FR_VOICES && ui.macro < 0);
+        front_go(FR_MACROS, 4); /* START + A on BLEND: the cross-modulation and its rhythm */
+        play_popup_toggle();
+        int vocode = play_popup_param() == P_VOCODE, morph = 0;
+        for (int k = 0; k < 8; k++) play_popup_button(B_DOWN), morph |= play_popup_param() == P_MORPH;
+        play_popup_close();
+        ok &= ft_check("START + A on BLEND: the vocoder, the morph and the rest of the cross-modulation", vocode && morph);
+        { /* the cross muted: the voices alone, its settings kept; R2 + F2 (the right stick's click) and L2 + A on BLEND */
+            static float si[256 * 2], sb[256 * 2], so[3][256 * 2];
+            Synth *keep = syn;
+            float far = 0, dry = 0;
+            for (int k = 0; k < 3; k++) { /* 0 the morph, 1 the morph muted, 2 none */
+                syn = synth_create(audio_rate);
+                synth_set_param(syn, P_MORPH, k < 2 ? 0.8f : 0), synth_set_param(syn, P_AUTO_LEVEL, 0);
+                synth_set_param(syn, P_A_GATE_ON, 0), synth_set_param(syn, P_B_GATE_ON, 0);
+                if (k == 1) ui.held[B_R2] = 1, on_press(B_F2), ui.held[B_R2] = 0;
+                if (k == 1) ok &= (int)synth_get_param(syn, P_CROSS_MUTE) && synth_get_param(syn, P_MORPH) > 0.7f;
+                for (int n = 0; n < 400; n++) {
+                    for (int i = 0; i < 256; i++) {
+                        double t = (n * 256 + i) / (double)audio_rate;
+                        si[i * 2] = si[i * 2 + 1] = 0.3f * (float)sin(t * 1382), sb[i * 2] = sb[i * 2 + 1] = 0.3f * (float)sin(t * 4900);
+                    }
+                    synth_process(syn, si, sb, so[k], 256);
+                }
+                synth_destroy(syn);
+            }
+            for (int i = 0; i < 512; i++) far = fmaxf(far, fabsf(so[0][i] - so[2][i])), dry = fmaxf(dry, fabsf(so[1][i] - so[2][i]));
+            syn = keep;
+            ui.held[B_L2] = 1, on_press(B_A), ui.held[B_L2] = 0;
+            int off = (int)synth_get_param(syn, P_CROSS_MUTE);
+            ui.held[B_R2] = 1, on_press(B_F2), ui.held[B_R2] = 0;
+            ok &= ft_check("the cross muted by R2 + F2 (the right stick's click): the voices alone, its settings kept", far > 0.05f && dry < 1e-3f);
+            ok &= ft_check("L2 + A on BLEND mutes the cross too, R2 + F2 brings it back", off && !(int)synth_get_param(syn, P_CROSS_MUTE));
+        }
+        play_view(1), ui.stage = 2;
         synth_set_param(syn, P_M_DIRT, 0);
+        { /* ENERGY: the pulses of 16 16ths over four bars, thinner below 0 and more above; and the anchor */
+            Synth *keep = syn;
+            int n[5] = {0}, beats = 1, ghosts = 1;
+            for (int k = 0; k < 5; k++) {
+                static float si[256 * 2], so[256 * 2];
+                syn = synth_create(audio_rate);
+                synth_set_param(syn, P_A_GATE_ON, 1), synth_set_param(syn, P_A_GATE_STEPS, 16);
+                synth_set_param(syn, P_A_GATE_PULSES, k == 4 ? 4 : 16), synth_set_param(syn, P_A_GATE_ROT, 0), synth_set_param(syn, P_A_RATE, 1);
+                synth_set_param(syn, P_A_CHANCE, 1);
+                synth_set_param(syn, P_ENERGY, k == 0 ? 0 : k == 1 ? -0.5f : k == 2 ? -1 : 1);
+                synth_set_running(syn, 1);
+                float flash = 0;
+                while (synth_position(syn) < 63.5) {
+                    synth_process(syn, si, si, so, 256);
+                    float f = synth_seq_flash(syn, SEQ_A);
+                    if (f > flash) {
+                        n[k]++;
+                        if (k == 2) beats &= synth_seq_step(syn, SEQ_A) % 4 == 0;
+                        if (k == 4 && synth_seq_step(syn, SEQ_A) % 4) ghosts &= f < 0.5f;
+                    }
+                    flash = f;
+                }
+                synth_destroy(syn);
+            }
+            printf("  energy: pulses in 4 bars at 0 %d, -50%% %d, -100%% %d; of 4 a bar at +100%% %d\n", n[0], n[1], n[2], n[4]);
+            ok &= ft_check("ENERGY thins a rhythm to its beats, and brings quiet pulses in between",
+                           n[0] == 64 && n[1] < 56 && n[1] > 20 && n[2] == 16 && beats && n[4] > 26 && n[4] < 60 && ghosts);
+            syn = synth_create(audio_rate);
+            ui.held[B_R2] = 1;
+            on_press(B_R1);
+            float up = synth_get_param(syn, P_ENERGY);
+            on_press(B_L1), on_press(B_L1);
+            float down = synth_get_param(syn, P_ENERGY);
+            ui.held[B_R2] = 0;
+            ok &= ft_check("R2 + L1 / R1: ENERGY down / up", fabsf(up - 0.1f) < 1e-4f && fabsf(down + 0.1f) < 1e-4f);
+            synth_set_param(syn, P_FOLD, 0.2f), synth_set_param(syn, P_ENERGY, 0);
+            ui.held[B_START] = 1;
+            on_press(B_DOWN); /* none yet: nothing */
+            on_press(B_UP);
+            synth_set_param(syn, P_FOLD, 0.7f), synth_set_param(syn, P_ENERGY, 0.5f);
+            synth_set_running(syn, 1);
+            ft_run_to(5);
+            on_press(B_DOWN);
+            ft_run_to(14);
+            int waits = anchor_state() == 2 && synth_get_param(syn, P_FOLD) > 0.6f;
+            ft_run_to(17);
+            int home = anchor_state() == 1 && fabsf(synth_get_param(syn, P_FOLD) - 0.2f) < 1e-4f && synth_get_param(syn, P_ENERGY) == 0;
+            on_press(B_DOWN);
+            ft_run_to(33);
+            int out = fabsf(synth_get_param(syn, P_FOLD) - 0.7f) < 1e-4f && fabsf(synth_get_param(syn, P_ENERGY) - 0.5f) < 1e-4f;
+            on_press(B_DOWN);
+            ft_run_to(49);
+            int again = fabsf(synth_get_param(syn, P_FOLD) - 0.2f) < 1e-4f;
+            ui.held[B_START] = 0;
+            synth_destroy(syn);
+            syn = keep;
+            ok &= ft_check("the anchor: START + down goes back on the bar line, again goes out to where you were", waits && home && out && again);
+        }
         /* L2 + Y on a stage: a mutation, a small nudge and one undo */
         synth_set_param(syn, P_FOLD, 0.5f);
         int undos = undo_count();

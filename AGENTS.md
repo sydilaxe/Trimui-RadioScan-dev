@@ -23,12 +23,13 @@ TrimUI apps' shared USB audio (`usbaudio`, `duplex`, `aring`), MIDI reader (`mid
 `mclockio`), Brick link (`link`, `linkpos`, `blinkauto` and `blink*` for the leader's sound), Wi-Fi sync (`sync`),
 audio clock (`aclock`) and performance log (`perflog`). Never edit it here: change Brickio-dev, then refresh the
 copy with its `tools/brickio-sync.sh <ref> lib/brickio`, so Columbia Street, Jaffedrone, Conduit and RadioScan stay
-the same. The app's own MIDI (`src/midi.c`: notes, bend, CCs, the AUDIO page's clock settings) is named apart
+the same. The app's own MIDI (`src/midi.c`: notes, bend, CCs, the SETUP page's clock settings) is named apart
 from brickio's (`midi_io_start`, `midi_set_host`).
 
 The app's own code is split as Columbia Street's is, sharing `src/app.h` (the types, the state and the functions that
 cross files, grouped by file): `src/main_trimui.c` (the platform layer: the screen, SDL's input, setup and `main`),
-`src/ui.c` (the `ui` state, the overlays and what every button does), `src/page_play.c` (PLAY and RAW),
+`src/ui.c` (the `ui` state, the overlays and what every button does), `src/page_front.c` (PLAY, the front page: the stations, the macros, the scenes, and a voice's station list),
+`src/page_play.c` (RINGS, PLAY's second view, `ui.rings`, and RAW),
 `src/page_edit.c` (the EDIT pages and the audio pop-up), `src/page_radio.c` (the RADIO page: its views, groups,
 RECENT, find and moving stations), `src/check.c` (the station check), `src/gfx.c` (drawing), `src/audio.c` (the live input,
 `make_sound`, the callbacks and the sound devices), `src/settings.c` (settings.cfg, the stations, the scan),
@@ -51,18 +52,19 @@ them); the sound goes through brickio's `usbaudio` (`bio_process_mc`, every chan
 presets OFF and STEMS, kept in `routing.txt` beside `settings.cfg`; settings.cfg's old `multichannel`/`in_a`/`in_b`
 are read once into it). OFF is the old stereo path: the mix on the Out Channels pair and the input from the In
 Channels pair; STEMS puts voice A on 3-4, voice B on 5-6 and the morph output from `synth_set_stems` on 7-8, each lane
-`UAR_LANE_MIXED` (always in the mix too). The AUDIO page's Routing row and the pop-up's ROUTING row open it (A). The
+`UAR_LANE_MIXED` (always in the mix too). The SETUP page's Routing row and the pop-up's ROUTING row open it (A). The
 main thread publishes the routing (`UarBox`, in `rt_changed`/`routing_load`) and the pop-up's pairs
 (`route_update`); the callback follows it with a 10 ms dip (`UarFollow`) and resolves the plan for the interface
 each callback (`uar_resolve`): it never waits, allocates or logs. `radioscan --routetest` checks the presets, the
 inputs, the legacy settings and that OFF gives the same samples as the stereo
-path. The engine's five macros (`P_M_*`) and two input followers (`P_F*`, fed by `follow_feed` in `audio.c` from AUDIO's
-Follower In rows) play over the top of the settings in `lfo_apply`, as the LFOs do. The settings pages show BASIC or
-ALL (`ui.advanced`; BASIC also leaves out the MOD, MIX and AUDIO pages, `tab_shown`) and leave out idle rows (`param_shown`, `param_idle`; `grid_all` shows everything, for the tests).
+path. The engine's five macros (`P_M_*`) and two input followers (`P_F*`, fed by `follow_feed` in `audio.c` from SETUP's
+Follower In rows) play over the top of the settings in `lfo_apply`, as the LFOs do. The settings pages keep a
+section's main settings up and the rest under its MORE row (`grid_section`, `ui.more`'s bits, the `MS_*` sections: a new setting goes under MORE unless it is
+one of the few that shape the sound; about eight a voice stay up) and leave out idle rows. SETUP opens one section at a time (`ar_section_open`): what is set once and left goes there, never on a playing page. See `param_shown`, `param_idle` (`grid_all` shows everything, for the tests).
 The settings pages are two-column grids (`build_grid`: voice A left, voice B right on VOICES, RHYTHM and MOD;
-the clock-out and MIDI-clock params are AUDIO rows, `ar_param`); `radioscan --uitest` checks them and PLAY's ring grid. The buttons go through brickio's `padnav` (`ui.nav`): it paces held buttons' repeats (`held_keys_update`) and says when L2 or START was tapped alone (grab, start / stop); RadioScan's `B_*` buttons are `PN_*` in the same order. A USB interface's output takes over and its input
+the clock-out and MIDI-clock params are SETUP rows, `ar_param`); `radioscan --uitest` checks them and PLAY's ring grid. The buttons go through brickio's `padnav` (`ui.nav`): it paces held buttons' repeats (`held_keys_update`) and says when L2 or START was tapped alone (grab, start / stop); RadioScan's `B_*` buttons are `PN_*` in the same order. A USB interface's output takes over and its input
 is the live feed `input://` (the INPUT station; `link://`, BRICK LINK, is a leading Brick's sound), conditioned by
-the AUDIO page's input stage (gain, channels, hum notches, low cut, gate) in `live_prepare`. Holding MENU opens brickio's audio pop-up (`uapanel`, the same in every app: devices, buffer, latency test, audio mode, driver), with the input stage as its own rows (`pop_rows`); a tap of MENU counts on release (twice quits). `RS_AUDIO_PATH=sdl`
+the SETUP page's input stage (gain, channels, hum notches, low cut, gate) in `live_prepare`. Holding MENU opens brickio's audio pop-up (`uapanel`, the same in every app: devices, buffer, latency test, audio mode, driver), with the input stage as its own rows (`pop_rows`); a tap of MENU counts on release (twice quits). `RS_AUDIO_PATH=sdl`
 keeps the old SDL-only path (`audio_cb`, no input) working; the whole-app test runs both. `ua_pin` (first in `main`,
 for the app run only, never the test modes) also starts brickio's audio mode (`tune`) and loads its newer USB audio
 driver (`kdrv`, `snd-usb-audio-bk.ko` from `lib/brickio/kmod`, shipped in the package beside the binary). RadioScan
@@ -80,7 +82,7 @@ built into `libcodecs.a`. `radioscan --decodetest` checks them on `tools/mkcodec
 one place: it fetches the release file `RadioScan-mustardos.muxapp`.
 
 `src/midi.c` is USB MIDI on brickio: notes, bend and CCs queued for the main thread (the CC map and MIDI learn,
-`midimap.txt`, are in `midimap.c`), and the AUDIO page's clock settings applied to brickio's `mclock`, which follows
+`midimap.txt`, are in `midimap.c`), and the SETUP page's clock settings applied to brickio's `mclock`, which follows
 and sends the clock through the main program's clock (`MidiClock`, the same calls Wi-Fi sync makes). The clock link
 between Bricks is brickio's `link.c` (started as "RS"), so the apps link to each other. `radioscan --miditest`
 checks the notes, bend, learn, the clock and the link; `radioscan --inputtest` the live input's stage and feed.
@@ -90,7 +92,7 @@ checks the notes, bend, learn, the clock and the link; `radioscan --inputtest` t
 Pro's lights. The audio callback only calls
 `perf_audio_begin` / `perf_audio_end`; the event log is written out with each STAT line.
 
-When you change a control or a screen, update the README's Controls section and the footer hints in `src/page_play.c` and `src/page_edit.c`.
+When you change a control or a screen, update the README's Controls section and the footer hints in `src/page_front.c`, `src/page_play.c` and `src/page_edit.c`.
 When you change the input code, keep `radioscan --joytest` passing (it covers MustardOS's numbering too). When you change the updater or the package
 layout, run the self-update test from the workflow (it serves the .muxapp with `lib/brickio/tools/fake_github.py`).
 
@@ -104,6 +106,10 @@ The app updates itself from the latest GitHub release of this repo (brickio's `a
 
 The pads: `synth_pad_swap` (audio lock held) trades one pad's memory with the caller's, so the audio thread never
 allocates or frees and the main thread owns what comes back; a pad swapped while it plays is eased over.
+
+ENERGY (`P_ENERGY`; `energy_keeps`, `energy_hash` in `src/dsp.c`) works on each pulse as it comes and never writes to a rhythm; at 0 the
+engine is sample for sample what it was, and draws the same random numbers. The anchor (`anchor_drop`, `anchor_back` in `src/scenes.c`) is a `Snap`, not saved.
+One control for one thing: the dice are F1 / F2 and Y, not also a chord.
 
 The steps (START + Y): `src/page_steps.c` is brickio's step editor (`stepedit`, `stepseq`) on the six rhythms. The engine
 keeps an `SqLane` for each (`synth_steps`, `synth_set_steps` under the audio lock); `own` 0, the default, is the Euclidean

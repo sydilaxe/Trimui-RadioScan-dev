@@ -116,6 +116,21 @@ int text(int x, int y, const char *s, Uint32 col, int max_chars)
     return n * FONT_W;
 }
 
+/* the loading screen's name: twice the font's size */
+int text_big(int x, int y, const char *s, Uint32 col)
+{
+    int n = 0;
+    for (; *s; s++, n++) {
+        unsigned char ch = (unsigned char)*s;
+        if (ch < FONT_FIRST || ch > FONT_LAST) ch = '?';
+        const uint16_t *g = font_bits[ch - FONT_FIRST];
+        for (int r = 0; r < FONT_H; r++)
+            for (int c = 0; c < FONT_W; c++)
+                if (g[r] & (1 << (15 - c))) fill(x + (n * FONT_W + c) * 2, y + r * 2, 2, 2, col);
+    }
+    return n * FONT_W * 2;
+}
+
 void text_right(int xr, int y, const char *s, Uint32 col, int max_chars)
 {
     int len = (int)strlen(s);

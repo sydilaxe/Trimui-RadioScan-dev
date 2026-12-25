@@ -400,6 +400,16 @@ void on_event(const SDL_Event *e, Uint32 now)
     }
 }
 
+/* while it starts, as in the sibling apps: the name and what is going on */
+static void draw_loading(const char *msg)
+{
+    fill(0, 0, SCREEN_W, SCREEN_H, C_BG);
+    fill(250, 200, 10, 60, C_LEAF);
+    text_big(270, 194, "RADIO", C_TEXT);
+    text_big(270, 228, "SCAN", C_LEAF);
+    text_center(SCREEN_W / 2, 300, msg, C_DIM, 0);
+}
+
 static void render(void)
 {
     update_blooms();
@@ -422,6 +432,7 @@ static void render(void)
     else if (ui.overlay == OV_QUIT) draw_quit();
     else if (ui.overlay == OV_PADS) draw_pads();
     else if (ui.overlay == OV_STEPS) draw_steps_popup();
+    else if (ui.overlay == OV_TUNE) draw_tune();
     if (uar_page_is_open(&rpage)) rpage_draw();
     if (uap_is_open()) pop_draw();
     draw_toast();
@@ -619,10 +630,7 @@ int main(int argc, char **argv)
     if (!shot) {
         SDL_ShowCursor(SDL_DISABLE);
         if (!video_init()) { SDL_Quit(); return 1; }
-        /* something on the screen while the stations connect */
-        fill(0, 0, SCREEN_W, SCREEN_H, C_BG);
-        text_center(SCREEN_W / 2, SCREEN_H / 2 - FONT_H / 2, "RADIOSCAN", C_LEAF, 0);
-        present();
+        draw_loading("LOADING..."), present();
         joy_map_init();
         open_joysticks();
         int brickpro = 0;
@@ -650,6 +658,7 @@ int main(int argc, char **argv)
     live_apply();
     int audio_ok = 0;
     if (!shot) {
+        draw_loading("STARTING THE SOUND..."), present();
         if (use_bio) {
             /* lib/brickio: a USB interface first, straight through ALSA (DUPLEX on one interface, its input the live
              * feed), the system's default otherwise; it follows hot-plugging and keeps its choices in audio.txt */
@@ -672,14 +681,28 @@ int main(int argc, char **argv)
 
     if (shot) {
         ui.screen = SCR_EDIT;
-        if (!strcmp(shot_view, "play")) { ui.screen = SCR_PLAY; ui.held[B_UP] = 1; }
+        ui.rings = !strcmp(shot_view, "rings") || !strncmp(shot_view, "popup", 5) || !strcmp(shot_view, "stage");
+        if (!strcmp(shot_view, "rings") || !strcmp(shot_view, "ringsmod")) ui.screen = SCR_PLAY;
+        if (!strcmp(shot_view, "play")) { /* the front page, with scenes in the first of its eight */
+            ui.screen = SCR_PLAY;
+            synth_set_param(syn, P_M_DRIFT, 0.4f), synth_set_param(syn, P_M_AIR, 0.7f);
+            for (int k = 0; k < FACTORY && k < 6; k++) factory_snap(k, &scenes[k]);
+            scene_cur = 1;
+            front_go(FR_VOICES, 0);
+        }
         if (!strcmp(shot_view, "playmod")) { ui.screen = SCR_PLAY; ui.held[B_R2] = 1; ui.held[B_UP] = 0; }
         if (!strcmp(shot_view, "playmacro")) { /* the macro row, DRIFT selected, a few up */
-            ui.screen = SCR_PLAY, ui.held[B_UP] = 0, ui.macro = 1;
+            ui.screen = SCR_PLAY, front_go(FR_MACROS, 1);
             synth_set_param(syn, P_M_CHOP, 0.3f), synth_set_param(syn, P_M_DRIFT, 0.7f), synth_set_param(syn, P_M_AIR, 1);
         }
-        if (!strcmp(shot_view, "edit")) ui.tab = shot_tab, ui.advanced = 0;
-        if (!strcmp(shot_view, "editall")) ui.tab = shot_tab, ui.advanced = 1; /* ALL: every setting (A) */
+        if (!strcmp(shot_view, "tune")) ui.screen = SCR_PLAY, ui.cell = SEQ_B, stations.items[3].fav = stations.items[8].fav = stations.items[14].fav = 1, tune_open(1);
+        if (!strcmp(shot_view, "pop")) ui.screen = SCR_PLAY, play_popup_toggle(); /* a voice's settings, folded */
+        if (!strncmp(shot_view, "stickmacro", 10)) /* as on a Brick Pro; on BLEND, the cross muted */
+            have_sticks = 1, ui.screen = SCR_PLAY, front_go(FR_MACROS, atoi(shot_view + 10)), synth_set_param(syn, P_CROSS_MUTE, ui.macro == 4);
+        if (!strncmp(shot_view, "popmacro", 8)) ui.screen = SCR_PLAY, front_go(FR_MACROS, atoi(shot_view + 8)), play_popup_toggle();
+        if (!strcmp(shot_view, "popmore")) ui.screen = SCR_PLAY, ui.more = 1u << MS_POPUP, play_popup_toggle();
+        if (!strcmp(shot_view, "edit")) ui.tab = shot_tab;
+        if (!strcmp(shot_view, "editall")) ui.tab = shot_tab, ui.more = (1u << MS_COUNT) - 1; /* every MORE open */
         if (!strcmp(shot_view, "radio")) ui.tab = TAB_RADIO;
         if (!strcmp(shot_view, "radiokind")) ui.tab = TAB_RADIO, ui.radio_view = RV_KIND, ui.radio_sel = 20, ui.radio_scroll = 0;
         if (!strcmp(shot_view, "radiodead")) { /* BY KIND, two stations found dead, at the end of the list */
@@ -792,6 +815,7 @@ int main(int argc, char **argv)
             update_blooms();
         }
         render();
+        if (!strcmp(shot_view, "loading")) draw_loading("LOADING...");
         SDL_SaveBMP(screen, shot);
         stream_destroy(st[0]);
         stream_destroy(st[1]);
