@@ -296,7 +296,6 @@ static void draw_steps(int q, int cx, int cy, float r, int big)
 {
     const float *p = synth_params(syn);
     int on = (int)p[SEQ_PARAM(q, 0)], steps = (int)p[SEQ_PARAM(q, 1)];
-    int pulses = (int)p[SEQ_PARAM(q, 2)], rot = (int)p[SEQ_PARAM(q, 3)];
     Uint32 cc = on ? seq_col(q) : mix_col(C_PANEL2, seq_col(q), 0.3f);
     int cur = synth_seq_step(syn, q);
     float fl = synth_seq_flash(syn, q);
@@ -305,7 +304,7 @@ static void draw_steps(int q, int cx, int cy, float r, int big)
         polar(cx, cy, r, (float)i / steps, &dx, &dy);
         int now = i == cur && on;
         Uint32 dot = now ? mix_col(cc, C_TEXT, fl) : cc;
-        if (!euclid_hit(steps, pulses, rot, i)) {
+        if (!synth_hit(syn, q, i)) {
             if (big) disc(dx, dy, 4, C_BG);
             disc(dx, dy, big ? 2 : 1, mix_col(C_PANEL2, C_DIM, big ? 0.5f : 0.4f));
         } else if (big) {
@@ -328,13 +327,12 @@ static void draw_stut_ring(int o, int cx, int cy, int r) /* o: voice 0, 1 or SEQ
     int q = SEQ_SA + o;
     Uint32 col = seq_col(q);
     int on = (int)p[SEQ_PARAM(q, 0)], steps = (int)p[SEQ_PARAM(q, 1)];
-    int pulses = (int)p[SEQ_PARAM(q, 2)], rot = (int)p[SEQ_PARAM(q, 3)];
     float fl = on ? synth_seq_flash(syn, q) : 0;
     disc(cx, cy, r + 6, C_PANEL);
     if (ui.cell == q && ui.stage < 0) { circle(cx, cy, r + 10, col); circle(cx, cy, r + 11, col); }
     int px_[16], py_[16], k = 0;
     for (int i = 0; i < steps; i++)
-        if (euclid_hit(steps, pulses, rot, i)) polar(cx, cy, r, (float)i / steps, &px_[k], &py_[k]), k++;
+        if (synth_hit(syn, q, i)) polar(cx, cy, r, (float)i / steps, &px_[k], &py_[k]), k++;
     Uint32 lc = mix_col(on ? mix_col(C_PANEL2, col, 0.55f) : C_PANEL2, C_TEXT, fl);
     if (k == 1) line(cx, cy, px_[0], py_[0], lc);
     for (int i = 0; k > 1 && i < k; i++) {
@@ -366,7 +364,7 @@ static void draw_seq_ring(int q, int cx, int cy, float r)
 static void seq_label(int q, char *t, int n)
 {
     const float *p = synth_params(syn);
-    if ((int)p[SEQ_PARAM(q, 0)]) snprintf(t, n, "%d/%d", (int)p[SEQ_PARAM(q, 2)], (int)p[SEQ_PARAM(q, 1)]);
+    if ((int)p[SEQ_PARAM(q, 0)]) snprintf(t, n, "%d/%d", synth_hits(syn, q), (int)p[SEQ_PARAM(q, 1)]);
     else snprintf(t, n, "open");
 }
 
@@ -619,12 +617,13 @@ void draw_play(void)
                                                "^v steps  <> rate  Y X length  B mute  L1/R1 freeze") :
                        ui.macro >= 0 ? "<> macro  ^ stages  X/B more / less  A all / none  Y dice" :
                        ui.stage >= 0 ? "<> stage  ^v rings / macros  X/B set  Y dice  L2+Y mutate" :
+                                       synth_steps(syn, ui.cell)->own ? "dpad ring  START+Y its steps  A on/off  Y new  L2+Y turn" :
                                        "dpad ring  X more  B fewer  A on/off  Y new  L2+Y turn";
     text_center(320, 344, hint, C_DIM, 0);
     for (int o = 0; o < 2; o++) /* a frozen voice says so */
         if ((int)synth_get_param(syn, P_A_FREEZE + o * OSC_STRIDE)) text_halo(o ? VOICE_BX : VOICE_AX, VOICE_Y - 64,
                       (int)synth_get_param(syn, P_A_FREEZE_AS + o * OSC_STRIDE) == FREEZE_MOMENT ? "HELD" : "FROZEN", C_WATER);
-    text(16, 455, "L1/R1 pitch  START+A settings  START+X pads  MENU+Y help", C_DIM, 0);
+    text(16, 455, "L1/R1 pitch  START+: A settings  Y steps  X pads  MENU+Y help", C_DIM, 0);
     if (play_popup_open()) draw_play_popup();
 }
 

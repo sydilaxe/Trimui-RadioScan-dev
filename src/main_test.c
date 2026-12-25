@@ -1724,6 +1724,145 @@ static void ft_play(const float *x, float *out, int n)
     static const float z[512 * 2];
     for (int i = 0; i + 512 <= n; i += 512) synth_process(syn, x ? x + i * 2 : z, x ? x + i * 2 : z, out + i * 2, 512);
 }
+/* steps set by hand: what is heard of them, the pop-up's buttons, undo, the scenes and the files */
+static void ft_plain(int mode);
+static int steps_test(const char *dir)
+{
+    enum { N = 48000 * 4 / 512 * 512 };
+    float *in = malloc(N * 2 * sizeof *in), *a = calloc(N * 2, sizeof *a), *b = calloc(N * 2, sizeof *b);
+    int ok = in && a && b;
+    if (!ok) return 0;
+    for (int i = 0; i < N * 2; i++) in[i] = 0.3f * sinf(2 * (float)M_PI * 220 * (i / 2) / 48000);
+
+    /* the same steps by hand as the Euclidean pattern: the same sound to the bit, random numbers and all */
+    Synth *was = syn;
+    for (int k = 0; k < 2; k++) {
+        syn = synth_create(audio_rate);
+        for (int q = 0; q < SEQ_COUNT; q++) synth_set_param(syn, SEQ_PARAM(q, 0), 1);
+        if (k)
+            for (int q = 0; q < SEQ_COUNT; q++) {
+                SqLane l = {.own = 1};
+                for (int i = 0; i < 16; i++) l.on |= (uint32_t)synth_hit(syn, q, i) << i;
+                synth_set_steps(syn, q, &l);
+            }
+        ft_play(in, k ? b : a, N);
+        if (!k) synth_destroy(syn);
+    }
+    ok &= ft_check("a pattern's own steps set by hand sound the same", !memcmp(a, b, N * 2 * sizeof *a) && ft_rms(a, N) > 0.001f);
+
+    /* voice A alone, 16ths at 120 (6000 frames each): step 0 plain, step 4 at half level, step 8 never on this pass, 12 short */
+    ft_plain(OSC_LIVE);
+    synth_set_param(syn, P_BPM, 120), synth_set_param(syn, P_B_LEVEL, 0), synth_set_param(syn, P_CROSS_LEVEL, 0), synth_set_param(syn, P_AUTO_LEVEL, 0);
+    synth_set_param(syn, P_A_RATE, 1), synth_set_param(syn, P_A_LENGTH, 0.9f), synth_set_param(syn, P_A_ATTACK, 0.002f), synth_set_param(syn, P_A_RELEASE, 0.005f);
+    synth_set_param(syn, SEQ_PARAM(SEQ_A, 1), 16), synth_set_param(syn, SEQ_PARAM(SEQ_A, 0), 1);
+    SqLane l = {.own = 1, .on = 0x1111};
+    l.lock[4][SL_LEVEL] = -10, l.lock[8][SL_WHEN] = SQ_COND_2OF2, l.lock[12][SL_LENGTH] = 2;
+    synth_set_steps(syn, SEQ_A, &l);
+    ft_play(in, a, N); /* two bars: the levels settle in the first */
+    double pos = synth_position(syn);
+    float lv[2][16] = {{0}}, tail[2] = {0};
+    for (int k = 0; k < 2; k++) { /* two passes, 1:2 and 2:2 being one each */
+        double from = ceil(pos / 16 + 1e-6) * 16 + 16 * k;
+        for (int i = 0; i < 16; i++) {
+            while (synth_position(syn) < from + i + 0.15) ft_play(in, b, 512);
+            ft_play(in, b, 1024);
+            lv[k][i] = ft_rms(b, 1024);
+            if (i == 12) { while (synth_position(syn) < from + i + 0.6) ft_play(in, b, 512); ft_play(in, b, 512); tail[k] = ft_rms(b, 512); }
+        }
+    }
+    float full = lv[0][0];
+    ok &= ft_check("a step's level, length and condition are heard, and only its", full > 0.01f && fabsf(lv[0][4] / full - 0.5f) < 0.1f &&
+                   (lv[0][8] > full * 0.8f) != (lv[1][8] > full * 0.8f) && fminf(lv[0][8], lv[1][8]) < full * 0.02f &&
+                   tail[0] < full * 0.05f && lv[0][2] < full * 0.02f && lv[1][0] > full * 0.8f);
+
+    /* the pop-up: START + Y on ring B, the first edit keeps the beat */
+    synth_set_steps(syn, SEQ_B, &(SqLane){0});
+    ui.cell = SEQ_B, steps_open(), steps_button(B_A); /* A on a rhythm that's off turns it on, and no more */
+    int woke = (int)synth_get_param(syn, SEQ_PARAM(SEQ_B, 0)) == 1 && !synth_steps(syn, SEQ_B)->own;
+    steps_button(B_MENU);
+    undo_sync(), undo_watch(10000);
+    ui.screen = SCR_PLAY, ui.overlay = OV_NONE, ui.cell = SEQ_B, ui.stage = -1;
+    memset(ui.held, 0, sizeof ui.held);
+    int steps = (int)synth_get_param(syn, SEQ_PARAM(SEQ_B, 1)), pat = 0;
+    for (int i = 0; i < steps; i++) pat |= synth_hit(syn, SEQ_B, i) << i;
+    button(B_START, 1, 0), button(B_Y, 1, 0), button(B_Y, 0, 0), button(B_START, 0, 0);
+    int open = ui.overlay == OV_STEPS && !synth_steps(syn, SEQ_B)->own;
+    button(B_A, 1, 0), button(B_A, 0, 0);
+    const SqLane *sb = synth_steps(syn, SEQ_B);
+    int kept = sb->own && (int)sb->on == (pat ^ 1) && synth_hits(syn, SEQ_B) == __builtin_popcount(pat ^ 1);
+    undo_watch(10100);
+    int run = synth_running(syn);
+    button(B_START, 1, 0), button(B_START, 0, 1);
+    int toggled = synth_running(syn) != run && ui.overlay == OV_STEPS;
+    synth_set_running(syn, run);
+    button(B_MENU, 1, 0), button(B_Y, 1, 0), button(B_Y, 0, 0), button(B_MENU, 0, 0);
+    int helped = ui.overlay == OV_HELP;
+    help_input(B_X);
+    helped &= ui.overlay == OV_STEPS;
+    undo_do();
+    int undone = !synth_steps(syn, SEQ_B)->own;
+    redo_do();
+    undone &= synth_steps(syn, SEQ_B)->own;
+    button(B_START, 1, 0), button(B_Y, 1, 0), button(B_Y, 0, 0), button(B_START, 0, 0);
+    ok &= ft_check("START + Y: the step editor on that ring, the beat kept, START plays, help, undo and redo, START + Y closes",
+                   woke && open && kept && toggled && helped && undone && ui.overlay == OV_NONE && ui.cell == SEQ_B);
+
+    /* on PLAY: X leaves them, Y rolls them, L2 + Y turns them; and even again */
+    uint32_t on = synth_steps(syn, SEQ_B)->on;
+    on_press(B_X);
+    int left = synth_steps(syn, SEQ_B)->on == on;
+    ui.held[B_L2] = 1, on_press(B_Y), ui.held[B_L2] = 0;
+    int turned = synth_steps(syn, SEQ_B)->own && synth_steps(syn, SEQ_B)->on != on && synth_hits(syn, SEQ_B) == __builtin_popcount(on);
+    int rolled = 0;
+    for (int i = 0; i < 8; i++) { uint32_t o = synth_steps(syn, SEQ_B)->on; on_press(B_Y); rolled |= synth_steps(syn, SEQ_B)->on != o; }
+    rolled &= synth_steps(syn, SEQ_B)->own;
+    int hits = synth_hits(syn, SEQ_B);
+    steps_open();
+    ui.held[B_L2] = 1, steps_button(B_A), ui.held[B_L2] = 0;
+    int even = !synth_steps(syn, SEQ_B)->own && (int)synth_get_param(syn, SEQ_PARAM(SEQ_B, 2)) == hits && synth_hits(syn, SEQ_B) == hits;
+    steps_button(B_MENU);
+    ok &= ft_check("a ring on steps: X leaves it, L2 + Y turns it, Y rolls it, L2 + A in the editor makes it even", left && turned && rolled && even);
+
+    /* the scenes keep them, bring them in on the bar line, and scenes.txt has them; a scene without them clears them */
+    Snap keep[2] = {scenes[0], scenes[1]};
+    int cur = scene_cur;
+    synth_set_steps(syn, SEQ_A, &l);
+    scene_save(0);
+    SqLane none = {0};
+    synth_set_steps(syn, SEQ_A, &none);
+    scene_save(1);
+    synth_set_running(syn, 1);
+    scn.glide = 0;
+    scene_recall(0);
+    int early = !synth_steps(syn, SEQ_A)->own;
+    ft_run_to(ceil(synth_position(syn) / 16 + 1e-9) * 16 + 1);
+    int came = !memcmp(synth_steps(syn, SEQ_A), &l, sizeof l);
+    scenes_save();
+    memset(scenes[0].steps, 0, sizeof scenes[0].steps);
+    scenes_load(dir);
+    int filed = !memcmp(&scenes[0].steps[SEQ_A], &l, sizeof l) && !scenes[1].steps[SEQ_A].own;
+    scene_recall(1);
+    ft_run_to(ceil(synth_position(syn) / 16 + 1e-9) * 16 + 1);
+    int went = !synth_steps(syn, SEQ_A)->own;
+    scenes[0] = keep[0], scenes[1] = keep[1], scene_cur = cur;
+    ok &= ft_check("a scene keeps its steps, brings them in on the bar line, and scenes.txt has them", early && came && filed && went);
+
+    char buf[SEQ_COUNT * SQ_TEXT];
+    SqLane six[SEQ_COUNT] = {0}, back[SEQ_COUNT] = {0};
+    int none_len = steps_print(six, buf, sizeof buf);
+    six[SEQ_SX] = l;
+    steps_print(six, buf, sizeof buf);
+    buf[strcspn(buf, "\n")] = 0;
+    char *eq = strchr(buf, '=');
+    int file = none_len == 0 && eq && (*eq = 0, steps_read(back, buf, eq + 1)) && !memcmp(six, back, sizeof six) && !steps_read(back, "tone", "1");
+    ok &= ft_check("settings.cfg's steps lines: none for the Euclidean, the same again for the rest", file);
+    synth_destroy(syn);
+    syn = was;
+    undo_sync();
+    free(in), free(a), free(b);
+    return ok;
+}
+
 /* a voice alone, dry and level: nothing but its engine in the way */
 static void ft_plain(int mode)
 {
@@ -2147,7 +2286,9 @@ int feature_test(void)
         syn = synth_create(audio_rate);
         ok &= pads_test();
         synth_destroy(syn);
-        syn = mine, ui.cell = cell, ui.octave = oct;
+        syn = mine;
+        ok &= steps_test(dir);
+        ui.cell = cell, ui.octave = oct;
         undo_sync();
     }
 

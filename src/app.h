@@ -65,7 +65,7 @@ enum { B_UP, B_DOWN, B_LEFT, B_RIGHT, B_A, B_B, B_X, B_Y, B_L1, B_R1, B_L2, B_R2
 
 enum { SCR_PLAY, SCR_EDIT, SCR_RAW };
 
-enum { OV_NONE, OV_KEYBOARD, OV_SCANMENU, OV_SCANRESULTS, OV_UPDATE, OV_HELP, OV_QUIT, OV_PADS };
+enum { OV_NONE, OV_KEYBOARD, OV_SCANMENU, OV_SCANRESULTS, OV_UPDATE, OV_HELP, OV_QUIT, OV_PADS, OV_STEPS };
 
 enum { KB_ADD_URL, KB_ADD_NAME, KB_SEARCH, KB_SCENE_NAME, KB_FIND };
 
@@ -254,6 +254,7 @@ void adjust_param(int id, int dir);
 void set_engine(int o, int mode);        /* a voice's engine, with a size that suits it */
 void raw_update(Uint32 now);
 void cell_button(int b);
+void cell_fix(int q); /* a rhythm's pulses and rotation kept inside its steps */
 void dice_section(float amount); /* Y: the dice (1) on the selected section; L2 + Y: a mutation (0.12) */
 int stage_ids(int s, int *ids); /* a stage's settings (not its MIX levels), at most 10 */
 void dice_ids(const int *ids, int n, const char *name, float amount); /* the same on a list of settings */
@@ -485,6 +486,7 @@ typedef struct {
     float p[P_COUNT];  /* every setting (snap_keeps says which a scene or undo puts back) */
     char url[2][512];  /* each voice's station, by URL ("" none) */
     int octave;
+    SqLane steps[SEQ_COUNT]; /* the rhythms' steps set by hand */
 } Snap;
 typedef struct {
     int change, glide, loop;     /* scene_change_names, scene_glide_names; loop 0 / 1 */
@@ -572,6 +574,17 @@ void pads_open(void);
 void pads_button(int b);
 void pads_help(char *name, int nn, char *what, int nw);
 void draw_pads(void);
+
+/* ------------------------------------------------------------------ src/page_steps.c: the step editor's pop-up (START + Y) */
+
+void steps_open(void);
+void steps_button(int b);
+void steps_tick(void);                  /* each frame */
+void steps_help(char *name, int nn, char *what, int nw);
+void draw_steps_popup(void);
+/* scenes.c: a snapshot's steps in and out of a file (settings.cfg, scenes.txt): lines steps_a .. steps_sx */
+int steps_print(const SqLane *six, char *buf, int n); /* its length; only the rhythms on steps of their own */
+int steps_read(SqLane *six, const char *key, const char *v); /* 1: the key was one of them */
 
 /* ------------------------------------------------------------------ src/help.c: the controls overlay, quitting */
 

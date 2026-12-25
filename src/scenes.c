@@ -29,6 +29,7 @@ void snap_take(Snap *s)
         if (idx >= 0 && idx < stations.count) snprintf(s->url[o], sizeof s->url[o], "%s", stations.items[idx].url);
     }
     s->octave = ui.octave;
+    for (int q = 0; q < SEQ_COUNT; q++) s->steps[q] = *synth_steps(syn, q);
 }
 
 /* the stations a snapshot asks for: by hand (a hop, in time if Station Hop says so), or at once (undo). at: where
@@ -50,6 +51,13 @@ static void snap_pitch(const Snap *s)
     if (s->octave != ui.octave && s->octave >= -3 && s->octave <= 3) { ui.octave = s->octave; set_pitch(); }
 }
 
+static void snap_steps(const Snap *s)
+{
+    audio_lock();
+    for (int q = 0; q < SEQ_COUNT; q++) synth_set_steps(syn, q, &s->steps[q]);
+    audio_unlock();
+}
+
 /* at once, as it was */
 void snap_apply(const Snap *s)
 {
@@ -58,6 +66,7 @@ void snap_apply(const Snap *s)
     audio_unlock();
     for (int i = 0; i < P_COUNT; i++)
         if (snap_keeps(i)) synth_set_param(syn, i, s->p[i]);
+    snap_steps(s);
     snap_stations(s, 1, NULL);
     snap_pitch(s);
     set_pitch();
@@ -86,7 +95,14 @@ static void stack_push(Snap *st, char (*what)[32], int *n, const Snap *s, const 
 
 /* the single-setting watcher's state (below): the settings as they were last seen, and the step it has open */
 static float shadow[P_COUNT];
+static SqLane shadow_steps[SEQ_COUNT];
 #define OPEN_MORPH P_COUNT /* open_id while the morph is being played: its moves are one step */
+#define OPEN_STEPS (P_COUNT + 1) /* + a rhythm: its steps being edited */
+static void shadow_take(const float *p)
+{
+    memcpy(shadow, p, sizeof shadow);
+    for (int q = 0; q < SEQ_COUNT; q++) shadow_steps[q] = *synth_steps(syn, q);
+}
 static int shadow_ok, sync_pending, open_id = -1;
 static Uint32 open_last;
 
@@ -115,28 +131,32 @@ void undo_watch(Uint32 now)
     if (sched || was_scheduled) sync_pending = 1; /* a scene coming in or gliding (its recall is its own step) */
     was_scheduled = sched;
     if (!shadow_ok || sync_pending) {
-        memcpy(shadow, p, sizeof shadow);
+        shadow_take(p);
         shadow_ok = 1, sync_pending = 0;
         return;
     }
     int n = 0, id = -1;
     for (int i = 0; i < P_COUNT; i++)
         if (p[i] != shadow[i] && snap_keeps(i)) n++, id = id < 0 ? i : id;
+    for (int q = 0; q < SEQ_COUNT; q++)
+        if (memcmp(&shadow_steps[q], synth_steps(syn, q), sizeof(SqLane))) n++, id = OPEN_STEPS + q;
     if (!n) return;
-    if (n > 3) { open_id = -1; memcpy(shadow, p, sizeof shadow); return; }
+    if (n > 3) { open_id = -1; shadow_take(p); return; }
     if (id != open_id || now - open_last > 1500) { /* a new step: how it was before this one moved */
         Snap s;
         snap_take(&s);
         memcpy(s.p, shadow, sizeof s.p);
+        memcpy(s.steps, shadow_steps, sizeof s.steps);
         char what[32];
         int o = id >= P_A_STATION && id < P_B_STATION ? 0 : id >= P_B_STATION && id < P_BPM ? 1 : -1;
-        snprintf(what, sizeof what, "%s%s", o < 0 ? "" : o ? "B " : "A ", param_label(id, shadow));
+        if (id >= OPEN_STEPS) snprintf(what, sizeof what, "%s steps", seq_name(id - OPEN_STEPS));
+        else snprintf(what, sizeof what, "%s%s", o < 0 ? "" : o ? "B " : "A ", param_label(id, shadow));
         stack_push(undo_st, undo_what, &undo_n, &s, what);
         redo_n = 0;
         open_id = id;
     }
     open_last = now;
-    memcpy(shadow, p, sizeof shadow);
+    shadow_take(p);
 }
 
 int undo_count(void) { return undo_n; }
@@ -198,6 +218,7 @@ static void scene_send(int k, double at)
     for (int i = 0; i < P_COUNT; i++) to[i] = s->p[i], mask[i] = (unsigned char)snap_keeps(i);
     audio_lock();
     synth_schedule(syn, at, to, mask, glide_steps[scn.glide]);
+    synth_schedule_steps(syn, s->steps);
     audio_unlock();
     snap_stations(s, 0, NULL);
     snap_pitch(s);
@@ -352,7 +373,8 @@ static void morph_apply(void)
     if (!morph_moved) return;
     morph_moved = 0;
     if (!morph_ready()) return;
-    if (open_id != OPEN_MORPH) undo_push("the morph"); /* the sound before the morph took over can come back */
+    static int morph_near = -1; /* whose steps are in: put in once, so they can be edited after */
+    if (open_id != OPEN_MORPH) morph_near = -1, undo_push("the morph"); /* the sound before the morph took over can come back */
     float t = morph_amt;
     int near = t < 0.5f ? 0 : 1;
     const Snap *a = &scenes[scn.morph_from], *b = &scenes[scn.morph_to], *n = near ? b : a;
@@ -370,6 +392,7 @@ static void morph_apply(void)
     }
     static int at[SCENES][2] = {{-1, -1}, {-1, -1}, {-1, -1}, {-1, -1}, {-1, -1}, {-1, -1}, {-1, -1}, {-1, -1}};
     snap_stations(n, 0, at[n - scenes]); /* the stations of the scene it's nearer, as hops (looked up once) */
+    if (near != morph_near) snap_steps(n), morph_near = near; /* the steps change over with the choices */
     snap_pitch(n);
     undo_sync(); /* played on, not a step of each move */
     open_id = OPEN_MORPH;
@@ -425,6 +448,41 @@ float seq_progress(void)
 
 /* ------------------------------------------------------------------ scenes.txt */
 
+static const char *const steps_keys[SEQ_COUNT] = {"steps_a", "steps_b", "steps_x", "steps_sa", "steps_sb", "steps_sx"};
+
+int steps_print(const SqLane *six, char *buf, int n)
+{
+    int at = 0;
+    buf[0] = 0;
+    for (int q = 0; q < SEQ_COUNT; q++) {
+        char t[SQ_TEXT];
+        if (!six[q].own || !sq_write(&six[q], t, sizeof t)) continue; /* (a file without them is the rhythms as they were) */
+        int k = snprintf(buf + at, (size_t)(n - at), "%s=%s\n", steps_keys[q], t);
+        if (k >= n - at) { buf[at] = 0; break; }
+        at += k;
+    }
+    return at;
+}
+
+int steps_read(SqLane *six, const char *key, const char *v)
+{
+    for (int q = 0; q < SEQ_COUNT; q++) {
+        if (strcmp(key, steps_keys[q])) continue;
+        SqLane l = {0};
+        if (!sq_read(&l, v)) return 1;
+        for (int i = 0; i < SQ_STEPS; i++) { /* a file edited by hand: every lock in its range */
+            int8_t *k = l.lock[i];
+            static const int8_t lo[SQ_LOCKS] = {[SL_CHANCE] = -19, [SL_LEVEL] = -19, [SL_PITCH] = -24};
+            static const int8_t hi[SQ_LOCKS] = {[SL_LENGTH] = 10, [SL_PITCH] = 24, [SL_PAD] = PADS, [SL_WHEN] = SQ_NCOND - 1,
+                                                [SL_TIMES] = 7, [SL_MODE] = STUT_SCATTER + 1};
+            for (int j = 0; j < SQ_LOCKS; j++) k[j] = k[j] < lo[j] ? lo[j] : k[j] > hi[j] ? hi[j] : k[j];
+        }
+        six[q] = l;
+        return 1;
+    }
+    return 0;
+}
+
 int scenes_save(void)
 {
     SafeFile sf; /* (no flush: the main thread, which reads the buttons and the MIDI) */
@@ -443,6 +501,9 @@ int scenes_save(void)
             if (s->url[o][0]) fprintf(f, "%c_url=%s\n", 'a' + o, s->url[o]);
         for (int i = 0; i < P_COUNT; i++)
             if (snap_keeps(i)) fprintf(f, "%s=%g\n", param_info[i].key, s->p[i]);
+        char st[SEQ_COUNT * SQ_TEXT];
+        steps_print(s->steps, st, sizeof st);
+        fputs(st, f);
     }
     if (safe_close(&sf, 0)) return 1;
     toast("could not save scenes.txt");
@@ -492,7 +553,7 @@ void scenes_load(const char *dir)
         for (int k = 0; k < FACTORY && k < SCENES; k++) factory_snap(k, &scenes[k]);
         return;
     }
-    char l[1024];
+    char l[SQ_TEXT + 32];
     Snap *s = NULL;
     int old_cc = 0;
     while (fgets(l, sizeof l, f)) {
@@ -539,6 +600,7 @@ void scenes_load(const char *dir)
         if (!strcmp(l, "name")) snprintf(s->name, sizeof s->name, "%s", v);
         else if (!strcmp(l, "octave")) s->octave = atoi(v);
         else if ((l[0] == 'a' || l[0] == 'b') && !strcmp(l + 1, "_url")) snprintf(s->url[l[0] - 'a'], sizeof s->url[0], "%s", v);
+        else if (steps_read(s->steps, l, v)) continue;
         else
             for (int i = 0; i < P_COUNT; i++)
                 if (!strcmp(param_info[i].key, l)) s->p[i] = (float)atof(v);

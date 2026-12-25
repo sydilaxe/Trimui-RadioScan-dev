@@ -11,6 +11,7 @@
  */
 #ifndef DSP_H
 #define DSP_H
+#include "stepseq.h"
 
 /* a rhythm: a Euclidean gate and a stutter at the same rate; voices A and B and the cross stage each have one */
 #define RHYTHM_FIELDS(X)                                                                                      \
@@ -141,6 +142,23 @@ const float *synth_params(const Synth *s);
 void synth_schedule(Synth *s, double at, const float *to, const unsigned char *mask, double glide);
 void synth_schedule_cancel(Synth *s);
 int synth_scheduled(const Synth *s);
+/* with it (called after synth_schedule, the lock held): every rhythm's steps, switched where the scene begins */
+void synth_schedule_steps(Synth *s, const SqLane *six);
+/* Steps set by hand (brickio's stepseq.h; the step editor, page_steps.c): each rhythm plays its own (`own` 1) in place
+ * of its Euclidean pattern, as many of them as its Steps; all zeros, the default, leaves the rhythm as it was. What a
+ * step does differently is in its locks, 0 as the rhythm is set: */
+enum { SL_CHANCE, SL_LEVEL,  /* -1 .. -19: 95% .. 5% */
+       SL_LENGTH,            /* 1 .. 10: open for 10% .. 100% of the step */
+       SL_PITCH,             /* semitones (a voice's rhythm; not LIVE) */
+       SL_PAD,               /* 1 .. PADS: that pad (a voice on PADS) */
+       SL_WHEN,              /* SQ_COND_* */
+       SL_TIMES,             /* a stutter's: 1 .. 7: 2 .. 8 ratchets */
+       SL_MODE };            /* a stutter's: 1 + STUT_* */
+const SqLane *synth_steps(const Synth *s, int seq);
+void synth_set_steps(Synth *s, int seq, const SqLane *l); /* (hold the audio lock) */
+int synth_hit(const Synth *s, int seq, int i);         /* does step i play, whichever way the pattern is made */
+int synth_hits(const Synth *s, int seq);
+float synth_rate_beats(int rate);                      /* a Rate choice in beats */
 /* a setting t of the way from a to b (0..1): in even steps of its curve (a rate or a size), else straight */
 float param_lerp(int id, float a, float b, float t);
 

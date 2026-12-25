@@ -261,7 +261,7 @@ shows its pattern briefly, like `A  E(5,8) >2  1/8`.
 | hold R2 + X / B | fold more / less |
 | hold R2 + Y / A | space less / more |
 | R2 + L1 / R1 / SELECT | dice: new rhythms / new sound / hop both stations |
-| F1 | new Euclidean patterns on all six rings (each stays on or off as it was) |
+| F1 | new Euclidean patterns on all six rings, new steps on one with [its own](#steps) (each stays on or off as it was) |
 | F2 | dice on every voice and engine setting (as R2 + R1) |
 | L2 + F1 / F2 | Brick Pro: put back what the left / right stick moved (L2 + the stick's click; see [the sticks](#brick-pro-the-sticks)) |
 | L1 / R1 | pitch down / up an octave (LOOP, WAVE, GRAIN and PADS voices, a held moment, and the strings) |
@@ -273,6 +273,7 @@ shows its pattern briefly, like `A  E(5,8) >2  1/8`.
 | START + A | the selected ring's or stage's settings in a pop-up over PLAY (see below) |
 | START + B | the selected ring's section on RHYTHM instead (the cross rings: at the bottom) |
 | START + X | the [pads](#pads) (any screen) |
+| START + Y | the [step editor](#steps), on the selected ring (any screen) |
 | START + L1 / R1 | previous / next page (any screen): R1 goes to EDIT's RADIO page, L1 to AUDIO |
 | hold MENU + START | clean slate (any screen): both voices plain LIVE feeds, no effects |
 | hold MENU + SELECT | RAW in / out (any screen): the two stations untouched, with a crossfader |
@@ -364,9 +365,9 @@ edge shows there are rows above or below.
 
 **Audio pop-up (hold MENU, from any screen):** the same sound settings as every TrimUI app on brickio, over the
 page that's showing, while the music plays on. Up / Down choose a row, Left / Right (or Y / X) change it, A runs
-it, B or MENU closes it; START still starts and stops. **OUTPUT**, **INPUT**, **OUT CH** / **IN CH**, **BUFFER**
-and **LATENCY** are the AUDIO page's; on BUFFER, A keeps the buffer running now (AUTO's, after it grew for an
-interface that needed more) as that interface's own. **AUDIO MODE** (the processor at full speed, interrupts off
+it, B or MENU closes it; START still starts and stops. **OUTPUT**, **INPUT**, **OUT CH** / **IN CH** and **BUFFER**
+are the AUDIO page's; on BUFFER, A keeps the buffer running now (AUTO's, after it grew for an
+interface that needed more) as that interface's own. Under its **MORE** row (A opens it, B goes back) are **LATENCY** and what is set once: **AUDIO MODE** (the processor at full speed, interrupts off
 the audio cores): OFF at once, ON from the next start. **DRIVER**: brickio's newer USB audio driver (NEW) or the
 kernel's own (BUILT-IN), from the next start. **CLOCK**, **USB MIDI** and **IPAD USB** show when they
 apply (below). Then **ROUTING** (the routing preset: Left / Right step it, A
@@ -377,7 +378,8 @@ other choices are kept in `audio.txt` for the next time; `RS_TUNE`, `RS_DRIVER` 
 `launch.sh` still win. A tap of MENU is still the first half of quitting, now when it's let go.
 
 <!-- brickio popup-rows: this text is brickio's (docs/popup-rows.md), the same in every app; change it there -->
-**CLOCK, USB MIDI, IPAD USB and BRICK AUDIO** are rows of the audio pop-up that show only when they apply:
+**CLOCK, USB MIDI, IPAD USB and BRICK AUDIO** are rows of the audio pop-up that show only when they apply, the last
+three on the page its **MORE** row opens (A; B goes back):
 
 - **CLOCK**, for an interface with more than one clock source, such as the MCHStreamer: INTERNAL (its own) or ADAT
   (the clock on its ADAT input). **CLOCK ... NOT LOCKED** comes up when the chosen one has no signal: with ADAT, the
@@ -481,6 +483,38 @@ Freeze alone; a clean slate lets go. **Freeze As** (VOICES, with ALL) says what 
 - **THIS MOMENT:** the tone of the instant you froze it, a vowel or a chord, sustained for as long as you like without
   a loop to hear. On LIVE, Pitch and L1 / R1 play it as a note; the other engines play it as if it were the station. The
   voice shows HELD.
+
+### Steps
+
+**START + Y**, from any screen, opens the step editor over it while everything plays on: all six rhythms on one page,
+each with its stutter under it. Each shows the Euclidean pattern it plays now. Change a step and the rhythm keeps the
+rest of its beat and goes on from there, so there is no mode to switch first.
+
+| button | |
+|---|---|
+| d-pad | up / down the rhythms, left / right along the steps |
+| A | the step on or off (on a rhythm that is off: the rhythm on) |
+| SELECT | the next lock: CHANCE, LEVEL, LENGTH, PITCH, PAD, WHEN; a stutter's CHANCE, RATCHET, MODE, WHEN |
+| X / B | that lock up / down, for this step alone |
+| Y | the dice: new steps |
+| R1 | tap a step in as it plays |
+| L1, held | erase the steps as they pass |
+| L2 + left / right | turn the rhythm a step |
+| L2 + up / down | longer / shorter (its Steps setting) |
+| L2 + A | even again: the Euclidean pattern nearest to it (or, on an even one, its steps as they are) |
+| L2 + Y | clear the step's locks |
+| L2 + L1 / R1 | copy the step's locks / paste them (again: on every step that's on) |
+| START | start / stop |
+| START + Y, or MENU | close; PLAY goes to that rhythm's ring |
+
+A lock is what one step does differently; `-` is as the rhythm is set. **LEVEL** and **LENGTH** are how loud and how
+long it opens. **PITCH** moves the voice up to two octaves either way (not a LIVE voice: that one is the station as it
+comes). **PAD** picks the pad (a voice on PADS). **WHEN** is which times round it plays: 1:2 is every other, 4:4 the
+last of four, FIRST only the first since the start. A step with a lock has a dot in it.
+
+On PLAY, a ring on its own steps draws them; Y rolls new ones, L2 + Y turns them, and X / B (pulses) leave them alone.
+Pulses and Rotate leave the settings pages meanwhile. Undo takes an edit back, a scene keeps its rhythms' steps and
+brings them in on the bar line, and `settings.cfg` keeps the ones that play.
 
 ### Pads
 
@@ -915,6 +949,7 @@ pressed and `RS_JOYMAP=F1=..,F2=..` moves them.
 | `src/main_trimui.c` | The platform layer: the screen (scaled from 640x480), SDL's input (MustardOS's controller, the Brick Pro's sticks), setup and `main` |
 | `src/ui.c` | The pages' state, the on-screen keyboard, the scan lists, the update prompt, and what every button does |
 | `src/page_play.c`, `src/page_edit.c` | Drawing PLAY and RAW; the EDIT pages, MIX, AUDIO and the audio pop-up |
+| `src/page_steps.c` | The step editor's pop-up (brickio's `stepedit` on the six rhythms) |
 | `src/page_pads.c` | The pads: cutting, keeping, their files and pop-up |
 | `src/gfx.c`, `src/font.h` | Drawing into the page, and the font |
 | `src/audio.c` | The live input stage, the voices' reads, the callbacks (brickio's and SDL's) and the sound devices |

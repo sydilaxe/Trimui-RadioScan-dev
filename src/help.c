@@ -189,6 +189,7 @@ static const char *const help_play[] = {
     "START + A|its settings, in a pop-up",
     "tap L2|grab a fresh slice (PADS: cut new pads)",
     "START + X|the pads",
+    "START + Y|the step editor, on that ring",
     "L2 + A|mute the voice (stutter: its mode)",
     "L2 + up/down|steps",
     "L2 + left/rt|rate: 1/4, 1/8, 1/16, 1/32",
@@ -226,6 +227,23 @@ static const char *const help_pads[] = {
     "SELECT|lock it or not (a cut leaves it)",
     "R2|the voice plays them, or LIVE",
     "B|close",
+    NULL};
+
+static const char *const help_steps[] = {
+    "d-pad|the rhythms and their steps",
+    "A|the step on / off",
+    "X / B|the chosen lock, up / down",
+    "SELECT|which lock: chance, level ...",
+    "Y|the dice: new steps",
+    "R1|tap a step in as it plays",
+    "hold L1|erase the steps as they pass",
+    "L2 + left/rt|turn the rhythm a step",
+    "L2 + up/down|longer / shorter",
+    "L2 + A|even again (a Euclidean pattern), or steps",
+    "L2 + Y|clear the step's locks",
+    "L2 + L1 / R1|copy / paste its locks (again: all)",
+    "START|start / stop",
+    "START + Y|close (or MENU)",
     NULL};
 
 static const char *const help_edit[] = {
@@ -297,7 +315,7 @@ static const char *const help_raw[] = {
 
 /* ------------------------------------------------------------------ what's selected */
 
-static int help_back; /* what closing it goes back to: the PADS pop-up, or none */
+static int help_back; /* what closing it goes back to: the PADS or the STEPS pop-up, or none */
 static char sel_name[96], sel_what[400], sel_where[24];
 
 static void param_context(int id)
@@ -315,6 +333,11 @@ static void context(void)
     if (ui.overlay == OV_PADS) {
         snprintf(sel_where, sizeof sel_where, "THE PADS");
         pads_help(sel_name, sizeof sel_name, sel_what, sizeof sel_what);
+        return;
+    }
+    if (ui.overlay == OV_STEPS) {
+        snprintf(sel_where, sizeof sel_where, "THE STEPS");
+        steps_help(sel_name, sizeof sel_name, sel_what, sizeof sel_what);
         return;
     }
     if (play_popup_open()) {
@@ -343,7 +366,7 @@ static void context(void)
         }
         int q = ui.cell, v = SEQ_VOICE(q), stut = q >= SEQ_SA;
         int on = (int)synth_get_param(syn, SEQ_PARAM(q, 0)), steps = (int)synth_get_param(syn, SEQ_PARAM(q, 1));
-        int pulses = (int)synth_get_param(syn, SEQ_PARAM(q, 2));
+        int pulses = synth_hits(syn, q);
         snprintf(sel_name, sizeof sel_name, "%s %s: %s, %d of %d steps", v == SEQ_X ? "THE CROSS" : v ? "VOICE B'S" : "VOICE A'S",
                  stut ? "STUTTER" : "RHYTHM", on ? "on" : "off", pulses, steps);
         snprintf(sel_what, sizeof sel_what, "%s", stut ? "Its steps chop the sound into ratchets (L2 + A: the mode, L2 + X / B: how many)."
@@ -399,11 +422,12 @@ static void help_add(const char *head, const char *const *l)
 void help_open(void)
 {
     help_n = help_top = 0;
-    help_back = ui.overlay == OV_PADS ? OV_PADS : OV_NONE;
+    help_back = ui.overlay == OV_PADS || ui.overlay == OV_STEPS ? ui.overlay : OV_NONE;
     context();
     static char here_head[48]; /* kept: help_lines points at it */
     snprintf(here_head, sizeof here_head, "#BUTTONS ON %s", sel_where);
     if (help_back == OV_PADS) help_add(here_head, help_pads);
+    else if (help_back == OV_STEPS) help_add(here_head, help_steps);
     else if (play_popup_open()) help_add(here_head, help_popup), help_add("#ON PLAY", help_play);
     else if (ui.screen == SCR_PLAY) help_add(here_head, help_play);
     else if (ui.screen == SCR_RAW) help_add(here_head, help_raw);

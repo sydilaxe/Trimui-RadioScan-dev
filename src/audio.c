@@ -439,6 +439,7 @@ void bio_process_mc(const float *in, int in_ch, float *out, int out_ch, int fram
             for (int c = 0; c < out_ch; c++) out[i * out_ch + c] *= g;
         }
     for (int i = 0; i < n * 2; i++) s16[i] = (int16_t)lrintf(mix[i] * 32767.0f);
+    perf_audio_gain(g0, g1, n); /* (a routing change is hidden by the dip: not a click) */
     perf_audio_output(s16, n);
     ringleds_audio(s16, n);
     perf_audio_end(perf_t0);
