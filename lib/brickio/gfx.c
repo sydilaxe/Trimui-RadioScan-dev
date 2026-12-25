@@ -255,6 +255,39 @@ void gfx_line(float x0, float y0, float x1, float y1, float t, uint32_t c)
     }
 }
 
+/* Flat ends, for a line made of many short pieces: a piece stops where the next begins (a gfx_line's round ends
+ * would lie over its neighbours', and a glow under a bright wire would break the wire up). Column by column, or
+ * row by row when steep, each covering t pixels across the line. */
+void gfx_stroke(float x0, float y0, float x1, float y1, float t, uint32_t c)
+{
+    int steep = fabsf(y1 - y0) > fabsf(x1 - x0);
+    if (steep) {
+        float s = x0;
+        x0 = y0, y0 = s;
+        s = x1, x1 = y1, y1 = s;
+    }
+    if (x0 > x1) {
+        float s = x0;
+        x0 = x1, x1 = s;
+        s = y0, y0 = y1, y1 = s;
+    }
+    float dx = x1 - x0, k = dx > 1e-6f ? (y1 - y0) / dx : 0.f, half = t * 0.5f * sqrtf(1.f + k * k);
+    int lim_a = steep ? SCREEN_H : SCREEN_W, lim_b = steep ? SCREEN_W : SCREEN_H;
+    for (int a = (int)floorf(x0); a <= (int)floorf(x1); a++) {
+        if (a < 0 || a >= lim_a)
+            continue;
+        float at = a + 0.5f < x0 ? x0 : a + 0.5f > x1 ? x1 : a + 0.5f;
+        float m = y0 + (at - x0) * k, lo = m - half, hi = m + half;
+        for (int b = (int)floorf(lo); b <= (int)floorf(hi); b++) {
+            if (b < 0 || b >= lim_b)
+                continue;
+            float cov = fminf(hi, b + 1.f) - fmaxf(lo, (float)b);
+            uint32_t *p = fb + (steep ? a * SCREEN_W + b : b * SCREEN_W + a);
+            *p = blend(*p, c, cov >= 1.f ? 255 : (int)(cov * 255.f));
+        }
+    }
+}
+
 void gfx_poly_a(const float *xy, int n, uint32_t c, int alpha)
 {
     float ymin = 1e9f, ymax = -1e9f;

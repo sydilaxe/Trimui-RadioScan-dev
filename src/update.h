@@ -8,7 +8,7 @@
 /* the version for untagged builds; a release build gets its version from the release tag
  * (make VERSION=x.y.z, which passes -DRS_VERSION). The app offers any newer release. */
 #ifndef RS_VERSION
-#define RS_VERSION "1.2.0"
+#define RS_VERSION "1.3.0"
 #endif
 
 extern const UpdateApp rs_release;

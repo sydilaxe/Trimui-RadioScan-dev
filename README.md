@@ -16,7 +16,7 @@ Pro's sticks walk the stations and move morph and the filter, springing back or 
 [brickio](https://github.com/sydilaxe/Brickio-dev), shared with Columbia Street, Jaffedrone and Conduit. Settings and
 station lists from the Miyoo load as they are.
 
-**Latest release:** [v1.2.0](../../releases/tag/v1.2.0) · [all releases](../../releases) · each release has this
+**Latest release:** [v1.3.0](../../releases/tag/v1.3.0) · [all releases](../../releases) · each release has this
 README as a PDF manual beside the package (`RadioScan-manual.pdf`)
 
 ## How it works
@@ -285,8 +285,8 @@ shows its pattern briefly, like `A  E(5,8) >2  1/8`.
 **PLAY's pop-up (START + A):** the settings of the selected ring or stage in two columns over PLAY, while it plays
 on: a voice's ring shows that voice and its rhythm, a stutter ring the stutter and its rate, the cross ring the cross
 effects and the cross rhythm, a stage its own settings and its return level. The d-pad moves round them, X / B change
-the selected one (hold L2 for fine steps), Y rolls the dice on its section (MENU + L1 takes it back), and A (or START
-+ A again, or a tap of MENU) closes it.
+the selected one (hold L2 for fine steps), Y rolls the dice on its section (MENU + L1 takes it back), and A (or
+START + A again, or a tap of MENU) closes it.
 
 **EDIT** (RADIO, VOICES, RHYTHM, ENGINE, SCENES; with ALL also MOD, MIX, AUDIO)
 
@@ -707,8 +707,8 @@ works from any page:
   a semitone from it; with every key let go, the voice goes back to its PITCH. **Pitch bend** moves it up to two
   semitones either way; CC 120 and 123 let every key go.
 - **CCs, on any channel:** 14-25 voice A's engine, pitch, size, texture, direction, focus, level, mute, pan, drive,
-  oscillator and osc mix; 102-113 the same for voice B; 3 and 9 their rhythms on and off; 75-79 the five macros; 26-31, 85-90 and 114-119
-  morph, filter, resonance, FM, ring, converse, vocode, drive, fold, crush, echo, space, width, volume, tempo,
+  oscillator and osc mix; 102-113 the same for voice B; 3 and 9 their rhythms on and off; 75-79 the five macros,
+  80 the strings, 81 and 82 the pads, 83 Dial Static; 26-31, 85-90 and 114-119 morph, filter, resonance, FM, ring, converse, vocode, drive, fold, crush, echo, space, width, volume, tempo,
   bass and treble.
 - **MIDI learn:** on any setting of VOICES, RHYTHM, ENGINE, MOD or MIX, press **R2** (the panel says *LEARN: move a
   CC*) and move a knob: that CC is the setting's now, and its only one. R2 again cancels; X while learning leaves
