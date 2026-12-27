@@ -15,7 +15,7 @@ RadioScan checks for new releases when it starts and offers to update itself.
 
 **The manual:** `RadioScan-manual.pdf`, attached here, is this version's manual (made from the README).
 
-**New: simpler to play**
+**New in 1.4: simpler to play**
 - **PLAY** is now the two stations, the five macros and the eight scenes on one page: d-pad up / down between them, A plays, X / B
   more / less, Y the dice. The rhythm rings and the stages are **RINGS**, one page on (START + R1).
 - **Stations without leaving PLAY**: A on a voice opens a short list of your favourites (left / right: recent, all). X tries one and stays.
@@ -31,6 +31,14 @@ RadioScan checks for new releases when it starts and offers to update itself.
 - **Changed buttons**: R2 + L1 / R1 were the dice; those are F1 (new patterns) and F2 (new sound), as before.
 - A **loading screen** while RadioScan starts.
 - **Steps** (START + Y): the step editor on all six rhythms.
+
+**Fixed in 1.4**
+- **The audio pop-up is one page** (hold MENU). What is set once, like LATENCY, AUDIO MODE and DRIVER, is on the page its **MORE** row
+  opens, with the status in full.
+- **The Roland E-4** goes to the newer USB audio driver by itself; it was silent on the built-in one. The switch by itself
+  hasn't been tried on an E-4 yet.
+- **An interface that stops answering no longer freezes the app.**
+- **Fewer needless buffer changes**: AUTO's buffer no longer grows because an interface was unplugged (BrickIO 0.10.0).
 
 **New in 1.3**
 - **Dial Static** (MOD, RADIO SCAN; CC 83): crackling static and a carrier's whistle while a voice moves between stations, falling
