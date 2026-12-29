@@ -1,5 +1,5 @@
 /* page_front.c: PLAY's front page, the one RadioScan opens on: the two stations, the five macros and the eight scenes,
- * each on the screen and one press away. The six rings and the five stages are the next page (RINGS, START + R1, or
+ * each on the screen and one press away, with what R2 plays (morph, filter, fold, space) shown between them. The six rings and the five stages are the next page (RINGS, START + R1, or
  * START + B from a station). And the station list for one voice (A on a station): the favourites, the ones heard
  * lately or all of them, over the page while it plays on. */
 #include "app.h"
@@ -99,8 +99,9 @@ void front_help(char *name, int nn, char *what, int nw)
 #define VO_Y 34
 #define VO_H 158
 #define VO_W 308
-#define MA_Y 226
-#define SC_TOP 304
+#define MA_Y 218
+#define HA_Y 290 /* the sound by hand: morph, filter, fold, space */
+#define SC_TOP 325
 #define SC_BOX_H 40
 
 static void frame(int x, int y, int w, int h, Uint32 c)
@@ -147,18 +148,46 @@ static void draw_card(int o)
     fill(tx, ly + 14, (int)(fminf(synth_mix_meter(syn, o ? MIX_B : MIX_A), 1) * lw), 3, C_TEXT);
 }
 
+/* the four R2 plays, always up with what is heard now (the macros, the LFOs and the right stick in it): a name, a value
+ * and a bar each. The morph's runs from A's colour to B's with a marker on it, the filter's either way from its middle (left darker, right thinner). */
+static void draw_hand(void)
+{
+    static const struct { short id; const char *name; signed char more, less; } h[4] = {
+        {P_MORPH, "morph", B_RIGHT, B_LEFT}, {P_TONE, "filter", B_UP, B_DOWN}, {P_FOLD, "fold", B_X, B_B}, {P_SPACE, "space", B_A, B_Y}};
+    int r2 = ui.held[B_R2];
+    for (int i = 0; i < 4; i++) {
+        int x = 8 + i * 156, w = 140, y = HA_Y + 20;
+        float v = synth_played_param(syn, h[i].id);
+        int now = r2 && (ui.held[h[i].more] || ui.held[h[i].less]), on = fabsf(v) >= (i == 1 ? 0.02f : 0.01f);
+        int muted = i == 0 && (int)synth_get_param(syn, P_CROSS_MUTE);
+        char t[16];
+        if (muted) snprintf(t, sizeof t, "muted");
+        else if (!on) snprintf(t, sizeof t, i == 1 ? "open" : "off");
+        else if (i == 1) snprintf(t, sizeof t, "%+.0f%%", v * 100);
+        else snprintf(t, sizeof t, i == 0 ? "%.0f%% B" : "%.0f%%", v * 100);
+        text(x, HA_Y, h[i].name, now ? C_TEXT : C_DIM, 0);
+        text_right(x + w, HA_Y, t, muted ? C_RUST : now || on ? C_TEXT : C_OFF, 0);
+        fill(x, y, w, 5, r2 ? C_PANEL2 : C_PANEL);
+        if (i == 0) {
+            if (on && !muted)
+                for (int k = 0; k < w; k++) fill(x + k, y, 1, 5, mix_col(C_BG, mix_col(C_LEAF, C_AMBER, (float)k / w), 0.6f));
+            fill(x + (int)(v * (w - 4)), y - 2, 4, 9, on && !muted ? C_TEXT : C_DIM);
+        } else if (i == 1) {
+            int d = (int)(v * (w / 2));
+            fill(d < 0 ? x + w / 2 + d : x + w / 2, y, abs(d), 5, C_WATER);
+            fill(x + w / 2 - 1, y - 2, 2, 9, C_DIM);
+        } else fill(x, y, (int)(v * w), 5, C_AMBER);
+    }
+}
+
 void draw_front(void)
 {
     for (int o = 0; o < 2; o++) draw_card(o);
     if (SDL_GetTicks() < ui.grab_flash)
         for (int o = 0; o < 2; o++)
             if (ui.grab_osc < 0 || ui.grab_osc == o) text_center((o ? SCREEN_W - 8 - VO_W : 8) + 74, VO_Y + 140, "grabbed", C_TEXT, 0);
-    if (ui.held[B_R2]) { /* the sound gestures: what they move */
-        int hl = ui.held[B_UP] || ui.held[B_DOWN] ? 1 : ui.held[B_X] || ui.held[B_B] ? 2 : ui.held[B_Y] || ui.held[B_A] ? 4
-                 : ui.held[B_LEFT] || ui.held[B_RIGHT] ? 0 : -1;
-        draw_stages(72, MA_Y + 6, 124, 12, 24, hl, 1);
-    } else
-        draw_macros(72, MA_Y, 124);
+    draw_macros(72, MA_Y, 124);
+    draw_hand();
     for (int k = 0; k < SCENES; k++)
         scene_box(k, 8 + (k % 4) * 156, SC_TOP + (k / 4) * (SC_BOX_H + 4), SC_BOX_H, ui.front_row == FR_SCENES && ui.front_scene == k);
     const char *hint = ui.held[B_R2] ? "dpad: filter / morph  X B: fold  Y A: space  L1 R1: energy" :
@@ -168,7 +197,8 @@ void draw_front(void)
                        ui.front_row == FR_VOICES ? "A stations  X/B level  Y another  START+A its settings" :
                        ui.front_row == FR_MACROS ? "X/B more / less   A all / none   Y dice" :
                                                    "A recall  X save  Y clear  B name";
-    text_center(320, 396, hint, C_DIM, 0);
+    text_center(320, 414, hint, C_DIM, 0);
+    if (!ui.held[B_R2]) text(16, 434, "R2+: morph, filter, fold and space by hand, L1/R1 energy", C_DIM, 0);
     text(16, 455, "START+: R1 rings  L1 setup  ^ anchor, v back   MENU+Y help", C_DIM, 0);
 }
 
