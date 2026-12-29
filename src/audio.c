@@ -44,7 +44,7 @@ int lg_mc, lg_in[2] = {-1, -1}; /* settings.cfg's MULTICHANNEL before the page, 
 static void rt_changed(void *ud);
 static void rt_channels(UarChannels *c, void *ud);
 UarPage rpage = {"ROUTING", "RadioScan", rt_lane_info, RT_LANES, &routing, rt_preset, RT_PRESETS, NULL, rt_channels,
-                 rt_changed, NULL, "The voices and the morph stay in the mix too.", NULL, 0, 0};
+                 rt_changed, NULL, "IN MAIN MIX: YES stays in the mix too, NO leaves it.", NULL, 0, 0};
 
 const char *const in_mode_names[IN_MODES] = {"STEREO", "LEFT ONLY", "RIGHT ONLY", "MONO (L+R)"};
 const char *const in_hum_names[3] = {"OFF", "50 Hz", "60 Hz"};
