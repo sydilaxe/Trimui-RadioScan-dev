@@ -47,11 +47,16 @@ int uar_in_chans(int in, int ch, int *c0)
     if (in_is_ch(in)) return chans(in - UAR_IN_CH, 0, ch, c0);
     return 0;
 }
+/* (usbaudio.c's: the outputs of an interface that was pulled out from among several. An app without it has none) */
+__attribute__((weak)) unsigned ua_out_missing(void);
 int uar_out_chans(int out, int ch, int *c0)
 {
-    if (out >= UAR_OUT_PAIR && out < UAR_OUT_CH) return chans(2 * (out - UAR_OUT_PAIR), 1, ch, c0);
-    if (out >= UAR_OUT_CH && out < UAR_NOUT) return chans(out - UAR_OUT_CH, 0, ch, c0);
-    return 0;
+    int c = 0, k = 0;
+    if (out >= UAR_OUT_PAIR && out < UAR_OUT_CH) k = chans(2 * (out - UAR_OUT_PAIR), 1, ch, &c);
+    if (out >= UAR_OUT_CH && out < UAR_NOUT) k = chans(out - UAR_OUT_CH, 0, ch, &c);
+    if (k && ua_out_missing && (ua_out_missing() >> c & 1u)) return 0;
+    if (k && c0) *c0 = c;
+    return k;
 }
 
 /* ---------------------------------------------------------------- presets */

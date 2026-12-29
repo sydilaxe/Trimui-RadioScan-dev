@@ -215,6 +215,9 @@ void synth_process(Synth *s, const float *inA, const float *inB, float *out, int
  * modulation's return (vocode, FM, ring, morph: what CROSS adds to the voices). Before the shared effects; with the
  * volume and the start / stop and clean-slate fades. NULL: not made (the default); the mix is the same either way */
 void synth_set_stems(Synth *s, float *a, float *b, float *x);
+/* the ones out of the mix (bit 0 voice A, 1 voice B, 2 the cross-modulation): heard on their stem alone, without the shared
+ * effects. The voices still modulate each other. 0, the default: all in the mix, the same to the bit */
+void synth_set_leave(Synth *s, unsigned mask);
 
 /* display */
 int synth_seq_step(const Synth *s, int seq);           /* current step of SEQ_A, SEQ_B or SEQ_X */
