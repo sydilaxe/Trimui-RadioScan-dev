@@ -312,9 +312,11 @@ jobs:
           grep -q " SYS   " a/log.txt
           grep -q " STAT  audio load avg .* dropouts .* screen .* fps" a/log.txt
           grep -q " END   session " a/log.txt
-          # the sound through brickio (lib/brickio's usbaudio): the output, the input as a live feed, the clock's latency
+          # the sound through brickio (lib/brickio's usbaudio): the output, no input with no interface plugged in (the
+          # system's default can be the app's own output), the clock's latency
           grep -q " AUDIO out: .* 48000 Hz, 1024 frames" a/log.txt
-          grep -q " AUDIO live input: " a/log.txt
+          grep -q " AUDIO in: none " a/log.txt
+          ! grep -q " AUDIO live input: " a/log.txt || exit 1
           grep -q " AUDIO latency .* ms .*: the clock out" a/log.txt
           grep -q " AUDIO path: brickio " a/log.txt
           # brickio 0.4: the audio mode (off here: not root; on a Brick, Wi-Fi kept for the radio), the newer driver
@@ -331,9 +333,11 @@ jobs:
           grep -q " AUDIO SDL .* driver: 48000 Hz, 2 channels" s/log.txt
           grep -q " AUDIO path: SDL" s/log.txt
           grep -q " END   session " s/log.txt
-          # and every second, with every button, at RS_LOG=2; the screen wake runs once the window is up
-          SDL_VIDEODRIVER=offscreen SDL_AUDIODRIVER=dummy RADIOSCAN_DIR=a RS_LOG=2 RS_SCREEN_WAKE='touch a/woke' \
+          # and every second, with every button, at RS_LOG=2, with an input chosen by name as the live feed; the screen wake
+          # runs once the window is up
+          SDL_VIDEODRIVER=offscreen SDL_AUDIODRIVER=dummy RADIOSCAN_DIR=a RS_INPUT=capture RS_LOG=2 RS_SCREEN_WAKE='touch a/woke' \
             timeout -s TERM 4 ./build/desktop/radioscan > a/log2.txt 2>&1 || true
+          grep -q " AUDIO live input: " a/log2.txt
           test "$(grep -c " STAT  " a/log2.txt)" -ge 3
           grep -q " PROC  cpu .*%.* | memory .* MB, peak" a/log2.txt
           test -f a/woke
