@@ -118,7 +118,9 @@ README as a PDF manual beside the package (`RadioScan-manual.pdf`)
 ## The screen
 
 **PLAY**, the first page, is the whole instrument in three rows: the two stations (each voice's sound, engine, song
-title and level), the five [macros](#macros), and the eight scenes. **RINGS**, one page on (START + R1), is the same
+title and level), the five [macros](#macros), and the eight scenes. Between the macros and the scenes is the sound as
+R2 plays it: the **morph** (from A to B), the **filter** (left of the middle darker, right thinner), the **fold** and the
+**space**, each with a bar and its value as you hear it now, with the macros, the LFOs and the right stick in it. **RINGS**, one page on (START + R1), is the same
 music from the inside: the rhythms, the stutters and the sound, live.
 
 On RINGS:
