@@ -524,6 +524,7 @@ struct Synth {
     int clean_fading;
     float clean_gain;
     float *stem[3];            /* synth_set_stems: voice A, voice B and the cross-modulation, or NULL */
+    unsigned leave;            /* synth_set_leave: those out of the mix, bits 0-2 */
     float win[WIN_N + 1];
     float tap[TAP_COUNT][TAP_LEN];
     unsigned tap_w;
@@ -656,6 +657,7 @@ void synth_destroy(Synth *s)
 }
 
 void synth_set_stems(Synth *s, float *a, float *b, float *x) { s->stem[0] = a, s->stem[1] = b, s->stem[2] = x; }
+void synth_set_leave(Synth *s, unsigned mask) { s->leave = mask; }
 void synth_set_param(Synth *s, int id, float v) { s->p[id] = s->u[id] = param_clamp(id, v); }
 
 void synth_schedule(Synth *s, double at, const float *to, const unsigned char *mask, double glide)
@@ -1998,6 +2000,7 @@ static inline void limiter_tick(Synth *s, float *x, float ceiling, float rel)
 /* a block's settings, worked out once every BLOCK samples; everything that makes a sample reads them from here */
 typedef struct {
     int stems;                              /* somebody records them */
+    unsigned leave;                         /* the ones out of the mix */
     float gate_k, fall;                     /* a level's glide (~2 ms), a meter's fall */
     /* the voices: their speed and pitch, where the level goes (0 muted), their own drive, and how loud each talks */
     float ratio[2], freq[2], lvl_target[2], vdrive[2], vd_gain[2], vd_comp[2], duck_target[2], hold_ratio[2];
@@ -2146,6 +2149,7 @@ static void block_output(const Synth *s, Block *bk)
 static void block_setup(Synth *s, Block *bk, int n)
 {
     bk->stems = s->stem[0] || s->stem[1] || s->stem[2];
+    bk->leave = s->leave;
     bk->gate_k = s->gate_k;
     bk->fall = s->meter_fall;
     for (int f = 0; f < 4; f++) s->s_fx[f] += (s->p[P_CROSS_LEVEL + f] - s->s_fx[f]) * 0.15f;
@@ -2223,6 +2227,7 @@ static inline void voice_tick(Synth *s, const Block *bk, int o, double beat, flo
     x[0] += vl * s->s_lvl[o] * (1.0f - (pan > 0 ? pan : 0));
     x[1] += vr * s->s_lvl[o] * (1.0f + (pan < 0 ? pan : 0));
     if (bk->stems) stem[0] = x[0] - x0, stem[1] = x[1] - x1; /* the voice's stem: what it adds to the mix */
+    if (bk->leave >> o & 1) x[0] = x0, x[1] = x1; /* on its own output alone */
 }
 
 /* the voices against each other, vm their sounds alone: ring, vocoder and morph; gate: how open the cross rhythm is */
@@ -2262,6 +2267,7 @@ static inline void cross_tick(Synth *s, const Block *bk, const float *vm, float 
     for (int c = 0; c < 2; c++) x[c] = dry[c] + bk->cross_lvl * gate * (x[c] - dry[c]); /* cross return level, opened by the cross rhythm */
     meter_peak(&s->meter[MIX_CROSS], x[0] - dry[0], x[1] - dry[1], bk->fall);
     if (bk->stems) stem[0] = x[0] - dry[0], stem[1] = x[1] - dry[1]; /* the cross-modulation's own return */
+    if (bk->leave & 4) x[0] = dry[0], x[1] = dry[1];
 }
 
 /* the filter, the EQ, and the drive, fold and crush */

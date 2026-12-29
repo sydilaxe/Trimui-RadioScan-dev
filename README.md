@@ -391,7 +391,7 @@ It is in sections, one open at a time: A on a heading opens it and closes the on
 change it, A runs a row's action (the latency test, record, the station check, the MIDI map back). **Output** and **Input**: AUTO (a USB interface
 first, else the speaker and no input) or a device by name, kept across restarts and hot-plugs in `audio.txt`.
 **Out / In Channels**: the pair of a multichannel interface (1-2, 3-4...). **Routing** (OFF by default, see
-[Routing](#routing)): Left / Right choose a preset (OFF, STEMS), A opens the routing page, where voice A, voice B
+[Routing](#routing)): Left / Right choose a preset (OFF, STEMS, TWO OUTS), A opens the routing page, where voice A, voice B
 and the morph output can have channels of their own. **Buffer**: AUTO (small, growing a step
 if the output runs dry) or 64 to 2048 frames, kept for each interface. **Latency Test**: with a cable from the
 output to the input, A measures the round trip. Then the live input (see [Live input](#live-input)): **In Gain**
@@ -422,8 +422,30 @@ other choices are kept in `audio.txt` for the next time; `RS_TUNE`, `RS_DRIVER` 
 `launch.sh` still win. A tap of MENU is still the first half of quitting, now when it's let go.
 
 <!-- brickio popup-rows: this text is brickio's (docs/popup-rows.md), the same in every app; change it there -->
-**CLOCK, USB MIDI, IPAD USB and BRICK AUDIO** are rows of the audio pop-up that show only when they apply, the last
-three on the page its **MORE** row opens (A; B goes back):
+**OUTPUT 2 to 4, INPUT 2 to 4, CLOCK, USB MIDI, IPAD USB and BRICK AUDIO** are rows of the audio pop-up that show only when
+they apply, all but CLOCK on the page its **MORE** row opens (A; B goes back):
+
+- **OUTPUT 2**, **OUTPUT 3** and **OUTPUT 4**, in the apps with a ROUTING page: up to three more USB interfaces joined to
+  the first as one device, like an aggregate device on a Mac. Put them all on a powered USB hub in the top port and
+  choose the second here; the row for the next one then shows. The first is outputs 1-2 (or as many as it has), and each
+  of the others the ones after: its row says which, such as **OUT 3-4**. Four stereo ones are outputs 1 to 8. ROUTING
+  then sends each part to any of them.
+  - They are kept in time with each other, which makes the sound a little later (LATENCY on the same page counts it).
+  - With one unplugged its parts go into the main mix until it's plugged in again. The others keep their outputs.
+  - Several of the same interface work. If two or more are pulled out and put back they may change places: choose them
+    again.
+  - If the hub has no room for them all, the last ones play in 16 bits, and one that still doesn't fit says **not
+    playing**.
+  - Not yet tried on a Brick.
+
+- **INPUT 2**, **INPUT 3** and **INPUT 4**, in the apps with a ROUTING page that take an input: the same for inputs. The
+  first interface is inputs 1-2 (or as many as it has), and each of the others the ones after, such as **IN 3-4**.
+  IN CH and the app's own input settings then have them all.
+  - Set the interfaces to the same sample rate. One that can't run at the app's is converted.
+  - One unplugged is silent until it's plugged in again. The others keep their inputs.
+  - Inputs and outputs are chosen apart, so one interface can be both. Both ways on several at once may be more than one
+    hub can carry.
+  - Not yet tried on a Brick.
 
 - **CLOCK**, for an interface with more than one clock source, such as the MCHStreamer: INTERNAL (its own) or ADAT
   (the clock on its ADAT input). **CLOCK ... NOT LOCKED** comes up when the chosen one has no signal: with ADAT, the
@@ -455,8 +477,8 @@ three on the page its **MORE** row opens (A; B goes back):
   - It is OFF each time the app starts. LISTEN and IPAD USB use the same port: turning one on turns the other off.
   - Not yet tried on two Bricks.
 
-CLOCK and USB MIDI are kept for each interface, in `audio.txt`: `clock@<vendor:product>=internal` or `=adat`, and
-`midi@<vendor:product>=off`.
+OUTPUT 2 to 4 and INPUT 2 to 4 are kept in `audio.txt` (`out2=<vendor:product>`, `in2=` and so on), and CLOCK and USB MIDI there for each interface:
+`clock@<vendor:product>=internal` or `=adat`, and `midi@<vendor:product>=off`.
 <!-- end brickio popup-rows -->
 
 RadioScan has no BRICK AUDIO row: it takes another Brick's sound by itself, as the BRICK LINK feed.
@@ -886,10 +908,22 @@ change it, B closes it, and MENU opens the audio pop-up over it. The page starts
 | 5-6 | voice B |
 | 7-8 | the morph output: what the cross-modulation (vocode, ring mod, spectral morph) adds to the voices |
 
+- **TWO OUTS**, for a voice on each of two stereo interfaces: voice A and the morph output are the mix on the Out Channels
+  pair (1-2), with every effect; voice B is alone on 3-4 and out of the mix. The morph output
+  is made of both voices, so with Morph or Vocode up some of voice B is heard on 1-2 in it.
+
+**Up to four interfaces at once**, for a player, an effect or a mixer channel on each: put them all on a powered USB hub in
+the top port and choose the second on the pop-up (hold MENU, **MORE**, **OUTPUT 2**), then the third and fourth on the
+rows that show below it. The first is outputs 1-2, the second 3-4, the third 5-6 and the fourth 7-8. TWO OUTS is made for
+two; for four, STEMS has the mix, voice A, voice B and the morph output on one each. A part whose interface isn't there plays
+in the mix. Not yet tried on a Brick.
+
 Under the preset, each lane (**VOICE A**, **VOICE B**, **MORPH**) has its own rows. **OUT** is the main mix only, a
 pair or one channel. **IN** (the voices only) is the input its INPUT station hears: the main input, off, a pair (1-2 to
 7-8) to its left and right, or one channel (1 to 8) to both sides. **MONO IN** sums a pair to one. Changing a row
-makes the preset CUSTOM. The voices and the morph always stay in the mix too, so the page shows no IN MAIN MIX row.
+makes the preset CUSTOM. On an output of its own, **IN MAIN MIX** says
+whether a lane stays in the mix too (YES, the default) or leaves it (NO). One that leaves it is heard without the shared effects,
+and a recording of the mix is without it (**Rec Stems** has it in a file of its own).
 
 The voices and the morph output come from before the shared effects (filter, fold, echo, space, limiter): each
 voice after its rhythm, drive, level, mute and pan, so 3-8 together are the engine's dry mix; FM bends the voice it

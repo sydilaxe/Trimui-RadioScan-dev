@@ -1465,6 +1465,15 @@ int route_test(void)
     ok &= rt_check("stems, 2 ch (the speaker): the mix alone", rt_scatter_case(&r, 0, 2, on2) && rt_lanes_live(&p) == 0);
     rt_plan(&p, &r, 0, 1, 0, 0);
     ok &= rt_check("stems, 1 ch: the mix summed", rt_scatter_case(&r, 0, 1, mono) && rt_lanes_live(&p) == 0);
+    uar_page_apply(&pg, RT_P_TWO_OUTS);
+    const float two4[4] = {0.1f, 0.2f, 0.5f, 0.6f};
+    rt_plan(&p, &r, 0, 4, 0, 0);
+    int two = uar_page_which(&pg) == RT_P_TWO_OUTS && rt_scatter_case(&r, 0, 4, two4) && rt_lanes_live(&p) == 2 && rt_lanes_leave(&p) == 2;
+    rt_plan(&p, &r, 0, 2, 0, 0);
+    ok &= rt_check("two outs: B on 3-4 and out of the mix, in it on 2 ch", two && rt_scatter_case(&r, 0, 2, on2) && !rt_lanes_leave(&p));
+    uar_page_apply(&pg, RT_P_STEMS);
+    rt_plan(&p, &r, 0, 8, 0, 0);
+    ok &= rt_check("stems after it: all in the mix too", uar_page_which(&pg) == RT_P_STEMS && !rt_lanes_leave(&p));
     /* OFF: the mix on the Out Channels pair, the stems nowhere; a pair the interface hasn't falls back to 1-2 */
     rt_default(&r);
     const float off4[4] = {0, 0, 0.1f, 0.2f}, off8[8] = {0, 0, 0.1f, 0.2f, 0, 0, 0, 0};
@@ -1590,6 +1599,31 @@ int route_test(void)
     ok &= rt_check("on, 8 ch, both inputs 1-2: the same mix on 1-2, the voices and morph on 3-8",
                    on_same && mix12 && lp[1] > 0.01f && lp[2] > 0.01f && lp[3] > 0.0001f);
     printf("routetest on 8 ch: peaks 3-4 %.3f, 5-6 %.3f, 7-8 %.4f\n", lp[1], lp[2], lp[3]);
+    /* TWO OUTS through the whole path: B's sound on 3-4 as in STEMS. The mix without it (and without the morph, which at this
+     * setting is all of the mix, made of both voices); all three out of the mix, none left */
+    {
+        static float dev2[NB * 256 * 8], got2[NB * 256 * 2];
+        uar_page_apply(&pg, RT_P_TWO_OUTS);
+        rt_plan(&io.pl, &r, 8, 8, 0, 0);
+        memset(dev2, 0, sizeof dev2);
+        rt_run(&io, NB, got2, dev2);
+        int b_same = 1;
+        float left = 0, none = 0;
+        for (int i = 0; i < NB * 256; i++) b_same &= dev2[i * 8 + 2] == dev[i * 8 + 4] && dev2[i * 8 + 3] == dev[i * 8 + 5];
+        r.l[RT_X].out = UAR_OUT_PAIR + 3, r.l[RT_X].keep = 0;
+        rt_plan(&io.pl, &r, 8, 8, 0, 0);
+        rt_run(&io, NB, got2, dev2);
+        for (int i = 0; i < NB * 256; i++) left = fmaxf(left, fabsf(got2[i * 2] - ref[i * 2]));
+        for (int l = 0; l < RT_LANES; l++) r.l[l].out = (unsigned char)(UAR_OUT_PAIR + 1 + l), r.l[l].keep = 0;
+        rt_plan(&io.pl, &r, 8, 8, 0, 0);
+        memset(dev2, 0, sizeof dev2);
+        rt_run(&io, NB, got2, dev2);
+        for (int i = 0; i < NB * 256 * 2; i++) none = fmaxf(none, fabsf(got2[i]));
+        ok &= rt_check("two outs, the whole path: B on 3-4 as it was, out of the mix; all three out of it, a silent mix",
+                       b_same && left > 0.01f && none < 0.001f);
+        printf("routetest leaving: the mix differs by %.3f without B and the morph, %.5f left without all three\n", left, none);
+        uar_page_apply(&pg, RT_P_STEMS);
+    }
     /* each voice its own input: A on mono 3, B on 5-6, through their stages */
     r.l[RT_A].in = (unsigned char)rt_input_parse("3"), r.l[RT_B].in = (unsigned char)rt_input_parse("5-6");
     rt_plan(&io.pl, &r, 8, 8, 0, 0);

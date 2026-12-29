@@ -49,10 +49,10 @@ buttons come in as MustardOS's "muOS-Keys" joystick (any other controller is ign
 Brick Pro numbering told apart by the controller's product id, else MustardOS's board name (`RS_JOYMAP` remaps
 them); the sound goes through brickio's `usbaudio` (`bio_process_mc`, every channel: brickio 0.7's `process_mc`), routed by
 `src/route.c` on brickio's routing page (`uaroute`, the same page in every app: lanes VOICE A, VOICE B and MORPH,
-presets OFF and STEMS, kept in `routing.txt` beside `settings.cfg`; settings.cfg's old `multichannel`/`in_a`/`in_b`
+presets OFF, STEMS and TWO OUTS, kept in `routing.txt` beside `settings.cfg`; settings.cfg's old `multichannel`/`in_a`/`in_b`
 are read once into it). OFF is the old stereo path: the mix on the Out Channels pair and the input from the In
 Channels pair; STEMS puts voice A on 3-4, voice B on 5-6 and the morph output from `synth_set_stems` on 7-8, each lane
-`UAR_LANE_MIXED` (always in the mix too). The SETUP page's Routing row and the pop-up's ROUTING row open it (A). The
+in the mix too; TWO OUTS puts voice B on 3-4 and out of the mix (`rt_lanes_leave`, `synth_set_leave`: with none out the mix is the same to the bit). The SETUP page's Routing row and the pop-up's ROUTING row open it (A). The
 main thread publishes the routing (`UarBox`, in `rt_changed`/`routing_load`) and the pop-up's pairs
 (`route_update`); the callback follows it with a 10 ms dip (`UarFollow`) and resolves the plan for the interface
 each callback (`uar_resolve`): it never waits, allocates or logs. `radioscan --routetest` checks the presets, the

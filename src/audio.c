@@ -338,6 +338,7 @@ void make_sound(const float *in, float *outf, int16_t *outs, int frames, const M
         dial_over(0, bufA, n);
         dial_over(1, bufB, n);
         synth_set_stems(syn, stem[0], stem[1], stem[2]);
+        synth_set_leave(syn, mc ? rt_lanes_leave(&mc->pl) : 0);
         synth_process(syn, bufA, bufB, bufO, n);
         int pure = (raw_on || raw_w > 0) && raw_mix(n, stem);
         rec_feed(bufO, stem[0], stem[1], stem[2], n); /* (nothing unless recording) */

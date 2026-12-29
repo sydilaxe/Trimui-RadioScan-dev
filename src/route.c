@@ -3,9 +3,7 @@
 #include <stdio.h>
 #include <string.h>
 
-const UarLaneInfo rt_lane_info[RT_LANES] = {{"VOICE A", UAR_LANE_INPUT | UAR_LANE_MIXED},
-                                            {"VOICE B", UAR_LANE_INPUT | UAR_LANE_MIXED},
-                                            {"MORPH", UAR_LANE_MIXED}};
+const UarLaneInfo rt_lane_info[RT_LANES] = {{"VOICE A", UAR_LANE_INPUT}, {"VOICE B", UAR_LANE_INPUT}, {"MORPH", 0}};
 
 static void p_off(UarRouting *r, int n)
 {
@@ -17,7 +15,13 @@ static void p_stems(UarRouting *r, int n)
 {
     for (int l = 0; l < n && l < RT_LANES; l++) r->l[l].out = (unsigned char)(UAR_OUT_PAIR + 1 + l), r->l[l].keep = 1;
 }
-const UarPreset rt_preset[RT_PRESETS] = {{"OFF", p_off}, {"STEMS", p_stems}};
+/* two stereo interfaces (brickio's OUTPUT 2), or one with four channels: voice B alone on 3-4, the rest the mix on 1-2 */
+static void p_two_outs(UarRouting *r, int n)
+{
+    for (int l = 0; l < n && l < RT_LANES; l++) r->l[l].out = UAR_OUT_MAIN, r->l[l].keep = 1;
+    r->l[RT_B].out = UAR_OUT_PAIR + 1, r->l[RT_B].keep = 0;
+}
+const UarPreset rt_preset[RT_PRESETS] = {{"OFF", p_off}, {"STEMS", p_stems}, {"TWO OUTS", p_two_outs}};
 
 void rt_default(UarRouting *r)
 {
@@ -64,6 +68,14 @@ unsigned rt_lanes_live(const UarPlan *p)
     unsigned m = 0;
     for (int l = 0; l < RT_LANES; l++)
         if (p->l[l].own_n) m |= 1u << l;
+    return m;
+}
+
+unsigned rt_lanes_leave(const UarPlan *p)
+{
+    unsigned m = 0;
+    for (int l = 0; l < RT_LANES; l++)
+        if (p->l[l].own_n && !p->l[l].to_mix) m |= 1u << l;
     return m;
 }
 
