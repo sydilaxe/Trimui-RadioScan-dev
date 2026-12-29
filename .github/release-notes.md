@@ -15,6 +15,13 @@ RadioScan checks for new releases when it starts and offers to update itself.
 
 **The manual:** `RadioScan-manual.pdf`, attached here, is this version's manual (made from the README).
 
+**New in 1.5**
+- **The sound by hand is always on PLAY**: morph, filter, fold and space have a row between the macros and the scenes, each with a bar
+  and the value you hear now. Hold R2 to play them, with the same buttons as before; the macros now stay on screen while you do.
+- **Up to four USB interfaces at once**: OUTPUT 2 to 4 and INPUT 2 to 4 in the audio pop-up (hold MENU) join more interfaces to the
+  first. ROUTING's **TWO OUTS** puts voice B alone on 3-4, and **IN MAIN MIX: NO** takes a voice or the morph that has its own output out of
+  the mix (BrickIO 0.13.0). Tested on simulated interfaces only, not yet on a Brick with real ones.
+
 **Fixed in 1.4.1**
 - **No feedback with no interface plugged in.** A voice playing the INPUT station could hear RadioScan's own output. With no USB interface
   there is now no input, unless you choose one by name (BrickIO 0.10.2).
