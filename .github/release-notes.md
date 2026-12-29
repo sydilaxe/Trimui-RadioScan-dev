@@ -15,6 +15,10 @@ RadioScan checks for new releases when it starts and offers to update itself.
 
 **The manual:** `RadioScan-manual.pdf`, attached here, is this version's manual (made from the README).
 
+**Fixed in 1.4.1**
+- **No feedback with no interface plugged in.** A voice playing the INPUT station could hear RadioScan's own output. With no USB interface
+  there is now no input, unless you choose one by name (BrickIO 0.10.2).
+
 **New in 1.4: simpler to play**
 - **PLAY** is now the two stations, the five macros and the eight scenes on one page: d-pad up / down between them, A plays, X / B
   more / less, Y the dice. The rhythm rings and the stages are **RINGS**, one page on (START + R1).

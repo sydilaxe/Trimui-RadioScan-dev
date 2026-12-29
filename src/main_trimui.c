@@ -661,7 +661,7 @@ int main(int argc, char **argv)
         draw_loading("STARTING THE SOUND..."), present();
         if (use_bio) {
             /* lib/brickio: a USB interface first, straight through ALSA (DUPLEX on one interface, its input the live
-             * feed), the system's default otherwise; it follows hot-plugging and keeps its choices in audio.txt */
+             * feed), else the speaker and no input; it follows hot-plugging and keeps its choices in audio.txt */
             static char audio_txt[PATH_MAX + 16];
             bio_settings(audio_txt, sizeof audio_txt);
             route_update(); /* the routing table, before the first callback */
