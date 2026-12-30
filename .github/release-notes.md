@@ -15,6 +15,10 @@ RadioScan checks for new releases when it starts and offers to update itself.
 
 **The manual:** `RadioScan-manual.pdf`, attached here, is this version's manual (made from the README).
 
+**Fixed in 1.5.1**
+- **ROUTING's help line** said the voices and the morph always stay in the mix too, which isn't so with **TWO OUTS**. It now says what
+  **IN MAIN MIX** does: YES stays in the mix too, NO leaves it. Nothing else changes.
+
 **New in 1.5**
 - **The sound by hand is always on PLAY**: morph, filter, fold and space have a row between the macros and the scenes, each with a bar
   and the value you hear now. Hold R2 to play them, with the same buttons as before; the macros now stay on screen while you do.
